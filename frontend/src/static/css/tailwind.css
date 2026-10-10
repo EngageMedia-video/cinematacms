@@ -1038,6 +1038,10 @@ body {
 	--bg-emblem-gray: var(--cinemata-neutral-800);
 	--bg-emblem-green: var(--cinemata-coral-reef-800);
 	--bg-emblem-orange: var(--cinemata-sunset-horizon-700);
+	--bg-emblem-amber: var(--cinemata-amber-700);
+	--bg-emblem-strait-deep: var(--cinemata-strait-blue-700);
+	--bg-emblem-strait: var(--cinemata-strait-blue-600p);
+	--bg-emblem-strait-light: var(--cinemata-strait-blue-400);
 	--bg-label: var(--cinemata-strait-blue-50);
 	--bg-progress: var(--cinemata-coral-reef-400p);
 	--bg-selected: var(--cinemata-strait-blue-200);
@@ -1084,6 +1088,10 @@ body {
 	--text-on-info: var(--cinemata-pacific-deep-900);
 	--text-on-emblem: var(--cinemata-pacific-deep-200);
 	--text-on-emblem-green: var(--cinemata-coral-reef-600);
+	--text-on-emblem-amber: var(--cinemata-amber-500);
+	--text-on-emblem-blue-deep: var(--cinemata-strait-blue-200);
+	--text-on-emblem-strait-deep: var(--cinemata-strait-blue-300);
+	--text-on-emblem-strait: var(--cinemata-strait-blue-100);
 	--text-on-label: var(--cinemata-pacific-deep-900);
 	--text-on-control-checked: var(--cinemata-pacific-deep-100);
 	--text-secondary: var(--cinemata-sunset-horizon-400p);
@@ -1120,6 +1128,8 @@ body.dark_theme {
 	--bg-emblem-gray: var(--cinemata-neutral-900);
 	--bg-emblem-green: var(--cinemata-coral-reef-900);
 	--bg-emblem-orange: var(--cinemata-sunset-horizon-800);
+	--bg-emblem-amber: var(--cinemata-amber-800);
+	--bg-emblem-strait-deep: var(--cinemata-strait-blue-800);
 	--border-active: var(--cinemata-sunset-horizon-400p);
 	--border: var(--cinemata-pacific-deep-700);
 	--border-strong: var(--cinemata-pacific-deep-400);
@@ -1138,6 +1148,7 @@ body.dark_theme {
 	--text-subtle: var(--cinemata-strait-blue-100);
 	--text-success: var(--cinemata-green-500);
 	--text-warning: var(--cinemata-amber-500);
+	--text-on-emblem-green: var(--cinemata-coral-reef-500);
 	--text-on-control-checked: var(--cinemata-pacific-deep-900);
 	--text-secondary: var(--cinemata-sunset-horizon-500);
 	--text-on-media: var(--cinemata-strait-blue-300);
@@ -1188,6 +1199,10 @@ body.dark_theme {
 	--color-bg-emblem-gray: var(--bg-emblem-gray);
 	--color-bg-emblem-green: var(--bg-emblem-green);
 	--color-bg-emblem-orange: var(--bg-emblem-orange);
+	--color-bg-emblem-amber: var(--bg-emblem-amber);
+	--color-bg-emblem-strait-deep: var(--bg-emblem-strait-deep);
+	--color-bg-emblem-strait: var(--bg-emblem-strait);
+	--color-bg-emblem-strait-light: var(--bg-emblem-strait-light);
 	--color-bg-label: var(--bg-label);
 	--color-bg-progress: var(--bg-progress);
 	--color-bg-selected: var(--bg-selected);
@@ -1234,6 +1249,10 @@ body.dark_theme {
 	--color-text-on-info: var(--text-on-info);
 	--color-text-on-emblem: var(--text-on-emblem);
 	--color-text-on-emblem-green: var(--text-on-emblem-green);
+	--color-text-on-emblem-amber: var(--text-on-emblem-amber);
+	--color-text-on-emblem-blue-deep: var(--text-on-emblem-blue-deep);
+	--color-text-on-emblem-strait-deep: var(--text-on-emblem-strait-deep);
+	--color-text-on-emblem-strait: var(--text-on-emblem-strait);
 	--color-text-on-label: var(--text-on-label);
 	--color-text-on-control-checked: var(--text-on-control-checked);
 	--color-text-secondary: var(--text-secondary);
