@@ -37,7 +37,7 @@ from cms.playback_analytics import playback_figures
 from cms.ui_variant import resolve_template
 from files.lists import video_countries
 from files.methods import is_curator, is_mediacms_editor, is_mediacms_manager
-from files.models import Comment, CommunityImpact, Media, PrivateJournalNote
+from files.models import Comment, CommunityImpact, Media, PrivateJournalNote, listed_q
 from files.serializers import CommunityImpactSerializer
 
 from .forms import ChannelForm, UserForm
@@ -1054,10 +1054,8 @@ class UserCommunityImpactList(APIView):
         ]
         entries = (
             CommunityImpact.objects.filter(
+                listed_q("media"),
                 media__user=user,
-                media__state="public",
-                media__is_reviewed=True,
-                media__encoding_status="success",
                 status=CommunityImpact.APPROVED,
                 category__in=display_categories,
             )
