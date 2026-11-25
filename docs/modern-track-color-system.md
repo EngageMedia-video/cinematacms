@@ -252,9 +252,12 @@ The **video player** group (`--site-player-accent-color`, `--site-player-progres
 | `bg/emblem/amber` | `bg-bg-emblem-amber` | `amber-700` | `amber-800` |
 | `bg/emblem/blue-deep` | `bg-bg-emblem-blue-deep` | `pacific-deep-900` | `pacific-deep-950` |
 | `bg/emblem/blue` | `bg-bg-emblem-blue` | `pacific-deep-800` | `pacific-deep-800` |
+| `bg/emblem/forest` | `bg-bg-emblem-forest` | `green-900` | `green-900` |
 | `bg/emblem/gray` | `bg-bg-emblem-gray` | `neutral-800` | `neutral-900` |
 | `bg/emblem/green` | `bg-bg-emblem-green` | `coral-reef-800` | `coral-reef-900` |
 | `bg/emblem/orange` | `bg-bg-emblem-orange` | `sunset-horizon-700` | `sunset-horizon-800` |
+| `bg/emblem/pacific` | `bg-bg-emblem-pacific` | `pacific-deep-600p` | `pacific-deep-600p` |
+| `bg/emblem/red` | `bg-bg-emblem-red` | `red-950` | `red-950` |
 | `bg/emblem/strait-deep` | `bg-bg-emblem-strait-deep` | `strait-blue-700` | `strait-blue-800` |
 | `bg/emblem/strait-light` | `bg-bg-emblem-strait-light` | `strait-blue-400` | `strait-blue-400` |
 | `bg/emblem/strait` | `bg-bg-emblem-strait` | `strait-blue-600p` | `strait-blue-600p` |
@@ -322,10 +325,14 @@ The **video player** group (`--site-player-accent-color`, `--site-player-progres
 | `text/on-chrome/muted` | `text-text-on-chrome-muted` | `pacific-deep-300` | `pacific-deep-300` |
 | `text/on-chrome/strong` | `text-text-on-chrome-strong` | `white` | `white` |
 | `text/on-control-checked` | `text-text-on-control-checked` | `pacific-deep-100` | `pacific-deep-900` |
+| `text/on-emblem/amber-light` | `text-text-on-emblem-amber-light` | `amber-300` | `amber-300` |
 | `text/on-emblem/amber` | `text-text-on-emblem-amber` | `amber-500` | `amber-500` |
 | `text/on-emblem/blue-deep` | `text-text-on-emblem-blue-deep` | `strait-blue-200` | `strait-blue-200` |
 | `text/on-emblem/default` | `text-text-on-emblem` | `pacific-deep-200` | `pacific-deep-200` |
+| `text/on-emblem/forest` | `text-text-on-emblem-forest` | `green-500` | `green-500` |
 | `text/on-emblem/green` | `text-text-on-emblem-green` | `coral-reef-600` | `coral-reef-500` |
+| `text/on-emblem/orange` | `text-text-on-emblem-orange` | `sunset-horizon-100` | `sunset-horizon-100` |
+| `text/on-emblem/red` | `text-text-on-emblem-red` | `red-300` | `red-300` |
 | `text/on-emblem/strait-deep` | `text-text-on-emblem-strait-deep` | `strait-blue-300` | `strait-blue-300` |
 | `text/on-emblem/strait` | `text-text-on-emblem-strait` | `strait-blue-100` | `strait-blue-100` |
 | `text/on-info` | `text-text-on-info` | `pacific-deep-900` | `pacific-deep-900` |
