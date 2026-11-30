@@ -115,6 +115,11 @@ Retrieve details of a specific user.
 
 ```
 
+`social_media_links` is a comma-separated string. The response includes only the
+stored links that pass the deployment's social link rules. See
+[Profile social links](../../customization/profile-social-links.md) for the rules
+and the `SOCIAL_MEDIA_LINK_DOMAINS` and `SOCIAL_MEDIA_LINKS_MAX` settings.
+
 
 ---
 

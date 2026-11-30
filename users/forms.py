@@ -2,6 +2,7 @@ import logging
 
 from django import forms
 from django.apps import apps
+from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
 from django.utils.translation import gettext_lazy as _
 from kombu.exceptions import OperationalError
@@ -128,6 +129,13 @@ class UserForm(forms.ModelForm):
             self.fields.pop("is_manager")
             self.fields.pop("is_editor")
             self.fields.pop("is_curator")
+        if settings.SOCIAL_MEDIA_LINK_DOMAINS:
+            self.fields["social_media_links"].help_text = (
+                f"Up to {settings.SOCIAL_MEDIA_LINKS_MAX} comma-separated links to your profiles on "
+                f"{', '.join(settings.SOCIAL_MEDIA_LINK_DOMAINS)}."
+            )
+        else:
+            self.fields.pop("social_media_links")
 
 
 class ChannelForm(forms.ModelForm):

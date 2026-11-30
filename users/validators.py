@@ -1,5 +1,7 @@
 import re
+from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.core import validators
 from django.core.exceptions import ValidationError
 from django.utils.deconstruct import deconstructible
@@ -147,3 +149,49 @@ def is_valid_url(url):
     """
     url = url.strip()
     return url.startswith("/") or url.startswith("#") or url.startswith("http://") or url.startswith("https://")
+
+
+def _is_social_media_link(link):
+    # Browsers read "\" as "/", so a backslash can move the host they open away from what urlsplit reports.
+    if "\\" in link:
+        return False
+    try:
+        url = urlsplit(link)
+        host = url.hostname or ""
+    except ValueError:
+        return False
+    return url.scheme in ("http", "https") and any(
+        host == domain or host.endswith(f".{domain}") for domain in settings.SOCIAL_MEDIA_LINK_DOMAINS
+    )
+
+
+def _split_social_media_links(value):
+    return [link.strip() for link in (value or "").split(",") if link.strip()]
+
+
+def supported_social_media_links(value):
+    """Return the stored links that pass the platform allowlist, for values saved before validation."""
+    return [link for link in _split_social_media_links(value) if _is_social_media_link(link)]
+
+
+def validate_social_media_links(value):
+    links = _split_social_media_links(value)
+    unsupported = [link for link in links if not _is_social_media_link(link)]
+    if unsupported and not settings.SOCIAL_MEDIA_LINK_DOMAINS:
+        raise ValidationError(
+            "Remove %(links)s. This site does not accept social links.",
+            code="social_links_turned_off",
+            params={"links": ", ".join(unsupported)},
+        )
+    if unsupported:
+        raise ValidationError(
+            "Remove %(links)s. Social links must point to %(domains)s.",
+            code="unsupported_social_platform",
+            params={"links": ", ".join(unsupported), "domains": ", ".join(settings.SOCIAL_MEDIA_LINK_DOMAINS)},
+        )
+    if len(links) > settings.SOCIAL_MEDIA_LINKS_MAX:
+        raise ValidationError(
+            "Add at most %(limit)d social links.",
+            code="too_many_social_links",
+            params={"limit": settings.SOCIAL_MEDIA_LINKS_MAX},
+        )

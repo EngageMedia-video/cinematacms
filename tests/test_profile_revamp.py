@@ -38,6 +38,20 @@ class ProfileRevampViewTests(TestCase):
         self.assertContains(response, 'id="profile-initial-data"')
         self.assertContains(response, '"username": "profile-owner"')
 
+    def test_profile_leaves_out_social_links_to_unsupported_sites_saved_before_validation(self):
+        User.objects.filter(pk=self.owner.pk).update(
+            social_media_links="https://www.instagram.com/festival, https://free-prizes.example/claim, "
+            "javascript://www.facebook.com/%0Aalert(1), https://evil.example\\@www.facebook.com/x, https://[broken"
+        )
+
+        response = self.client.get(self.owner.get_absolute_url())
+
+        self.assertContains(response, "https://www.instagram.com/festival")
+        self.assertNotContains(response, "free-prizes.example")
+        self.assertNotContains(response, "javascript:")
+        self.assertNotContains(response, "evil.example")
+        self.assertNotContains(response, "https://[broken")
+
     def test_owner_can_open_private_tabs(self):
         self.client.force_login(self.owner)
 
@@ -234,6 +248,27 @@ class ProfileRevampViewTests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(long_body.status_code, 400)
+
+    def test_user_detail_returns_only_supported_social_links(self):
+        User.objects.filter(pk=self.owner.pk).update(
+            social_media_links="https://free-prizes.example/claim, https://www.instagram.com/festival, "
+            "https://vimeo.com/festival"
+        )
+
+        response = self.client.get(f"/api/v1/users/{self.owner.username}")
+
+        self.assertEqual(
+            response.json()["social_media_links"],
+            "https://www.instagram.com/festival, https://vimeo.com/festival",
+        )
+
+    @override_settings(SOCIAL_MEDIA_LINK_DOMAINS=[])
+    def test_user_detail_returns_no_social_links_when_the_deployment_turns_them_off(self):
+        User.objects.filter(pk=self.owner.pk).update(social_media_links="https://www.instagram.com/festival")
+
+        response = self.client.get(f"/api/v1/users/{self.owner.username}")
+
+        self.assertEqual(response.json()["social_media_links"], "")
 
     def test_user_detail_exposes_profile_header_fields(self):
         response = self.client.get(f"/api/v1/users/{self.owner.username}")

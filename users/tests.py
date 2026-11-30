@@ -1,6 +1,7 @@
 # from allauth.mfa.utils import encrypt, decrypt
 import tempfile
 import time
+from pathlib import Path
 
 from allauth.mfa.totp.internal.auth import (
     TOTP,
@@ -14,6 +15,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from .models import User
+from .serializers import UserDetailSerializer
 
 
 @override_settings(MFA_REQUIRED_ROLES=["superuser", "manager", "curator"])
@@ -421,6 +423,157 @@ class EditProfileMentionOptOutTest(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'name="allow_mentions"')
+
+
+class EditProfileSocialLinksTest(TestCase):
+    """Edit Profile only accepts social links to the supported platforms."""
+
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user(
+            username="festival_account",
+            email="festival_account@example.com",
+            password="securepassword123",
+            name="Festival Account",
+        )
+        self.client.login(username="festival_account", password="securepassword123")
+
+    def _save_profile(self, social_media_links):
+        with tempfile.TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            # UserForm.clean_logo reads the size of the default logo, which a deployment ships.
+            default_logo = Path(media_root, self.user.logo.name)
+            default_logo.parent.mkdir(parents=True)
+            default_logo.write_bytes(b"logo")
+            return self.client.post(
+                reverse("edit_user", kwargs={"username": self.user.username}),
+                {
+                    "name": self.user.name,
+                    "email": self.user.email,
+                    "social_media_links": social_media_links,
+                },
+            )
+
+    def _social_links_errors(self, response):
+        self.assertEqual(response.status_code, 200, "the form should be shown again with an error")
+        return " ".join(response.context["form"].errors.get("social_media_links", []))
+
+    def test_the_edit_page_names_the_default_domains_and_limit(self):
+        response = self.client.get(reverse("edit_user", kwargs={"username": self.user.username}))
+
+        self.assertContains(
+            response,
+            "Up to 8 comma-separated links to your profiles on facebook.com, instagram.com, x.com, twitter.com, "
+            "youtube.com, youtu.be, vimeo.com, tiktok.com, linkedin.com, bsky.app, threads.com, threads.net.",
+        )
+
+    def test_a_link_to_an_unsupported_site_is_rejected_and_nothing_is_saved(self):
+        response = self._save_profile("https://www.instagram.com/festival, https://free-prizes.example/claim")
+
+        self.assertIn("free-prizes.example", self._social_links_errors(response))
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.social_media_links, "")
+
+    def test_links_to_supported_platforms_are_saved(self):
+        links = "https://www.facebook.com/festival, https://m.youtube.com/@festival, https://youtu.be/abc123, https://WWW.Instagram.com/festival"
+
+        response = self._save_profile(links)
+
+        self.assertRedirects(response, self.user.get_absolute_url(), fetch_redirect_response=False)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.social_media_links, links)
+
+    def test_hosts_that_only_look_like_a_supported_platform_are_rejected(self):
+        for link in (
+            "https://notfacebook.com/festival",
+            "https://facebook.com.evil.example/festival",
+            "https://facebook.com@evil.example/festival",
+        ):
+            with self.subTest(link=link):
+                response = self._save_profile(link)
+
+                self.assertIn(link, self._social_links_errors(response))
+
+    def test_a_link_that_a_browser_would_open_on_another_host_is_rejected(self):
+        # Browsers read "\" as "/", so this opens evil.example; Python's urlsplit sees facebook.com.
+        link = "https://evil.example\\@www.facebook.com/festival"
+
+        response = self._save_profile(link)
+
+        self.assertIn("evil.example", self._social_links_errors(response))
+
+    def test_a_malformed_link_is_rejected_instead_of_failing_the_save(self):
+        response = self._save_profile("https://[www.facebook.com/festival")
+
+        self.assertIn("https://[www.facebook.com/festival", self._social_links_errors(response))
+
+    def test_more_than_eight_links_are_rejected(self):
+        nine_links = ", ".join(f"https://www.facebook.com/festival-{n}" for n in range(9))
+
+        response = self._save_profile(nine_links)
+
+        self.assertIn("at most 8 social links", self._social_links_errors(response))
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.social_media_links, "")
+
+    def test_a_supported_platform_link_with_a_non_web_scheme_is_rejected(self):
+        response = self._save_profile("javascript://www.facebook.com/%0Aalert(document.cookie)")
+
+        self.assertIn("javascript://www.facebook.com", self._social_links_errors(response))
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.social_media_links, "")
+
+    @override_settings(SOCIAL_MEDIA_LINK_DOMAINS=["letterboxd.com"])
+    def test_a_deployment_list_of_domains_replaces_the_default_list(self):
+        saved = self._save_profile("https://letterboxd.com/festival")
+        rejected = self._save_profile("https://www.facebook.com/festival")
+
+        self.assertRedirects(saved, self.user.get_absolute_url(), fetch_redirect_response=False)
+        self.assertIn("www.facebook.com", self._social_links_errors(rejected))
+
+    @override_settings(SOCIAL_MEDIA_LINK_DOMAINS=["letterboxd.com", "vimeo.com"], SOCIAL_MEDIA_LINKS_MAX=3)
+    def test_the_edit_page_names_the_domains_and_limit_of_the_deployment(self):
+        response = self.client.get(reverse("edit_user", kwargs={"username": self.user.username}))
+
+        self.assertContains(response, "Up to 3 comma-separated links to your profiles on letterboxd.com, vimeo.com.")
+
+    @override_settings(SOCIAL_MEDIA_LINK_DOMAINS=[])
+    def test_an_empty_domain_list_removes_the_field_from_the_edit_page(self):
+        response = self.client.get(reverse("edit_user", kwargs={"username": self.user.username}))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'name="social_media_links"')
+
+    @override_settings(SOCIAL_MEDIA_LINKS_MAX=2)
+    def test_a_deployment_can_lower_the_link_limit(self):
+        response = self._save_profile("https://vimeo.com/a, https://vimeo.com/b, https://vimeo.com/c")
+
+        self.assertIn("at most 2 social links", self._social_links_errors(response))
+
+
+class UserDetailSerializerSocialLinksTest(TestCase):
+    """The profile API serializer applies the same social link allowlist as Edit Profile."""
+
+    def test_a_link_to_an_unsupported_site_is_invalid(self):
+        user = User.objects.create_user(username="api_account", password="securepassword123")
+        serializer = UserDetailSerializer(
+            user, data={"social_media_links": "https://free-prizes.example/claim"}, partial=True
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("free-prizes.example", " ".join(serializer.errors["social_media_links"]))
+
+    @override_settings(SOCIAL_MEDIA_LINK_DOMAINS=[])
+    def test_a_link_is_refused_with_a_clear_reason_when_the_deployment_turns_social_links_off(self):
+        user = User.objects.create_user(username="api_account", password="securepassword123")
+        serializer = UserDetailSerializer(
+            user, data={"social_media_links": "https://www.instagram.com/festival"}, partial=True
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertEqual(
+            serializer.errors["social_media_links"],
+            ["Remove https://www.instagram.com/festival. This site does not accept social links."],
+        )
 
 
 class EditChannelTest(TestCase):

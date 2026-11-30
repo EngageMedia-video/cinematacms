@@ -10,6 +10,7 @@ from .csp import build_policy, frame_ancestors_only
 from .runtime_config import (
     env_bool,
     env_csv,
+    env_domains,
     env_float,
     env_int,
     env_optional_bool,
@@ -493,6 +494,27 @@ MFA_TOTP_ISSUER = "Cinemata"
 USERS_CAN_SELF_REGISTER = True
 
 RESTRICTED_DOMAINS_FOR_USER_REGISTRATION = ["xxx.com", "emaildomainwhatever.com"]
+
+# Profile social links may point only to these domains and their subdomains.
+# See docs/customization/profile-social-links.md.
+SOCIAL_MEDIA_LINK_DOMAINS = env_domains(
+    "SOCIAL_MEDIA_LINK_DOMAINS",
+    [
+        "facebook.com",
+        "instagram.com",
+        "x.com",
+        "twitter.com",
+        "youtube.com",
+        "youtu.be",
+        "vimeo.com",
+        "tiktok.com",
+        "linkedin.com",
+        "bsky.app",
+        "threads.com",
+        "threads.net",
+    ],
+)
+SOCIAL_MEDIA_LINKS_MAX = env_int("SOCIAL_MEDIA_LINKS_MAX", 8)
 
 # valid options include 'all', 'email_verified', 'advancedUser'
 CAN_ADD_MEDIA = "all"
