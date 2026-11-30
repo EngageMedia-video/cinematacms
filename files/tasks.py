@@ -1333,7 +1333,9 @@ def get_list_of_popular_media():
     media_ids = [a[0] for a in x]
     media_ids.extend([a[0] for a in y])
     media_ids = list(set(media_ids))
-    popular_media_cache.set("popular_media_ids", media_ids, POPULAR_MEDIA_CACHE_SECONDS)
+    if not popular_media_cache.set("popular_media_ids", media_ids, POPULAR_MEDIA_CACHE_SECONDS):
+        logger.warning("Could not save the popular media list; recommended pages show the fallback list")
+        return {"outcome": "failed", "reason_code": "dependency_unavailable", "processed": len(media_x), "failed": 1}
     logger.info("saved popular media ids")
 
     return {"outcome": "succeeded", "processed": len(media_x), "changed": len(media_ids)}

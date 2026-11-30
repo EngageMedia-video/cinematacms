@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase
 
@@ -40,3 +42,13 @@ class GetListOfPopularMediaTests(TestCase):
             [self.watched.friendly_token, self.liked.friendly_token],
         )
         self.assertCountEqual(show_recommended_media(request=None), [self.watched, self.liked])
+
+    def test_a_failed_cache_write_reports_a_failed_run(self):
+        with mock.patch.object(tasks.popular_media_cache, "set", return_value=False):
+            result = tasks.get_list_of_popular_media()
+
+        self.assertEqual(
+            result,
+            {"outcome": "failed", "reason_code": "dependency_unavailable", "processed": 3, "failed": 1},
+        )
+        self.assertIsNone(popular_media_cache.get("popular_media_ids"))
