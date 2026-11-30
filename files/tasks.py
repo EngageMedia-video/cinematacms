@@ -79,6 +79,8 @@ scheduled_task_lock_cache = owned_cache.bind("scheduled_task_lock")
 
 logger = get_task_logger(__name__)
 
+POPULAR_MEDIA_CACHE_SECONDS = 60 * 60 * 12
+
 # Each re-encoded media may start a full split of its source, so one run of
 # check_running_states replaces at most this many and leaves the rest for later runs.
 STALE_ENCODING_MEDIA_PER_RUN = 10
@@ -1331,10 +1333,10 @@ def get_list_of_popular_media():
     media_ids = [a[0] for a in x]
     media_ids.extend([a[0] for a in y])
     media_ids = list(set(media_ids))
-    popular_media_cache.set("popular_media_ids", media_ids, 60 * 60 * 12)
+    popular_media_cache.set("popular_media_ids", media_ids, POPULAR_MEDIA_CACHE_SECONDS)
     logger.info("saved popular media ids")
 
-    return media_ids
+    return {"outcome": "succeeded", "processed": len(media_x), "changed": len(media_ids)}
 
 
 @task(name="update_listings_thumbnails", queue="long_tasks")
