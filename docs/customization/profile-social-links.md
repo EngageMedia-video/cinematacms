@@ -1,7 +1,9 @@
 # Profile social links
 
 Members add up to five links on Edit Profile, and the Details section of their
-profile shows them. A link to a known platform shows the platform's icon and the
+profile shows them. The v2 Edit Profile page (flag `ui_v2_edit_profile`) has one
+row per link and shows, as the member types, how each link will appear; the v1
+page has one comma-separated field. Both pages save through the same rules. A link to a known platform shows the platform's icon and the
 account's @handle. Any other link shows its full address, so visitors can see
 where it leads before they open it.
 

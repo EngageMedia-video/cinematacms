@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.utils.deconstruct import deconstructible
 from django.utils.translation import gettext_lazy as _
 
-from .social_links import SocialLinkError, parse_social_link, split_social_links
+from .social_links import social_link_rows, split_social_links
 
 
 @deconstructible
@@ -160,20 +160,13 @@ def validate_social_media_links(value):
             code="social_links_turned_off",
             params={"links": ", ".join(links)},
         )
-    errors = []
-    seen = set()
-    for link in links:
-        try:
-            parsed = parse_social_link(link)
-            if parsed.key in seen:
-                raise SocialLinkError(parsed.duplicate_message)
-            seen.add(parsed.key)
-        except SocialLinkError as error:
-            errors.append(
-                ValidationError(
-                    "%(link)s: %(reason)s", code="invalid_social_link", params={"link": link, "reason": str(error)}
-                )
-            )
+    errors = [
+        ValidationError(
+            "%(link)s: %(reason)s", code="invalid_social_link", params={"link": row["url"], "reason": row["error"]}
+        )
+        for row in social_link_rows(value)
+        if row["error"]
+    ]
     if errors:
         raise ValidationError(errors)
     if len(links) > settings.SOCIAL_MEDIA_LINKS_MAX:

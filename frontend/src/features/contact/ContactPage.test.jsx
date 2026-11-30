@@ -1,0 +1,125 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ContactPage } from './ContactPage';
+
+const SIGNED_OUT = { action: '/contact', sender: null, recaptchaSiteKey: null };
+const SIGNED_IN = { ...SIGNED_OUT, sender: { name: 'Rivers Collective', email: 'rivers@example.org' } };
+
+function respond(status, body) {
+	return vi.fn(async () => ({ ok: status < 400, status, json: async () => body }));
+}
+
+describe('ContactPage', () => {
+	beforeEach(() => {
+		window.CinemataAnalytics = { trackEvents: vi.fn() };
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		delete window.CinemataAnalytics;
+		delete window.grecaptcha;
+	});
+
+	it('asks a visitor for an email address and points password trouble to the curators', () => {
+		render(<ContactPage config={SIGNED_OUT} />);
+
+		expect(screen.getByRole('textbox', { name: 'Your name (optional)' })).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Your email' })).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Message' })).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'curators@cinemata.org' })).toHaveAttribute(
+			'href',
+			'mailto:curators@cinemata.org'
+		);
+	});
+
+	it('shows a member which account the message comes from', () => {
+		render(<ContactPage config={SIGNED_IN} />);
+
+		expect(screen.queryByRole('textbox', { name: 'Your email' })).toBeNull();
+		expect(screen.getByText(/^Sending as/)).toHaveTextContent(
+			'Sending as Rivers Collective (rivers@example.org). We reply to this address.'
+		);
+	});
+
+	it('lists every problem and sends nothing while a required field is empty', async () => {
+		const fetch = respond(200, { success: true });
+		vi.stubGlobal('fetch', fetch);
+		const user = userEvent.setup();
+		render(<ContactPage config={SIGNED_OUT} />);
+
+		await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+		const alert = screen.getByRole('alert');
+		expect(alert).toHaveTextContent('Your message wasn’t sent. Fix these and try again:');
+		expect(alert).toHaveTextContent('Your email: Enter an email address, such as name@example.org.');
+		expect(alert).toHaveTextContent('Message: Write a message.');
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it('sends the message and names the reply address', async () => {
+		const fetch = respond(200, {
+			success: true,
+			replyTo: 'dara@example.org',
+			analytics_events: [{ name: 'contact_form_accepted' }],
+		});
+		vi.stubGlobal('fetch', fetch);
+		const user = userEvent.setup();
+		render(<ContactPage config={SIGNED_OUT} />);
+
+		await user.type(screen.getByRole('textbox', { name: 'Your email' }), 'dara@example.org');
+		await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello Cinemata');
+		await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+		expect(await screen.findByRole('heading', { name: 'Message sent' })).toBeInTheDocument();
+		expect(screen.getByText(/Thanks for contacting us/)).toHaveTextContent(
+			'Thanks for contacting us. A curator replies to dara@example.org, usually within a few working days.'
+		);
+		const [url, request] = fetch.mock.calls[0];
+		expect(url).toBe('/contact');
+		expect(request.headers['X-Requested-With']).toBe('XMLHttpRequest');
+		expect(request.body.get('from_email')).toBe('dara@example.org');
+		expect(request.body.get('message')).toBe('Hello Cinemata');
+		expect(window.CinemataAnalytics.trackEvents).toHaveBeenCalledWith([{ name: 'contact_form_accepted' }]);
+
+		await user.click(screen.getByRole('button', { name: 'Send another message' }));
+
+		expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+		expect(screen.getByRole('textbox', { name: 'Your email' })).toHaveValue('dara@example.org');
+	});
+
+	it('lists the errors the server returns', async () => {
+		vi.stubGlobal(
+			'fetch',
+			respond(400, { success: false, errors: { from_email: ['Enter a valid email address.'] } })
+		);
+		const user = userEvent.setup();
+		render(<ContactPage config={SIGNED_IN} />);
+
+		await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello Cinemata');
+		await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+		expect(await screen.findByRole('alert')).toHaveTextContent('Your email: Enter a valid email address.');
+	});
+
+	it('sends the reCAPTCHA answer when the site uses reCAPTCHA', async () => {
+		const fetch = respond(200, { success: true, replyTo: 'rivers@example.org' });
+		vi.stubGlobal('fetch', fetch);
+		window.grecaptcha = {
+			ready: (callback) => callback(),
+			render: vi.fn(() => 7),
+			getResponse: vi.fn(() => 'sample-answer'),
+			reset: vi.fn(),
+		};
+		const user = userEvent.setup();
+		render(<ContactPage config={{ ...SIGNED_IN, recaptchaSiteKey: 'sample-site-key' }} />);
+
+		await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello Cinemata');
+		await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+		await screen.findByRole('heading', { name: 'Message sent' });
+		expect(window.grecaptcha.render).toHaveBeenCalledWith(expect.any(HTMLElement), { sitekey: 'sample-site-key' });
+		expect(window.grecaptcha.getResponse).toHaveBeenCalledWith(7);
+		expect(fetch.mock.calls[0][1].body.get('g-recaptcha-response')).toBe('sample-answer');
+	});
+});

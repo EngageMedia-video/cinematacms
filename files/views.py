@@ -563,8 +563,23 @@ def export_users(request):
     return response
 
 
+def _contact_page_config(request):
+    """What the v2 Contact page needs: who the message comes from, and the reCAPTCHA key when it is set up."""
+    user = request.user
+    recaptcha = getattr(settings, "RECAPTCHA_PUBLIC_KEY", "") and getattr(settings, "RECAPTCHA_PRIVATE_KEY", "")
+    return {
+        "action": reverse("contact"),
+        "sender": {"name": user.name, "email": user.email} if user.is_authenticated else None,
+        "recaptchaSiteKey": settings.RECAPTCHA_PUBLIC_KEY if recaptcha else None,
+    }
+
+
+# The v2 page posts with fetch and sends the token from the cookie, so a visitor needs the cookie.
+@ensure_csrf_cookie
 def contact(request):
-    context = {}
+    context = {"contact_page_config": _contact_page_config(request)}
+    # The v2 page sends in the background and shows the result itself.
+    in_background = request.headers.get("x-requested-with") == "XMLHttpRequest"
     if request.method == "GET":
         form = ContactForm(request.user)
         context["form"] = form
@@ -602,18 +617,28 @@ Sender email: %s\n
                 headers={"X-Cinemata-Email-Kind": "contact_form"},
             )
             email.send(fail_silently=True)
-            from cms.analytics import queue_action
+            from cms.analytics import action_events, queue_action
 
+            if in_background:
+                return JsonResponse(
+                    {
+                        "success": True,
+                        "replyTo": from_email,
+                        "analytics_events": action_events(request, "contact_form_accepted"),
+                    }
+                )
             queue_action(request, "contact_form_accepted")
             success_msg = "Message was queued. Thanks for contacting us."
             context["success_msg"] = success_msg
 
         else:
+            if in_background:
+                return JsonResponse({"success": False, "errors": form.errors}, status=400)
             if "captcha" in form.errors:
                 messages.error(request, "CAPTCHA validation failed. Please try again.")
                 return HttpResponseRedirect("/contact")
 
-    return render(request, "cms/contact.html", context)
+    return render(request, resolve_template(request, "contact"), context)
 
 
 def categories(request):

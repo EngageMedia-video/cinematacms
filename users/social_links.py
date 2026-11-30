@@ -1,7 +1,7 @@
 """The social links a profile shows: which platform each link belongs to, and which links a profile may save."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
@@ -193,6 +193,28 @@ def parse_social_link(text):
     if handle is None:
         raise SocialLinkError(f"Link to your {platform.name} profile, not a post or page on {platform.name}.")
     return SocialLink(url=href, key=f"{platform.id}:{handle.lower()}", platform=platform, handle=handle)
+
+
+def social_link_rows(value):
+    """Return each stored link with the reason it cannot be saved, or None. The second copy of a link is a duplicate."""
+    rows = []
+    seen = set()
+    for text in split_social_links(value):
+        try:
+            link = parse_social_link(text)
+            if link.key in seen:
+                raise SocialLinkError(link.duplicate_message)
+            seen.add(link.key)
+        except SocialLinkError as error:
+            rows.append({"url": text, "error": str(error)})
+        else:
+            rows.append({"url": text, "error": None})
+    return rows
+
+
+def platforms_for_client():
+    """The platform rules, for a page that previews how each link will show before it is saved."""
+    return [asdict(platform) for platform in PLATFORMS]
 
 
 def social_links_to_show(value):
