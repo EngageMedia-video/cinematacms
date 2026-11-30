@@ -71,12 +71,12 @@ function Details({ author }) {
 				{rows
 					.filter((row) => row.value)
 					.map((row) => (
-						<div key={row.label} className="grid gap-1 sm:grid-cols-[120px_1fr]">
+						<div key={row.label} className="grid gap-1">
 							<dt className="body-body-14-regular inline-flex items-center gap-2 text-text-muted">
 								<Icon name={row.icon} size="xs" decorative />
 								{row.label}
 							</dt>
-							<dd className="body-body-14-regular m-0 min-w-0 break-words text-text">
+							<dd className="body-body-14-regular m-0 min-w-0 break-words pl-[22px] text-text">
 								{row.href ? (
 									<a
 										href={row.href}
@@ -93,12 +93,12 @@ function Details({ author }) {
 						</div>
 					))}
 				{socialLinks.length ? (
-					<div className="grid gap-1 sm:grid-cols-[120px_1fr]">
+					<div className="grid gap-1">
 						<dt className="body-body-14-regular inline-flex items-center gap-2 text-text-muted">
 							<Icon name="profileLinks" size="xs" decorative />
 							Links
 						</dt>
-						<dd className="body-body-14-regular m-0 min-w-0 text-text">
+						<dd className="body-body-14-regular m-0 min-w-0 pl-[22px] text-text">
 							<ul aria-label="Social and other links" className="m-0 flex list-none flex-col gap-1.5 p-0">
 								{socialLinks.map((link) => (
 									<li key={link.href} className="flex min-w-0 leading-5">
