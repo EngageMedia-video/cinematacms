@@ -19,29 +19,35 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCE_DIRS = ("frontend/src", "templates")
 SOURCE_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".mdx", ".html", ".css", ".scss"}
 
-TOKEN = r"(?:bg|text|border|ring)-[a-z0-9-]*[a-z0-9]"
+TOKEN = r"(?:bg|text|border|ring)(?:-[a-z0-9-]*[a-z0-9])?"
 COLOR_UTILITY = (
     r"(?:bg|text|border(?:-[trblxyse])?|ring(?:-offset)?|outline|stroke|fill|divide"
     r"|decoration|accent|caret|placeholder|from|via|to|shadow)"
 )
 UTILITY_REFERENCE = re.compile(rf"(?<![\w-]){COLOR_UTILITY}-({TOKEN})(?![\w-])")
-VAR_REFERENCE = re.compile(rf"var\(--(?:color-)?({TOKEN})\b")
-DEFINITION = re.compile(rf"--(?:color-)?({TOKEN}):")
+VAR_REFERENCE = re.compile(rf"var\(--((?:color-)?{TOKEN})(?![\w-])")
+DEFINITION = re.compile(rf"--((?:color-)?{TOKEN}):")
 
 
-def defined_tokens(sources):
+def defined_properties(sources):
     return {name for text in sources.values() for name in DEFINITION.findall(text)}
 
 
 def unknown_references(sources):
-    """Return `(path, line, name)` for each color token reference with no definition."""
-    defined = defined_tokens(sources)
+    """Return `(path, line, name)` for each color token reference with no definition.
+
+    A utility resolves through either `--color-<name>` or `--<name>`; a `var()`
+    reference needs the exact custom property it names.
+    """
+    defined = defined_properties(sources)
     found = []
     for path, text in sources.items():
-        for pattern in (UTILITY_REFERENCE, VAR_REFERENCE):
-            for match in pattern.finditer(text):
-                if match[1] not in defined:
-                    found.append((path, text.count("\n", 0, match.start()) + 1, match[1]))
+        for match in UTILITY_REFERENCE.finditer(text):
+            if match[1] not in defined and f"color-{match[1]}" not in defined:
+                found.append((path, text.count("\n", 0, match.start()) + 1, match[1]))
+        for match in VAR_REFERENCE.finditer(text):
+            if match[1] not in defined:
+                found.append((path, text.count("\n", 0, match.start()) + 1, match[1]))
     return sorted(found)
 
 
