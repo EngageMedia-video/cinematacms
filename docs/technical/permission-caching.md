@@ -73,7 +73,7 @@ Cache is automatically invalidated when media permissions change:
 1. **Media state changes** (public ↔ private ↔ restricted ↔ unlisted)
 2. **Media password changes** (for restricted content)
 3. **Comment workflow changes** (unlisted → public when comments added)
-4. **User permission changes** (when someone becomes editor/manager)
+4. **User role changes** (a user gains or loses superuser, manager, editor or curator)
 
 ### Implementation
 
@@ -87,6 +87,15 @@ def _invalidate_permission_cache(self):
     from .cache_utils import clear_media_permission_cache
     clear_media_permission_cache(self.uid)
 ```
+
+`User.save()` in `users/models.py` handles role changes. Before an update that
+can touch a field in `MEDIA_ACCESS_ROLE_FIELDS` (`is_superuser`, `is_manager`,
+`is_editor`, `is_curator`), it reads the stored values with one query. If a
+value changed, it calls `clear_user_permission_cache(user.id)` through
+`transaction.on_commit()`, so the Django admin, the user edit page, and shell or
+management-command saves all clear the cache. A save with `update_fields` that
+names no role field, such as `["last_login"]`, skips the query. A bulk
+`QuerySet.update()` bypasses `save()` and does not clear the cache.
 
 ## Manual Cache Management
 

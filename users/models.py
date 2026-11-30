@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.core.mail import EmailMessage
-from django.db import models
+from django.db import models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.urls import reverse
@@ -11,8 +11,12 @@ from imagekit.models import ProcessedImageField
 from imagekit.processors import ResizeToFill, ResizeToFit
 
 import files.helpers as helpers
+from files.cache_utils import clear_user_permission_cache
 from files.lists import video_countries
 from files.models import Media, Tag
+
+# The fields that files.methods reads to grant elevated access to private media.
+MEDIA_ACCESS_ROLE_FIELDS = ("is_superuser", "is_manager", "is_editor", "is_curator")
 
 
 class User(AbstractUser):
@@ -190,7 +194,24 @@ class User(AbstractUser):
         strip_text_items = ["name", "description", "institution", "title"]
         for item in strip_text_items:
             setattr(self, item, strip_tags(getattr(self, item, None)))
+        stored_access_roles = self._stored_access_roles(kwargs.get("update_fields"))
         super(User, self).save(*args, **kwargs)
+        if stored_access_roles is not None and stored_access_roles != self._access_roles():
+            user_id = self.pk
+            # Clearing before commit would let a request that reads the old roles re-cache them.
+            transaction.on_commit(lambda: clear_user_permission_cache(user_id), using=self._state.db)
+
+    def _access_roles(self):
+        return tuple(getattr(self, field) for field in MEDIA_ACCESS_ROLE_FIELDS)
+
+    def _stored_access_roles(self, update_fields):
+        if self._state.adding:
+            return None
+        if update_fields is not None and not set(MEDIA_ACCESS_ROLE_FIELDS).intersection(update_fields):
+            return None
+        return (
+            User._base_manager.using(self._state.db).filter(pk=self.pk).values_list(*MEDIA_ACCESS_ROLE_FIELDS).first()
+        )
 
 
 class Channel(models.Model):
