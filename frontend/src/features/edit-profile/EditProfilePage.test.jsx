@@ -154,6 +154,21 @@ describe('EditProfilePage', () => {
 		expect(window.CinemataAnalytics.trackEvents).toHaveBeenCalledWith([{ name: 'profile_update' }]);
 	});
 
+	it('locks the form while the profile is saving', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() => new Promise(() => {}))
+		);
+		const user = userEvent.setup();
+		render(<EditProfilePage config={pageConfig()} />);
+
+		await user.click(screen.getByRole('button', { name: 'Remove social media link 2' }));
+		await user.click(screen.getByRole('button', { name: 'Update profile' }));
+
+		expect(screen.getByRole('textbox', { name: /Name/ })).toBeDisabled();
+		expect(screen.getByRole('textbox', { name: 'Social media link 1' })).toBeDisabled();
+	});
+
 	it('lists the errors the server returns', async () => {
 		vi.stubGlobal('fetch', respond(400, { success: false, errors: { email: ['Enter a valid email address.'] } }));
 		const user = userEvent.setup();

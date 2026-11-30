@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ContactPage } from './ContactPage';
@@ -19,6 +19,8 @@ describe('ContactPage', () => {
 		vi.unstubAllGlobals();
 		delete window.CinemataAnalytics;
 		delete window.grecaptcha;
+		delete window.cmsRecaptchaApiReady;
+		document.head.querySelectorAll('script[data-recaptcha-api]').forEach((script) => script.remove());
 	});
 
 	it('asks a visitor for an email address and points password trouble to the curators', () => {
@@ -86,6 +88,46 @@ describe('ContactPage', () => {
 
 		expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
 		expect(screen.getByRole('textbox', { name: 'Your email' })).toHaveValue('dara@example.org');
+	});
+
+	it('locks the message while it is sending', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() => new Promise(() => {}))
+		);
+		const user = userEvent.setup();
+		render(<ContactPage config={SIGNED_IN} />);
+
+		await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello Cinemata');
+		await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+		expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled();
+	});
+
+	it('keeps sending off until reCAPTCHA is ready', async () => {
+		render(<ContactPage config={{ ...SIGNED_IN, recaptchaSiteKey: 'sample-site-key' }} />);
+
+		expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+		window.grecaptcha = { render: vi.fn(() => 3), getResponse: vi.fn(), reset: vi.fn() };
+		act(() => window.cmsRecaptchaApiReady());
+
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
+		expect(window.grecaptcha.render).toHaveBeenCalledWith(expect.any(HTMLElement), { sitekey: 'sample-site-key' });
+	});
+
+	it('offers a retry when reCAPTCHA does not load', async () => {
+		const user = userEvent.setup();
+		render(<ContactPage config={{ ...SIGNED_IN, recaptchaSiteKey: 'sample-site-key' }} />);
+		const failed = document.head.querySelector('script[data-recaptcha-api]');
+
+		act(() => failed.dispatchEvent(new Event('error')));
+		expect(await screen.findByText(/reCAPTCHA could not load/)).toBeInTheDocument();
+		await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+		const scripts = document.head.querySelectorAll('script[data-recaptcha-api]');
+		expect(scripts).toHaveLength(1);
+		expect(scripts[0]).not.toBe(failed);
+		expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
 	});
 
 	it('lists the errors the server returns', async () => {

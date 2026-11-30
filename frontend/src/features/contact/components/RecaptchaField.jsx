@@ -1,37 +1,82 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '../../shared/components';
 
 // cms/csp.py allows scripts from www.google.com/recaptcha/, so the page can load the API itself.
-const RECAPTCHA_SCRIPT = 'https://www.google.com/recaptcha/api.js?render=explicit';
+// With render=explicit, the API calls the onload function once grecaptcha.render can be used.
+const READY_CALLBACK = 'cmsRecaptchaApiReady';
+const RECAPTCHA_SCRIPT = `https://www.google.com/recaptcha/api.js?onload=${READY_CALLBACK}&render=explicit`;
+
+let pendingLoad = null;
 
 function loadRecaptcha() {
 	if (window.grecaptcha?.render) return Promise.resolve(window.grecaptcha);
-	return new Promise((resolve) => {
-		let script = document.querySelector(`script[src="${RECAPTCHA_SCRIPT}"]`);
-		if (!script) {
-			script = document.createElement('script');
-			script.src = RECAPTCHA_SCRIPT;
-			script.async = true;
-			document.head.appendChild(script);
-		}
-		script.addEventListener('load', () => window.grecaptcha.ready(() => resolve(window.grecaptcha)));
+	if (pendingLoad) return pendingLoad;
+	pendingLoad = new Promise((resolve, reject) => {
+		// A script that failed once is removed, so a retry fetches the API again.
+		document.querySelectorAll('script[data-recaptcha-api]').forEach((script) => script.remove());
+		window[READY_CALLBACK] = () => {
+			pendingLoad = null;
+			resolve(window.grecaptcha);
+		};
+		const script = document.createElement('script');
+		script.src = RECAPTCHA_SCRIPT;
+		script.async = true;
+		script.dataset.recaptchaApi = '';
+		script.addEventListener('error', () => {
+			script.remove();
+			pendingLoad = null;
+			reject(new Error('The reCAPTCHA API did not load.'));
+		});
+		document.head.appendChild(script);
 	});
+	return pendingLoad;
 }
 
-export function RecaptchaField({ siteKey, widgetRef }) {
+export function RecaptchaField({ siteKey, widgetRef, onReadyChange }) {
 	const containerRef = useRef(null);
+	const [attempt, setAttempt] = useState(0);
+	const [failed, setFailed] = useState(false);
 
 	useEffect(() => {
 		let cancelled = false;
-		loadRecaptcha().then((grecaptcha) => {
-			grecaptcha.ready(() => {
-				if (cancelled || !containerRef.current || containerRef.current.childElementCount) return;
-				widgetRef.current = grecaptcha.render(containerRef.current, { sitekey: siteKey });
-			});
-		});
+		loadRecaptcha().then(
+			(grecaptcha) => {
+				if (cancelled || !containerRef.current) return;
+				if (!containerRef.current.childElementCount) {
+					widgetRef.current = grecaptcha.render(containerRef.current, { sitekey: siteKey });
+				}
+				onReadyChange(true);
+			},
+			() => {
+				if (!cancelled) setFailed(true);
+			}
+		);
 		return () => {
 			cancelled = true;
 		};
-	}, [siteKey, widgetRef]);
+	}, [attempt, onReadyChange, siteKey, widgetRef]);
 
-	return <div ref={containerRef} />;
+	return (
+		<div>
+			<div ref={containerRef} />
+			{failed ? (
+				<div className="mt-2 flex flex-wrap items-center gap-3">
+					<p className="body-body-14-regular m-0 text-text-danger">
+						reCAPTCHA could not load. Check your connection and try again.
+					</p>
+					<Button
+						type="button"
+						variant="secondary-outline"
+						size="sm"
+						onClick={() => {
+							setFailed(false);
+							setAttempt((count) => count + 1);
+						}}
+					>
+						Try again
+					</Button>
+				</div>
+			) : null}
+		</div>
+	);
 }

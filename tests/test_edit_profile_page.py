@@ -106,6 +106,13 @@ class EditProfilePageConfigTests(EditProfilePageTestCase):
             ["instagram", "facebook", "youtube", "vimeo", "tiktok", "x", "threads", "bluesky", "linkedin"],
         )
 
+    @override_settings(SOCIAL_MEDIA_LINKS_MAX=0)
+    def test_no_link_rows_are_sent_when_social_links_are_off(self):
+        # The page hides the field, so a stored link must not block the save.
+        User.objects.filter(pk=self.user.pk).update(social_media_links="https://www.instagram.com/")
+
+        self.assertEqual(self.page_config()["socialLinks"]["rows"], [])
+
     def test_only_an_administrator_receives_the_roles(self):
         member_roles = self.page_config()["values"].get("roles")
         admin = User.objects.create_superuser(
@@ -150,6 +157,25 @@ class EditProfileBackgroundSaveTests(EditProfilePageTestCase):
             response.json()["errors"]["social_media_links"],
             ["https://www.instagram.com/: Link to your Instagram profile, not the Instagram home page."],
         )
+
+    def test_a_form_post_with_errors_shows_them_on_the_v1_form_while_the_flag_is_on(self):
+        # A v1 form opened before the flag changed still posts without fetch.
+        self.turn_on_v2()
+        with tempfile.TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            default_logo = Path(media_root, self.user.logo.name)
+            default_logo.parent.mkdir(parents=True)
+            default_logo.write_bytes(b"logo")
+            response = self.client.post(
+                self.url,
+                {
+                    "name": "Rivers Collective",
+                    "email": "rivers@example.org",
+                    "social_media_links": "https://www.instagram.com/",
+                },
+            )
+
+        self.assertTemplateUsed(response, "cms/user_edit.html")
+        self.assertContains(response, "Link to your Instagram profile, not the Instagram home page.")
 
     @override_settings(ANALYTICS_ENABLED=True)
     def test_a_background_save_reports_the_profile_update(self):

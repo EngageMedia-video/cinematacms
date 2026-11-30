@@ -32,18 +32,19 @@ function checkSocialLink(text, platforms) {
 	const trimmed = (text || '').trim();
 	if (!trimmed) return { empty: true };
 	const withScheme = HOST_AND_PORT.test(trimmed) || !SCHEME.test(trimmed) ? `https://${trimmed}` : trimmed;
+	// The profile opens every link over https. Switching before parsing keeps an explicit ":80", as the server does.
+	const httpsText = withScheme.replace(/^http:/i, 'https:');
 	// Browsers read "\" as "/", so the server refuses a backslash.
-	if (withScheme.includes('\\')) return { error: FULL_LINK };
+	if (httpsText.includes('\\')) return { error: FULL_LINK };
 	let url;
 	try {
-		url = new URL(withScheme);
+		url = new URL(httpsText);
 	} catch {
 		return { error: FULL_LINK };
 	}
-	if (url.protocol !== 'http:' && url.protocol !== 'https:') return { error: 'Use a link that starts with https://' };
+	if (url.protocol !== 'https:') return { error: 'Use a link that starts with https://' };
 	if (!url.hostname) return { error: FULL_LINK };
 	if (url.username || url.password) return { error: 'Remove the sign-in details from this link.' };
-	url.protocol = 'https:';
 	const host = url.hostname.toLowerCase();
 	const platform = platformFor(host, platforms);
 	if (!platform) {

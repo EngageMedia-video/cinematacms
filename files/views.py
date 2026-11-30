@@ -638,7 +638,9 @@ Sender email: %s\n
                 messages.error(request, "CAPTCHA validation failed. Please try again.")
                 return HttpResponseRedirect("/contact")
 
-    return render(request, resolve_template(request, "contact"), context)
+    # Only the v1 template shows a form post's result; the v2 page posts with fetch.
+    template = "cms/contact.html" if request.method == "POST" else resolve_template(request, "contact")
+    return render(request, template, context)
 
 
 def categories(request):

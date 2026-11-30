@@ -26,6 +26,8 @@ function ContactForm({ config }) {
 	const [serverErrors, setServerErrors] = useState({});
 	const [problems, setProblems] = useState([]);
 	const [sentTo, setSentTo] = useState('');
+	// Sending waits for the reCAPTCHA widget when the site uses one.
+	const [recaptchaReady, setRecaptchaReady] = useState(!config.recaptchaSiteKey);
 	const recaptchaRef = useRef(null);
 	const send = useSendMessage(config.action);
 
@@ -111,83 +113,90 @@ function ContactForm({ config }) {
 	}
 
 	return (
-		<form noValidate className="flex flex-col gap-8" onSubmit={handleSubmit}>
-			<FieldGroup
-				title="Send a message"
-				description="Questions about Cinemata, a film, or your account. A curator replies by email."
-			>
-				{signedIn ? (
-					<p className="body-body-14-regular m-0 text-text-muted">
-						Sending as <span className="body-body-14-bold text-text-strong">{config.sender.name}</span> (
-						{config.sender.email}). We reply to this address.
-					</p>
-				) : (
-					<>
-						<TextField
-							className="w-full"
-							id="id_name"
-							name="name"
-							label="Your name (optional)"
-							placeholder="Write here..."
-							autoComplete="name"
-							value={values.name}
-							onChange={(event) => setValue('name', event.target.value)}
-						/>
-						<TextField
-							className="w-full"
-							id="id_from_email"
-							name="from_email"
-							type="email"
-							label={LABELS.from_email}
-							required
-							placeholder="Write here..."
-							autoComplete="email"
-							value={values.from_email}
-							invalid={Boolean(errorFor('from_email'))}
-							helperText={errorFor('from_email')}
-							onChange={(event) => setValue('from_email', event.target.value)}
-							onBlur={() => setTouched((current) => ({ ...current, from_email: true }))}
-						/>
-					</>
-				)}
-				<EditorField
-					className="w-full"
-					id="id_message"
-					name="message"
-					label={LABELS.message}
-					required
-					placeholder="Write here..."
-					rows={5}
-					value={values.message}
-					invalid={Boolean(errorFor('message'))}
-					helperText={errorFor('message')}
-					onChange={(event) => setValue('message', event.target.value)}
-					onBlur={() => setTouched((current) => ({ ...current, message: true }))}
-				/>
-				{config.recaptchaSiteKey ? (
-					<RecaptchaField siteKey={config.recaptchaSiteKey} widgetRef={recaptchaRef} />
-				) : null}
-			</FieldGroup>
-
-			{problems.length ? (
-				<div
-					role="alert"
-					className="body-body-14-regular rounded-xl bg-bg-danger-subtle px-5 py-4 text-text-danger"
+		<form noValidate onSubmit={handleSubmit}>
+			{/* Locked while sending, so an edit cannot be lost when the sent message clears. */}
+			<fieldset disabled={send.isPending} className="m-0 flex min-w-0 flex-col gap-8 border-0 p-0">
+				<FieldGroup
+					title="Send a message"
+					description="Questions about Cinemata, a film, or your account. A curator replies by email."
 				>
-					<p className="body-body-14-bold m-0">Your message wasn’t sent. Fix these and try again:</p>
-					<ul className="m-0 mt-2 pl-5">
-						{problems.map((problem) => (
-							<li key={problem}>{problem}</li>
-						))}
-					</ul>
-				</div>
-			) : null}
+					{signedIn ? (
+						<p className="body-body-14-regular m-0 text-text-muted">
+							Sending as <span className="body-body-14-bold text-text-strong">{config.sender.name}</span>{' '}
+							({config.sender.email}). We reply to this address.
+						</p>
+					) : (
+						<>
+							<TextField
+								className="w-full"
+								id="id_name"
+								name="name"
+								label="Your name (optional)"
+								placeholder="Write here..."
+								autoComplete="name"
+								value={values.name}
+								onChange={(event) => setValue('name', event.target.value)}
+							/>
+							<TextField
+								className="w-full"
+								id="id_from_email"
+								name="from_email"
+								type="email"
+								label={LABELS.from_email}
+								required
+								placeholder="Write here..."
+								autoComplete="email"
+								value={values.from_email}
+								invalid={Boolean(errorFor('from_email'))}
+								helperText={errorFor('from_email')}
+								onChange={(event) => setValue('from_email', event.target.value)}
+								onBlur={() => setTouched((current) => ({ ...current, from_email: true }))}
+							/>
+						</>
+					)}
+					<EditorField
+						className="w-full"
+						id="id_message"
+						name="message"
+						label={LABELS.message}
+						required
+						placeholder="Write here..."
+						rows={5}
+						value={values.message}
+						invalid={Boolean(errorFor('message'))}
+						helperText={errorFor('message')}
+						onChange={(event) => setValue('message', event.target.value)}
+						onBlur={() => setTouched((current) => ({ ...current, message: true }))}
+					/>
+					{config.recaptchaSiteKey ? (
+						<RecaptchaField
+							siteKey={config.recaptchaSiteKey}
+							widgetRef={recaptchaRef}
+							onReadyChange={setRecaptchaReady}
+						/>
+					) : null}
+				</FieldGroup>
 
-			<div className="flex flex-col-reverse gap-3 border-t border-border pt-6 sm:flex-row sm:justify-end">
-				<Button type="submit" variant="primary" disabled={send.isPending}>
-					{send.isPending ? 'Sending…' : 'Send message'}
-				</Button>
-			</div>
+				{problems.length ? (
+					<div
+						role="alert"
+						className="body-body-14-regular rounded-xl bg-bg-danger-subtle px-5 py-4 text-text-danger"
+					>
+						<p className="body-body-14-bold m-0">Your message wasn’t sent. Fix these and try again:</p>
+						<ul className="m-0 mt-2 pl-5">
+							{problems.map((problem) => (
+								<li key={problem}>{problem}</li>
+							))}
+						</ul>
+					</div>
+				) : null}
+
+				<div className="flex flex-col-reverse gap-3 border-t border-border pt-6 sm:flex-row sm:justify-end">
+					<Button type="submit" variant="primary" disabled={send.isPending || !recaptchaReady}>
+						{send.isPending ? 'Sending…' : 'Send message'}
+					</Button>
+				</div>
+			</fieldset>
 		</form>
 	);
 }

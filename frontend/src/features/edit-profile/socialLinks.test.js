@@ -140,6 +140,23 @@ describe('checkSocialLinks', () => {
 		]);
 	});
 
+	it('moves an http link to https without losing an explicit port', () => {
+		const results = check(
+			'http://festival.example.org:80/a',
+			'https://festival.example.org/a',
+			'http://festival.example.org:443/b',
+			'https://festival.example.org/b'
+		);
+
+		expect(describeSocialLink(results[0])).toBe('Shows as festival.example.org:80/a');
+		expect(results.map((result) => result.error ?? null)).toEqual([
+			null,
+			null,
+			null,
+			'You already added this link.',
+		]);
+	});
+
 	it('treats an empty row as empty, not as an error', () => {
 		expect(check('   ')[0]).toEqual({ empty: true });
 	});

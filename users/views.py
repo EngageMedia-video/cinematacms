@@ -642,7 +642,8 @@ def edit_user(request, username):
             return JsonResponse({"success": False, "errors": form.errors}, status=400)
     else:
         form = UserForm(request.user, instance=user)
-    template = resolve_template(request, "edit_profile")
+    # Only the v1 template shows a form post's errors; the v2 page posts with fetch.
+    template = "cms/user_edit.html" if request.method == "POST" else resolve_template(request, "edit_profile")
     return render(request, template, {"form": form, "edit_profile_page_config": _edit_profile_page_config(user, form)})
 
 
@@ -676,7 +677,8 @@ def _edit_profile_page_config(user, form):
             {"value": value, "label": label} for value, label in form.fields["location_country"].choices if value
         ],
         "socialLinks": {
-            "rows": social_link_rows(user.social_media_links),
+            # With social links off, the page hides the field, so stored links must not block a save.
+            "rows": social_link_rows(user.social_media_links) if settings.SOCIAL_MEDIA_LINKS_MAX > 0 else [],
             "max": settings.SOCIAL_MEDIA_LINKS_MAX,
             "platforms": platforms_for_client(),
         },

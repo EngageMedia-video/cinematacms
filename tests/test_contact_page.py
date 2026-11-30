@@ -106,6 +106,15 @@ class ContactBackgroundSendTests(ContactPageTestCase):
         self.assertEqual(set(response.json()["errors"]), {"from_email", "message"})
         self.assertEqual(len(mail.outbox), 0)
 
+    def test_a_form_post_shows_the_v1_confirmation_while_the_flag_is_on(self):
+        # A v1 form opened before the flag changed still posts without fetch.
+        self.turn_on_v2()
+
+        response = self.client.post(self.url, {"from_email": "dara@example.org", "message": "Hello Cinemata"})
+
+        self.assertTemplateUsed(response, "cms/contact.html")
+        self.assertContains(response, "Message was queued. Thanks for contacting us.")
+
     @override_settings(ANALYTICS_ENABLED=True)
     def test_a_sent_message_reports_the_contact_form_event(self):
         response = self.send(from_email="dara@example.org", message="Hello Cinemata")

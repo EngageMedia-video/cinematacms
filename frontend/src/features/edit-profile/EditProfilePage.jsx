@@ -218,113 +218,84 @@ function EditProfileForm({ config }) {
 	);
 
 	return (
-		<form noValidate className="flex flex-col gap-8" onSubmit={handleSubmit}>
-			<FieldGroup
-				title="Profile"
-				description="How you or your organisation appear on your profile and next to your media."
-			>
-				<ProfilePhotoField
-					initial={(values.name.trim()[0] || '?').toUpperCase()}
-					currentUrl={config.logo.url}
-					maxBytes={config.logo.maxBytes}
-					photo={photo}
-					onChange={(next) => {
-						setPhoto(next);
-						clearResult();
-					}}
-				/>
-				{textField('name', { required: true, autoComplete: 'name' })}
-				<EditorField
-					className="w-full"
-					id="id_description"
-					name="description"
-					label={FIELD_LABELS.description}
-					placeholder="Write here..."
-					rows={5}
-					value={values.description}
-					onChange={(event) => setValue('description', event.target.value)}
-				/>
-			</FieldGroup>
-
-			<FieldGroup
-				title="Contact and location"
-				description="Your email stays private. Cinemata uses it to reach you."
-			>
-				{textField('email', { type: 'email', required: true, autoComplete: 'email' })}
-				<Dropdown
-					className="w-full"
-					id="id_location_country"
-					name="location_country"
-					label={FIELD_LABELS.location_country}
-					options={config.countries}
-					value={values.location_country}
-					onChange={(next) => setValue('location_country', next)}
-				/>
-			</FieldGroup>
-
-			<FieldGroup title="Links" description="Links show in the Details section of your profile.">
-				{textField('home_page', { type: 'url', placeholder: 'https://your-site.org', autoComplete: 'url' })}
-				{/* SOCIAL_MEDIA_LINKS_MAX=0 turns social links off, and UserForm drops the field. */}
-				{socialLinks.max > 0 ? (
-					<SocialLinksField
-						rows={rows}
-						checks={linkChecks}
-						max={socialLinks.max}
-						focusRowRef={focusRowRef}
-						addRef={(element) => {
-							if (element && focusAddRef.current && !element.disabled) {
-								focusAddRef.current = false;
-								element.focus();
-							}
+		<form noValidate onSubmit={handleSubmit}>
+			{/* Locked while saving, so the result describes the values that were sent. */}
+			<fieldset disabled={save.isPending} className="m-0 flex min-w-0 flex-col gap-8 border-0 p-0">
+				<FieldGroup
+					title="Profile"
+					description="How you or your organisation appear on your profile and next to your media."
+				>
+					<ProfilePhotoField
+						initial={(values.name.trim()[0] || '?').toUpperCase()}
+						currentUrl={config.logo.url}
+						maxBytes={config.logo.maxBytes}
+						photo={photo}
+						onChange={(next) => {
+							setPhoto(next);
+							clearResult();
 						}}
-						onAdd={addRow}
-						onRemove={removeRow}
-						onChange={(id, url) => updateRow(id, { url, touched: false })}
-						onBlur={(id) => updateRow(id, { touched: true })}
 					/>
-				) : null}
-			</FieldGroup>
+					{textField('name', { required: true, autoComplete: 'name' })}
+					<EditorField
+						className="w-full"
+						id="id_description"
+						name="description"
+						label={FIELD_LABELS.description}
+						placeholder="Write here..."
+						rows={5}
+						value={values.description}
+						onChange={(event) => setValue('description', event.target.value)}
+					/>
+				</FieldGroup>
 
-			<FieldGroup title="Notifications and privacy">
-				<div className="flex flex-col gap-5">
-					{SETTINGS.map(([name, title, description]) => (
-						<SettingCheckbox
-							key={name}
-							name={name}
-							title={title}
-							description={description}
-							checked={checks[name]}
-							onChange={() => {
-								setChecks((current) => ({ ...current, [name]: !current[name] }));
-								clearResult();
+				<FieldGroup
+					title="Contact and location"
+					description="Your email stays private. Cinemata uses it to reach you."
+				>
+					{textField('email', { type: 'email', required: true, autoComplete: 'email' })}
+					<Dropdown
+						className="w-full"
+						id="id_location_country"
+						name="location_country"
+						label={FIELD_LABELS.location_country}
+						options={config.countries}
+						value={values.location_country}
+						onChange={(next) => setValue('location_country', next)}
+					/>
+				</FieldGroup>
+
+				<FieldGroup title="Links" description="Links show in the Details section of your profile.">
+					{textField('home_page', { type: 'url', placeholder: 'https://your-site.org', autoComplete: 'url' })}
+					{/* SOCIAL_MEDIA_LINKS_MAX=0 turns social links off, and UserForm drops the field. */}
+					{socialLinks.max > 0 ? (
+						<SocialLinksField
+							rows={rows}
+							checks={linkChecks}
+							max={socialLinks.max}
+							focusRowRef={focusRowRef}
+							addRef={(element) => {
+								if (element && focusAddRef.current && !element.disabled) {
+									focusAddRef.current = false;
+									element.focus();
+								}
 							}}
+							onAdd={addRow}
+							onRemove={removeRow}
+							onChange={(id, url) => updateRow(id, { url, touched: false })}
+							onBlur={(id) => updateRow(id, { touched: true })}
 						/>
-					))}
-				</div>
-			</FieldGroup>
+					) : null}
+				</FieldGroup>
 
-			<FieldGroup title="Password" description="Change the password you use to sign in.">
-				<div>
-					<Link
-						href={config.changePasswordUrl}
-						variant="secondary-outline"
-						className="rounded-ds-8 px-size-12 py-size-8 uppercase"
-					>
-						Change password
-					</Link>
-				</div>
-			</FieldGroup>
-
-			{initialValues.roles ? (
-				<FieldGroup title="Roles" description="Only administrators see this section.">
+				<FieldGroup title="Notifications and privacy">
 					<div className="flex flex-col gap-5">
-						{ROLES.map(([name, title, description]) => (
+						{SETTINGS.map(([name, title, description]) => (
 							<SettingCheckbox
 								key={name}
 								name={name}
 								title={title}
 								description={description}
-								checked={Boolean(checks[name])}
+								checked={checks[name]}
 								onChange={() => {
 									setChecks((current) => ({ ...current, [name]: !current[name] }));
 									clearResult();
@@ -333,38 +304,70 @@ function EditProfileForm({ config }) {
 						))}
 					</div>
 				</FieldGroup>
-			) : null}
 
-			{summary ? (
-				<div
-					role="alert"
-					className="body-body-14-regular rounded-xl bg-bg-danger-subtle px-5 py-4 text-text-danger"
-				>
-					<p className="body-body-14-bold m-0">Your profile wasn’t updated. Fix these and try again:</p>
-					<ul className="m-0 mt-2 pl-5">
-						{summary.map((problem) => (
-							<li key={problem}>{problem}</li>
-						))}
-					</ul>
-				</div>
-			) : null}
-			{savedText ? (
-				<div
-					role="status"
-					className="body-body-14-regular rounded-xl bg-bg-success-subtle px-5 py-4 text-text-success"
-				>
-					{savedText}
-				</div>
-			) : null}
+				<FieldGroup title="Password" description="Change the password you use to sign in.">
+					<div>
+						<Link
+							href={config.changePasswordUrl}
+							variant="secondary-outline"
+							className="rounded-ds-8 px-size-12 py-size-8 uppercase"
+						>
+							Change password
+						</Link>
+					</div>
+				</FieldGroup>
 
-			<div className="flex flex-col-reverse gap-3 border-t border-border pt-6 sm:flex-row sm:justify-end">
-				<Link href={config.profileUrl} variant="secondary-outline" className="uppercase">
-					Cancel
-				</Link>
-				<Button type="submit" variant="primary" disabled={save.isPending}>
-					{save.isPending ? 'Updating…' : 'Update profile'}
-				</Button>
-			</div>
+				{initialValues.roles ? (
+					<FieldGroup title="Roles" description="Only administrators see this section.">
+						<div className="flex flex-col gap-5">
+							{ROLES.map(([name, title, description]) => (
+								<SettingCheckbox
+									key={name}
+									name={name}
+									title={title}
+									description={description}
+									checked={Boolean(checks[name])}
+									onChange={() => {
+										setChecks((current) => ({ ...current, [name]: !current[name] }));
+										clearResult();
+									}}
+								/>
+							))}
+						</div>
+					</FieldGroup>
+				) : null}
+
+				{summary ? (
+					<div
+						role="alert"
+						className="body-body-14-regular rounded-xl bg-bg-danger-subtle px-5 py-4 text-text-danger"
+					>
+						<p className="body-body-14-bold m-0">Your profile wasn’t updated. Fix these and try again:</p>
+						<ul className="m-0 mt-2 pl-5">
+							{summary.map((problem) => (
+								<li key={problem}>{problem}</li>
+							))}
+						</ul>
+					</div>
+				) : null}
+				{savedText ? (
+					<div
+						role="status"
+						className="body-body-14-regular rounded-xl bg-bg-success-subtle px-5 py-4 text-text-success"
+					>
+						{savedText}
+					</div>
+				) : null}
+
+				<div className="flex flex-col-reverse gap-3 border-t border-border pt-6 sm:flex-row sm:justify-end">
+					<Link href={config.profileUrl} variant="secondary-outline" className="uppercase">
+						Cancel
+					</Link>
+					<Button type="submit" variant="primary" disabled={save.isPending}>
+						{save.isPending ? 'Updating…' : 'Update profile'}
+					</Button>
+				</div>
+			</fieldset>
 		</form>
 	);
 }
