@@ -4,7 +4,7 @@ from files.lists import video_countries
 from files.serializers import PrivateJournalNoteSerializer
 
 from .models import User
-from .validators import supported_social_media_links
+from .social_links import social_links_to_show
 
 # Pre-build country dict once at module level to avoid rebuilding on every serialization
 VIDEO_COUNTRIES_DICT = dict(video_countries)
@@ -149,7 +149,9 @@ class UserDetailSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        data["social_media_links"] = ", ".join(supported_social_media_links(instance.social_media_links))
+        links = social_links_to_show(instance.social_media_links)
+        data["social_media_links"] = ", ".join(link.url for link in links)
+        data["social_links"] = [link.as_dict() for link in links]
         return data
 
     class Meta:

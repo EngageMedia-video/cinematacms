@@ -38,19 +38,21 @@ class ProfileRevampViewTests(TestCase):
         self.assertContains(response, 'id="profile-initial-data"')
         self.assertContains(response, '"username": "profile-owner"')
 
-    def test_profile_leaves_out_social_links_to_unsupported_sites_saved_before_validation(self):
+    def test_profile_leaves_out_stored_social_links_that_break_the_rules(self):
         User.objects.filter(pk=self.owner.pk).update(
-            social_media_links="https://www.instagram.com/festival, https://free-prizes.example/claim, "
-            "javascript://www.facebook.com/%0Aalert(1), https://evil.example\\@www.facebook.com/x, https://[broken"
+            social_media_links="https://www.instagram.com/festival, https://www.tiktok.com/, "
+            "javascript://www.facebook.com/%0Aalert(1), https://evil.example\\@www.facebook.com/x, https://[broken, "
+            "https://festival:secret@vimeo.com/festival"
         )
 
         response = self.client.get(self.owner.get_absolute_url())
 
         self.assertContains(response, "https://www.instagram.com/festival")
-        self.assertNotContains(response, "free-prizes.example")
+        self.assertNotContains(response, "tiktok.com")
         self.assertNotContains(response, "javascript:")
         self.assertNotContains(response, "evil.example")
         self.assertNotContains(response, "https://[broken")
+        self.assertNotContains(response, "festival:secret")
 
     def test_owner_can_open_private_tabs(self):
         self.client.force_login(self.owner)
@@ -249,26 +251,93 @@ class ProfileRevampViewTests(TestCase):
         )
         self.assertEqual(long_body.status_code, 400)
 
-    def test_user_detail_returns_only_supported_social_links(self):
+    def test_user_detail_returns_each_social_link_as_an_https_address(self):
         User.objects.filter(pk=self.owner.pk).update(
-            social_media_links="https://free-prizes.example/claim, https://www.instagram.com/festival, "
-            "https://vimeo.com/festival"
+            social_media_links="instagram.com/festival, http://vimeo.com/festival"
+        )
+
+        data = self.client.get(f"/api/v1/users/{self.owner.username}").json()
+
+        self.assertEqual(data["social_media_links"], "https://instagram.com/festival, https://vimeo.com/festival")
+        self.assertEqual(
+            [link["url"] for link in data["social_links"]],
+            ["https://instagram.com/festival", "https://vimeo.com/festival"],
+        )
+
+    def test_user_detail_shows_no_more_links_than_the_limit(self):
+        User.objects.filter(pk=self.owner.pk).update(
+            social_media_links=", ".join(f"https://vimeo.com/festival-{n}" for n in range(6))
+        )
+
+        data = self.client.get(f"/api/v1/users/{self.owner.username}").json()
+
+        self.assertEqual(
+            [link["url"] for link in data["social_links"]],
+            [f"https://vimeo.com/festival-{n}" for n in range(5)],
+        )
+
+    def test_user_detail_names_the_platform_and_handle_of_each_social_link(self):
+        User.objects.filter(pk=self.owner.pk).update(
+            social_media_links="https://www.instagram.com/rivers.collective/, https://www.youtube.com/@riversfilms, "
+            "https://www.linkedin.com/company/rivers-collective, https://bsky.app/profile/rivers.bsky.social, "
+            "https://festival.example.org/programme"
         )
 
         response = self.client.get(f"/api/v1/users/{self.owner.username}")
 
         self.assertEqual(
-            response.json()["social_media_links"],
-            "https://www.instagram.com/festival, https://vimeo.com/festival",
+            response.json()["social_links"],
+            [
+                {
+                    "url": "https://www.instagram.com/rivers.collective/",
+                    "platform": "instagram",
+                    "platform_name": "Instagram",
+                    "handle": "rivers.collective",
+                },
+                {
+                    "url": "https://www.youtube.com/@riversfilms",
+                    "platform": "youtube",
+                    "platform_name": "YouTube",
+                    "handle": "riversfilms",
+                },
+                {
+                    "url": "https://www.linkedin.com/company/rivers-collective",
+                    "platform": "linkedin",
+                    "platform_name": "LinkedIn",
+                    "handle": "rivers-collective",
+                },
+                {
+                    "url": "https://bsky.app/profile/rivers.bsky.social",
+                    "platform": "bluesky",
+                    "platform_name": "Bluesky",
+                    "handle": "rivers.bsky.social",
+                },
+                {
+                    "url": "https://festival.example.org/programme",
+                    "platform": None,
+                    "platform_name": None,
+                    "handle": None,
+                },
+            ],
         )
 
-    @override_settings(SOCIAL_MEDIA_LINK_DOMAINS=[])
-    def test_user_detail_returns_no_social_links_when_the_deployment_turns_them_off(self):
-        User.objects.filter(pk=self.owner.pk).update(social_media_links="https://www.instagram.com/festival")
+    def test_user_detail_does_not_present_a_lookalike_host_as_the_platform(self):
+        User.objects.filter(pk=self.owner.pk).update(
+            social_media_links="https://notfacebook.com/festival, https://facebook.com.evil.example/festival"
+        )
 
         response = self.client.get(f"/api/v1/users/{self.owner.username}")
 
-        self.assertEqual(response.json()["social_media_links"], "")
+        self.assertEqual([link["platform"] for link in response.json()["social_links"]], [None, None])
+
+    @override_settings(SOCIAL_MEDIA_LINKS_MAX=0)
+    def test_user_detail_returns_no_social_links_when_the_deployment_turns_them_off(self):
+        User.objects.filter(pk=self.owner.pk).update(social_media_links="https://www.instagram.com/festival")
+
+        data = self.client.get(f"/api/v1/users/{self.owner.username}").json()
+
+        self.assertEqual(data["social_media_links"], "")
+        self.assertEqual(data["social_links"], [])
 
     def test_user_detail_exposes_profile_header_fields(self):
         response = self.client.get(f"/api/v1/users/{self.owner.username}")

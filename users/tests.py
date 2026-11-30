@@ -426,7 +426,7 @@ class EditProfileMentionOptOutTest(TestCase):
 
 
 class EditProfileSocialLinksTest(TestCase):
-    """Edit Profile only accepts social links to the supported platforms."""
+    """Edit Profile checks social links against the rules of the profile design (#875)."""
 
     def setUp(self):
         self.client = Client()
@@ -457,24 +457,17 @@ class EditProfileSocialLinksTest(TestCase):
         self.assertEqual(response.status_code, 200, "the form should be shown again with an error")
         return " ".join(response.context["form"].errors.get("social_media_links", []))
 
-    def test_the_edit_page_names_the_default_domains_and_limit(self):
+    def test_the_edit_page_explains_the_limit_and_how_each_link_shows(self):
         response = self.client.get(reverse("edit_user", kwargs={"username": self.user.username}))
 
         self.assertContains(
             response,
-            "Up to 8 comma-separated links to your profiles on facebook.com, instagram.com, x.com, twitter.com, "
-            "youtube.com, youtu.be, vimeo.com, tiktok.com, linkedin.com, bsky.app, threads.com, threads.net.",
+            "Up to 5 links, separated by commas. Instagram, Facebook, YouTube, Vimeo, TikTok, X, Threads, Bluesky "
+            "and LinkedIn show as your @handle. Any other link shows its full address.",
         )
 
-    def test_a_link_to_an_unsupported_site_is_rejected_and_nothing_is_saved(self):
-        response = self._save_profile("https://www.instagram.com/festival, https://free-prizes.example/claim")
-
-        self.assertIn("free-prizes.example", self._social_links_errors(response))
-        self.user.refresh_from_db()
-        self.assertEqual(self.user.social_media_links, "")
-
-    def test_links_to_supported_platforms_are_saved(self):
-        links = "https://www.facebook.com/festival, https://m.youtube.com/@festival, https://youtu.be/abc123, https://WWW.Instagram.com/festival"
+    def test_a_link_to_a_site_outside_the_platform_list_is_saved(self):
+        links = "https://www.instagram.com/festival, https://festival.example.org/programme"
 
         response = self._save_profile(links)
 
@@ -482,16 +475,14 @@ class EditProfileSocialLinksTest(TestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.social_media_links, links)
 
-    def test_hosts_that_only_look_like_a_supported_platform_are_rejected(self):
-        for link in (
-            "https://notfacebook.com/festival",
-            "https://facebook.com.evil.example/festival",
-            "https://facebook.com@evil.example/festival",
-        ):
-            with self.subTest(link=link):
-                response = self._save_profile(link)
+    def test_links_to_platform_profiles_are_saved(self):
+        links = "https://www.facebook.com/festival, https://m.youtube.com/@festival, https://vimeo.com/festival, https://WWW.Instagram.com/festival"
 
-                self.assertIn(link, self._social_links_errors(response))
+        response = self._save_profile(links)
+
+        self.assertRedirects(response, self.user.get_absolute_url(), fetch_redirect_response=False)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.social_media_links, links)
 
     def test_a_link_that_a_browser_would_open_on_another_host_is_rejected(self):
         # Browsers read "\" as "/", so this opens evil.example; Python's urlsplit sees facebook.com.
@@ -501,17 +492,95 @@ class EditProfileSocialLinksTest(TestCase):
 
         self.assertIn("evil.example", self._social_links_errors(response))
 
+    def test_a_link_that_a_browser_cannot_open_is_rejected(self):
+        # The profile drops a link that the browser cannot parse, so it would be saved but never shown.
+        for link in ("https://www.festival example.org/programme", "https://%00festival.example.org/programme"):
+            with self.subTest(link=link):
+                response = self._save_profile(link)
+
+                self.assertIn(
+                    f"{link}: Enter a full link, such as https://instagram.com/your-name",
+                    self._social_links_errors(response),
+                )
+
+    def test_a_link_with_sign_in_details_is_rejected(self):
+        # The part before "@" is a user name, so facebook.com@evil.example opens evil.example.
+        for link in (
+            "https://facebook.com@evil.example/festival",
+            "https://festival:secret@www.instagram.com/festival",
+        ):
+            with self.subTest(link=link):
+                response = self._save_profile(link)
+
+                self.assertIn(
+                    f"{link}: Remove the sign-in details from this link.", self._social_links_errors(response)
+                )
+
+    def test_a_link_to_the_home_page_of_a_platform_is_rejected(self):
+        for link, platform in (
+            ("https://www.instagram.com/", "Instagram"),
+            ("https://www.linkedin.com/in/", "LinkedIn"),
+        ):
+            with self.subTest(link=link):
+                response = self._save_profile(link)
+
+                self.assertIn(
+                    f"{link}: Link to your {platform} profile, not the {platform} home page.",
+                    self._social_links_errors(response),
+                )
+
+    def test_the_same_profile_or_link_added_twice_is_rejected(self):
+        for links, error in (
+            (
+                "https://www.instagram.com/festival, https://instagram.com/Festival/",
+                "https://instagram.com/Festival/: You already added this Instagram profile.",
+            ),
+            (
+                "https://festival.example.org/programme, https://www.festival.example.org/programme/",
+                "https://www.festival.example.org/programme/: You already added this link.",
+            ),
+        ):
+            with self.subTest(links=links):
+                response = self._save_profile(links)
+
+                self.assertIn(error, self._social_links_errors(response))
+
+    def test_a_link_typed_without_https_is_saved(self):
+        response = self._save_profile("instagram.com/festival")
+
+        self.assertRedirects(response, self.user.get_absolute_url(), fetch_redirect_response=False)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.social_media_links, "instagram.com/festival")
+
     def test_a_malformed_link_is_rejected_instead_of_failing_the_save(self):
-        response = self._save_profile("https://[www.facebook.com/festival")
+        for link in ("https://[www.facebook.com/festival", "https:///festival"):
+            with self.subTest(link=link):
+                response = self._save_profile(link)
 
-        self.assertIn("https://[www.facebook.com/festival", self._social_links_errors(response))
+                self.assertIn(
+                    f"{link}: Enter a full link, such as https://instagram.com/your-name",
+                    self._social_links_errors(response),
+                )
 
-    def test_more_than_eight_links_are_rejected(self):
-        nine_links = ", ".join(f"https://www.facebook.com/festival-{n}" for n in range(9))
+    def test_a_link_with_a_port_that_a_browser_refuses_is_rejected(self):
+        # The profile page drops a URL that the browser cannot parse, so the saved link would never appear.
+        for link in ("https://www.facebook.com:abc/festival", "https://www.facebook.com:65536/festival"):
+            with self.subTest(link=link):
+                response = self._save_profile(link)
 
-        response = self._save_profile(nine_links)
+                self.assertIn(link, self._social_links_errors(response))
 
-        self.assertIn("at most 8 social links", self._social_links_errors(response))
+    def test_a_link_with_a_valid_port_is_saved(self):
+        response = self._save_profile("https://www.facebook.com:443/festival")
+
+        self.assertRedirects(response, self.user.get_absolute_url(), fetch_redirect_response=False)
+
+    def test_more_than_five_links_are_rejected(self):
+        six_links = ", ".join(f"https://www.facebook.com/festival-{n}" for n in range(6))
+
+        response = self._save_profile(six_links)
+
+        self.assertIn("at most 5 social links", self._social_links_errors(response))
         self.user.refresh_from_db()
         self.assertEqual(self.user.social_media_links, "")
 
@@ -522,22 +591,14 @@ class EditProfileSocialLinksTest(TestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.social_media_links, "")
 
-    @override_settings(SOCIAL_MEDIA_LINK_DOMAINS=["letterboxd.com"])
-    def test_a_deployment_list_of_domains_replaces_the_default_list(self):
-        saved = self._save_profile("https://letterboxd.com/festival")
-        rejected = self._save_profile("https://www.facebook.com/festival")
-
-        self.assertRedirects(saved, self.user.get_absolute_url(), fetch_redirect_response=False)
-        self.assertIn("www.facebook.com", self._social_links_errors(rejected))
-
-    @override_settings(SOCIAL_MEDIA_LINK_DOMAINS=["letterboxd.com", "vimeo.com"], SOCIAL_MEDIA_LINKS_MAX=3)
-    def test_the_edit_page_names_the_domains_and_limit_of_the_deployment(self):
+    @override_settings(SOCIAL_MEDIA_LINKS_MAX=3)
+    def test_the_edit_page_names_the_limit_of_the_deployment(self):
         response = self.client.get(reverse("edit_user", kwargs={"username": self.user.username}))
 
-        self.assertContains(response, "Up to 3 comma-separated links to your profiles on letterboxd.com, vimeo.com.")
+        self.assertContains(response, "Up to 3 links, separated by commas.")
 
-    @override_settings(SOCIAL_MEDIA_LINK_DOMAINS=[])
-    def test_an_empty_domain_list_removes_the_field_from_the_edit_page(self):
+    @override_settings(SOCIAL_MEDIA_LINKS_MAX=0)
+    def test_a_limit_of_zero_removes_the_field_from_the_edit_page(self):
         response = self.client.get(reverse("edit_user", kwargs={"username": self.user.username}))
 
         self.assertEqual(response.status_code, 200)
@@ -551,18 +612,21 @@ class EditProfileSocialLinksTest(TestCase):
 
 
 class UserDetailSerializerSocialLinksTest(TestCase):
-    """The profile API serializer applies the same social link allowlist as Edit Profile."""
+    """The profile API serializer applies the same social link rules as Edit Profile."""
 
-    def test_a_link_to_an_unsupported_site_is_invalid(self):
+    def test_a_link_that_breaks_the_rules_is_invalid(self):
         user = User.objects.create_user(username="api_account", password="securepassword123")
         serializer = UserDetailSerializer(
-            user, data={"social_media_links": "https://free-prizes.example/claim"}, partial=True
+            user, data={"social_media_links": "javascript://www.facebook.com/%0Aalert(1)"}, partial=True
         )
 
         self.assertFalse(serializer.is_valid())
-        self.assertIn("free-prizes.example", " ".join(serializer.errors["social_media_links"]))
+        self.assertEqual(
+            serializer.errors["social_media_links"],
+            ["javascript://www.facebook.com/%0Aalert(1): Use a link that starts with https://"],
+        )
 
-    @override_settings(SOCIAL_MEDIA_LINK_DOMAINS=[])
+    @override_settings(SOCIAL_MEDIA_LINKS_MAX=0)
     def test_a_link_is_refused_with_a_clear_reason_when_the_deployment_turns_social_links_off(self):
         user = User.objects.create_user(username="api_account", password="securepassword123")
         serializer = UserDetailSerializer(

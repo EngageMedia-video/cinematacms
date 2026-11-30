@@ -9,6 +9,21 @@ import { MediaGrid } from '../MediaGrid';
 import { ProfileSectionHeader } from '../ProfileSectionHeader';
 import { SimilarProfiles } from '../SimilarProfiles';
 
+// The profile shows links that people typed, so search engines should not treat them as Cinemata's endorsement.
+const USER_LINK_REL = 'nofollow ugc noopener noreferrer';
+
+const PLATFORM_ICONS = {
+	instagram: 'socialInstagram',
+	facebook: 'socialFacebook',
+	youtube: 'socialYoutube',
+	vimeo: 'socialVimeo',
+	tiktok: 'socialTiktok',
+	x: 'socialX',
+	threads: 'socialThreads',
+	bluesky: 'socialBluesky',
+	linkedin: 'socialLinkedin',
+};
+
 function getSafeExternalUrl(value) {
 	try {
 		const url = new URL(value);
@@ -18,17 +33,35 @@ function getSafeExternalUrl(value) {
 	}
 }
 
+// The address a person sees is the one the browser opens: host without "www.", then path and query.
+function displayAddress(href) {
+	const url = new URL(href);
+	return (url.hostname.replace(/^www\./, '') + url.pathname + url.search).replace(/\/$/, '');
+}
+
+function toSocialLink(link) {
+	const href = getSafeExternalUrl(link?.url);
+	if (!href) return null;
+	if (link.platform && link.handle) {
+		return {
+			href,
+			icon: PLATFORM_ICONS[link.platform] || 'socialLink',
+			label: `@${link.handle}`,
+			title: `${link.platform_name}: @${link.handle}`,
+			ariaLabel: `${link.handle} on ${link.platform_name}, opens in a new tab`,
+		};
+	}
+	const address = displayAddress(href);
+	return { href, icon: 'socialLink', label: address, title: address, ariaLabel: `${address}, opens in a new tab` };
+}
+
 function Details({ author }) {
 	const location = author.location || author.location_info?.[0]?.title;
-	const socialLinks = String(author.social_media_links || '')
-		.split(',')
-		.map((link) => link.trim())
-		.map(getSafeExternalUrl)
-		.filter(Boolean);
+	const socialLinks = (author.social_links || []).map(toSocialLink).filter(Boolean);
 	const homePage = getSafeExternalUrl(author.home_page);
 	const rows = [
 		{ label: 'Location', value: location, icon: 'members' },
-		{ label: 'Website', value: homePage, href: homePage, icon: 'link' },
+		{ label: 'Website', value: homePage && displayAddress(homePage), href: homePage, icon: 'link' },
 	];
 
 	return (
@@ -48,7 +81,7 @@ function Details({ author }) {
 									<a
 										href={row.href}
 										target="_blank"
-										rel="noreferrer"
+										rel={USER_LINK_REL}
 										className="text-text-link hover:text-text-link-hover"
 									>
 										{row.value}
@@ -59,22 +92,36 @@ function Details({ author }) {
 							</dd>
 						</div>
 					))}
+				{socialLinks.length ? (
+					<div className="grid gap-1 sm:grid-cols-[120px_1fr]">
+						<dt className="body-body-14-regular inline-flex items-center gap-2 text-text-muted">
+							<Icon name="profileLinks" size="xs" decorative />
+							Links
+						</dt>
+						<dd className="body-body-14-regular m-0 min-w-0 text-text">
+							<ul aria-label="Social and other links" className="m-0 flex list-none flex-col gap-1.5 p-0">
+								{socialLinks.map((link) => (
+									<li key={link.href} className="flex min-w-0 leading-5">
+										<a
+											href={link.href}
+											target="_blank"
+											rel={USER_LINK_REL}
+											aria-label={link.ariaLabel}
+											title={link.title}
+											className="group inline-flex max-w-full items-center gap-2 rounded-[2px] text-text-link no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus"
+										>
+											<Icon name={link.icon} size={16} decorative className="text-text-muted" />
+											<span className="min-w-0 [overflow-wrap:anywhere] group-hover:text-text-link-hover group-hover:underline">
+												{link.label}
+											</span>
+										</a>
+									</li>
+								))}
+							</ul>
+						</dd>
+					</div>
+				) : null}
 			</dl>
-			{socialLinks.length ? (
-				<div className="mt-4 flex flex-wrap gap-3 sm:ml-[57px]">
-					{socialLinks.map((url) => (
-						<a
-							key={url}
-							href={url}
-							target="_blank"
-							rel="noreferrer"
-							className="body-body-12-regular text-text-link hover:text-text-link-hover"
-						>
-							{new URL(url).hostname.replace(/^www\./, '')}
-						</a>
-					))}
-				</div>
-			) : null}
 		</section>
 	);
 }
