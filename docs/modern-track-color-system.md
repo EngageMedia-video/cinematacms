@@ -324,14 +324,13 @@ The table lists the values in `tokens.json`. To change a color, edit `tokens.jso
 
 ## How modern semantic tokens are wired
 
-The source of truth is `frontend/src/static/css/tokens.json`, in the W3C design-token (DTCG) format. It has two groups:
-
-- `semantic`: the role tokens shared with Figma, named `property/role/variant` (`bg.surface.hover`). A trailing `default` is dropped in code, so `semantic.bg.surface.default` is `--bg-surface`.
-- `legacy`: older names kept as aliases of a semantic role until their callers move. Phase 5 of #1172 deletes them.
+The source of truth is `frontend/src/static/css/tokens.json`, in the W3C design-token (DTCG) format. Its one group, `semantic`, holds the role tokens shared with Figma, named `property/role/variant` (`bg.surface.hover`). A trailing `default` is dropped in code, so `semantic.bg.surface.default` is `--bg-surface`. There are no aliases: every color a component uses is a role.
 
 `$value` is the light mode. `$extensions["org.cinemata.modes"].dark` holds a different dark value. `{palette.<step>}` names a `--cinemata-<step>` primitive.
 
-To change a color, edit `tokens.json` and run `uv run python scripts/generate_color_tokens.py`. The script rewrites the region between the `BEGIN GENERATED` and `END GENERATED` markers in `tailwind.css`. Pre-commit runs it with `--check`, so `make lint` and CI fail when the CSS differs from `tokens.json`. The script also fails on an unknown palette step, a reference to a missing token, and two tokens with one CSS name.
+To change a color, edit `tokens.json` and run `uv run python scripts/generate_color_tokens.py`. The script rewrites the region between the `BEGIN GENERATED` and `END GENERATED` markers in `tailwind.css`. Pre-commit runs it with `--check`, so `make lint` and CI fail when the CSS differs from `tokens.json`. The script also fails on a group other than `semantic`, a value that is not a palette step or transparent, an unknown palette step, and two tokens with one CSS name.
+
+Pre-commit also runs `scripts/check_color_token_references.py`. It fails when a color utility (`text-text-muted`, `ring-offset-bg-page`) or a `var(--bg-*)`, `var(--text-*)`, `var(--border-*)` or `var(--ring-*)` reference in `frontend/src/` or `templates/` names a token that no stylesheet defines. Tailwind and the browser ignore an undefined token without an error, so a removed or misspelled name would otherwise render no color. It does not check the path strings passed to `resolveColor` (`color="bg/tag"`).
 
 The generated region has three coordinated blocks:
 
@@ -654,7 +653,7 @@ The note thumbnail's empty/loading fill reuses the theme-aware `bg-bg-skeleton` 
 
 - **All `dark:bg-cinemata-*` / `dark:text-cinemata-*` pairs with matching semantic mappings** — replaced with `bg/*`, `text/*`, `border/*` tokens.
 - **Focus rings** — every interactive control now uses `focus-visible:ring-ring-focus` or `focus-visible:outline-ring-focus`.
-- **Always-dark UI chrome** — collapsed onto the `bg/chrome`, `bg/chrome-hover`, `text/on-chrome`, `text/on-chrome-muted`, `border/chrome` family. ~50 raw refs collapsed to 5 tokens.
+- **Always-dark UI chrome** — collapsed onto the `bg/chrome`, `bg/chrome/hover`, `text/on-chrome`, `text/on-chrome/muted`, `border/chrome` family. ~50 raw refs collapsed to 5 tokens.
 - **Stories and tests** — story wrappers migrated to `bg-bg-page`; test assertions in `Card.stories.jsx` and `Text.stories.jsx` updated to match the new class names emitted by the migrated components.
 
 ## Intentionally raw (will not migrate)
