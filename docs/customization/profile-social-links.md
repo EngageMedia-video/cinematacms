@@ -7,18 +7,22 @@ where it leads before they open it.
 
 ## How a link shows
 
-| Platform | Domains | Shows as |
-| --- | --- | --- |
-| Instagram | `instagram.com` | `@<handle>` |
-| Facebook | `facebook.com`, `fb.com` | `@<handle>` |
-| YouTube | `youtube.com` (`/@<handle>`, `/c/`, `/channel/`, `/user/`) | `@<handle>` |
-| Vimeo | `vimeo.com` | `@<handle>` |
-| TikTok | `tiktok.com` | `@<handle>` |
-| X | `x.com`, `twitter.com` | `@<handle>` |
-| Threads | `threads.net`, `threads.com` | `@<handle>` |
-| Bluesky | `bsky.app` (`/profile/<handle>`) | `@<handle>` |
-| LinkedIn | `linkedin.com` (`/in/`, `/company/`) | `@<handle>` |
-| Any other site | | Its address without `https://` or `www.`, such as `festival.example.org/programme` |
+| Platform | Domains | Profile link | Rejected as a post or page |
+| --- | --- | --- | --- |
+| Instagram | `instagram.com` | `/<handle>` | `/p/`, `/reel/`, `/reels/`, `/tv/`, `/stories/`, `/explore/`, `/accounts/`, `/direct/` |
+| Facebook | `facebook.com`, `fb.com` | `/<handle>`, `/profile.php?id=<id>` | `/watch/`, `/events/`, `/photo/`, `/share/`, `/hashtag/`, `/marketplace/`, `/reel/` and other site pages; `profile.php` without a numeric `id` |
+| YouTube | `youtube.com` | `/@<handle>`, `/c/<name>`, `/channel/<id>`, `/user/<name>`, `/<name>` | `/watch`, `/shorts/`, `/playlist`, `/results`, `/embed/`, `/live/`, `/feed/`, `/hashtag/`, `/redirect` |
+| Vimeo | `vimeo.com` | `/<handle>` | A video ID such as `/123456789`; `/channels/`, `/groups/`, `/showcase/`, `/album/`, `/ondemand/`, `/search` and other site pages |
+| TikTok | `tiktok.com` | `/@<handle>` | Any path that does not start with `@` |
+| X | `x.com`, `twitter.com` | `/<handle>` | `/home`, `/search`, `/explore`, `/hashtag/`, `/i/`, `/intent/`, `/share` and other site pages |
+| Threads | `threads.net`, `threads.com` | `/@<handle>` | Any path that does not start with `@` |
+| Bluesky | `bsky.app` | `/profile/<handle>` | Any other path |
+| LinkedIn | `linkedin.com` | `/in/<handle>`, `/company/<name>` | Any other path |
+
+A platform profile link shows the platform icon and `@<handle>`; for
+`profile.php?id=<id>` the handle is the ID. Any other site shows its address
+without `https://` or `www.`, such as `festival.example.org/programme` or
+`festival.example.org:8443/programme`.
 
 A domain matches its subdomains too: `www.facebook.com` and `m.youtube.com` count
 as Facebook and YouTube. `notfacebook.com` and `facebook.com.example.org` are
@@ -37,16 +41,19 @@ The profile marks every link, including Website, with
 Edit Profile, the Django admin and `UserDetailSerializer` share these rules
 (`validate_social_media_links` in `users/validators.py`):
 
-- A link without a scheme gets `https://`, so `instagram.com/your-name` is
-  accepted. The profile opens every social link over `https`.
+- A link without a scheme gets `https://`, so `instagram.com/your-name` and
+  `festival.example.org:8443/programme` are accepted. The profile opens every
+  social link over `https`.
 - A link with another scheme, such as `javascript:` or `mailto:`, is rejected.
 - A link with sign-in details, such as `https://name@example.org`, is rejected.
   In `facebook.com@example.org` the part before `@` is a user name, so the link
   opens `example.org`.
-- A platform link must point to a profile. `https://www.instagram.com/` alone is
-  rejected.
+- A platform link must point to a profile, as the table above lists. The
+  platform's home page, such as `https://www.instagram.com/`, and a post or page,
+  such as `https://www.youtube.com/watch?v=…`, are rejected.
 - The same profile or address added twice is rejected. The check ignores case,
-  `www.`, and a trailing `/`.
+  `www.`, a trailing `/`, and the `#fragment`. A different port is a different
+  address; `:443` is the same as no port.
 - A link with a backslash, an invalid port, or a host that cannot be read is
   rejected. A browser reads `\` as `/`, so such a link could open a different
   host from the one the profile shows.
@@ -62,7 +69,8 @@ it breaks, such as
 
 Links saved before these rules existed stay in the database. The profile page
 and `GET /api/v1/users/{username}` leave out every stored link that breaks a
-rule, and show no more than `SOCIAL_MEDIA_LINKS_MAX` links. Edit Profile and the
+rule, show each profile or address once, and show no more than
+`SOCIAL_MEDIA_LINKS_MAX` links. Edit Profile and the
 Django admin show the error the next time someone saves that profile with the
 link still in the field.
 

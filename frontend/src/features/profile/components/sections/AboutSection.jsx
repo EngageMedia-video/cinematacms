@@ -33,10 +33,10 @@ function getSafeExternalUrl(value) {
 	}
 }
 
-// The address a person sees is the one the browser opens: host without "www.", then path and query.
+// The address a person sees is the one the browser opens: host and port without "www.", then path and query.
 function displayAddress(href) {
 	const url = new URL(href);
-	return (url.hostname.replace(/^www\./, '') + url.pathname + url.search).replace(/\/$/, '');
+	return (url.host.replace(/^www\./, '') + url.pathname + url.search).replace(/\/$/, '');
 }
 
 function toSocialLink(link) {
@@ -82,7 +82,7 @@ function Details({ author }) {
 										href={row.href}
 										target="_blank"
 										rel={USER_LINK_REL}
-										className="text-text-link hover:text-text-link-hover"
+										className="rounded-[2px] text-text-link no-underline hover:text-text-link-hover hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus"
 									>
 										{row.value}
 									</a>

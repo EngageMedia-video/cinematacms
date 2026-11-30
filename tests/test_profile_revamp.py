@@ -276,6 +276,30 @@ class ProfileRevampViewTests(TestCase):
             [f"https://vimeo.com/festival-{n}" for n in range(5)],
         )
 
+    def test_user_detail_shows_each_stored_link_once(self):
+        User.objects.filter(pk=self.owner.pk).update(
+            social_media_links="https://vimeo.com/a, https://vimeo.com/A/, https://vimeo.com/b, https://vimeo.com/c, "
+            "https://vimeo.com/d, https://vimeo.com/e"
+        )
+
+        data = self.client.get(f"/api/v1/users/{self.owner.username}").json()
+
+        self.assertEqual(
+            [link["url"] for link in data["social_links"]],
+            [f"https://vimeo.com/{name}" for name in "abcde"],
+        )
+
+    def test_user_detail_uses_the_id_of_a_facebook_profile_link_as_its_handle(self):
+        User.objects.filter(pk=self.owner.pk).update(
+            social_media_links="https://www.facebook.com/profile.php?id=100012345"
+        )
+
+        data = self.client.get(f"/api/v1/users/{self.owner.username}").json()
+
+        self.assertEqual(
+            [(link["platform"], link["handle"]) for link in data["social_links"]], [("facebook", "100012345")]
+        )
+
     def test_user_detail_names_the_platform_and_handle_of_each_social_link(self):
         User.objects.filter(pk=self.owner.pk).update(
             social_media_links="https://www.instagram.com/rivers.collective/, https://www.youtube.com/@riversfilms, "

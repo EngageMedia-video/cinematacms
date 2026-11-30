@@ -64,6 +64,23 @@ describe('AboutSection links', () => {
 		expect(link.querySelector('[data-icon="socialLink"]')).not.toBeNull();
 	});
 
+	it('keeps the port in the address of a link', () => {
+		renderAbout({
+			social_links: [
+				{
+					url: 'https://festival.example.org:8443/programme',
+					platform: null,
+					platform_name: null,
+					handle: null,
+				},
+			],
+		});
+
+		expect(
+			screen.getByRole('link', { name: 'festival.example.org:8443/programme, opens in a new tab' })
+		).toHaveTextContent('festival.example.org:8443/programme');
+	});
+
 	it('opens social links in a new tab and tells search engines not to follow them', () => {
 		renderAbout({ social_links: [INSTAGRAM] });
 

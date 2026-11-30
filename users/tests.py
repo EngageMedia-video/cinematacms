@@ -552,6 +552,80 @@ class EditProfileSocialLinksTest(TestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.social_media_links, "instagram.com/festival")
 
+    def test_a_link_typed_as_a_host_and_port_without_https_is_saved(self):
+        response = self._save_profile("festival.example.org:8443/programme")
+
+        self.assertRedirects(response, self.user.get_absolute_url(), fetch_redirect_response=False)
+
+    def test_links_that_differ_only_by_port_are_different_links(self):
+        saved = self._save_profile(
+            "https://festival.example.org/programme, https://festival.example.org:8443/programme"
+        )
+        rejected = self._save_profile(
+            "https://festival.example.org/programme, https://festival.example.org:443/programme"
+        )
+
+        self.assertRedirects(saved, self.user.get_absolute_url(), fetch_redirect_response=False)
+        self.assertIn(
+            "https://festival.example.org:443/programme: You already added this link.",
+            self._social_links_errors(rejected),
+        )
+
+    def test_a_link_to_a_post_or_page_on_a_platform_is_rejected(self):
+        for link, platform in (
+            ("https://www.youtube.com/watch?v=abc123", "YouTube"),
+            ("https://www.instagram.com/p/C0abc123/", "Instagram"),
+            ("https://vimeo.com/123456789", "Vimeo"),
+            ("https://www.linkedin.com/feed/", "LinkedIn"),
+            ("https://www.tiktok.com/tag/film", "TikTok"),
+            ("https://x.com/search?q=film", "X"),
+            ("https://www.facebook.com/watch/?v=1", "Facebook"),
+            ("https://bsky.app/search?q=film", "Bluesky"),
+            ("https://www.threads.net/search", "Threads"),
+        ):
+            with self.subTest(link=link):
+                response = self._save_profile(link)
+
+                self.assertIn(
+                    f"{link}: Link to your {platform} profile, not a post or page on {platform}.",
+                    self._social_links_errors(response),
+                )
+
+    def test_links_to_profile_routes_on_each_platform_are_saved(self):
+        for link in (
+            "https://www.youtube.com/@festival",
+            "https://www.youtube.com/channel/UCabc123",
+            "https://www.youtube.com/c/festival",
+            "https://www.instagram.com/festival",
+            "https://vimeo.com/festival",
+            "https://www.linkedin.com/in/festival",
+            "https://www.linkedin.com/company/festival",
+            "https://www.tiktok.com/@festival",
+            "https://x.com/festival",
+            "https://www.facebook.com/festival",
+            "https://bsky.app/profile/festival.bsky.social",
+            "https://www.threads.net/@festival",
+        ):
+            with self.subTest(link=link):
+                response = self._save_profile(link)
+
+                self.assertRedirects(response, self.user.get_absolute_url(), fetch_redirect_response=False)
+
+    def test_a_facebook_profile_link_by_id_is_checked_by_its_id(self):
+        same_id = self._save_profile(
+            "https://www.facebook.com/profile.php?id=100012345, https://facebook.com/profile.php?id=100012345"
+        )
+        no_id = self._save_profile("https://www.facebook.com/profile.php")
+
+        self.assertIn(
+            "https://facebook.com/profile.php?id=100012345: You already added this Facebook profile.",
+            self._social_links_errors(same_id),
+        )
+        self.assertIn(
+            "https://www.facebook.com/profile.php: Link to your Facebook profile, not a post or page on Facebook.",
+            self._social_links_errors(no_id),
+        )
+
     def test_a_malformed_link_is_rejected_instead_of_failing_the_save(self):
         for link in ("https://[www.facebook.com/festival", "https:///festival"):
             with self.subTest(link=link):
