@@ -653,7 +653,7 @@ The note thumbnail's empty/loading fill reuses the theme-aware `bg-bg-skeleton` 
 
 - **All `dark:bg-cinemata-*` / `dark:text-cinemata-*` pairs with matching semantic mappings** — replaced with `bg/*`, `text/*`, `border/*` tokens.
 - **Focus rings** — every interactive control now uses `focus-visible:ring-ring-focus` or `focus-visible:outline-ring-focus`.
-- **Always-dark UI chrome** — collapsed onto the `bg/chrome`, `bg/chrome-hover`, `text/on-chrome`, `text/on-chrome-muted`, `border/chrome` family. ~50 raw refs collapsed to 5 tokens.
+- **Always-dark UI chrome** — collapsed onto the `bg/chrome`, `bg/chrome/hover`, `text/on-chrome`, `text/on-chrome/muted`, `border/chrome` family. ~50 raw refs collapsed to 5 tokens.
 - **Stories and tests** — story wrappers migrated to `bg-bg-page`; test assertions in `Card.stories.jsx` and `Text.stories.jsx` updated to match the new class names emitted by the migrated components.
 
 ## Intentionally raw (will not migrate)
