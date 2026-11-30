@@ -60,14 +60,14 @@ function Details({ author }) {
 	const socialLinks = (author.social_links || []).map(toSocialLink).filter(Boolean);
 	const homePage = getSafeExternalUrl(author.home_page);
 	const rows = [
-		{ label: 'Location', value: location, icon: 'members' },
+		{ label: 'Location', value: location, icon: 'profileLocation' },
 		{ label: 'Website', value: homePage && displayAddress(homePage), href: homePage, icon: 'link' },
 	];
 
 	return (
 		<section className="rounded-lg border border-border p-4">
 			<ProfileSectionHeader icon="profileDetails" title="Details" />
-			<dl className="mt-4 grid gap-3 sm:ml-[57px]">
+			<dl className="mt-4 grid gap-3 sm:ml-10">
 				{rows
 					.filter((row) => row.value)
 					.map((row) => (
@@ -136,7 +136,7 @@ function RecentPlaylists({ playlists, author }) {
 				title="Recent Playlists"
 				action={<Link href={`/user/${encodeURIComponent(author.username)}/playlists`}>View all</Link>}
 			/>
-			<ul className="mt-4 grid list-none gap-4 p-0 sm:ml-[57px]">
+			<ul className="mt-4 grid list-none gap-4 p-0 sm:ml-10">
 				{playlists.slice(0, 4).map((playlist) => (
 					<li key={playlist.url || playlist.title} className="flex min-w-0 gap-3">
 						<a
@@ -191,11 +191,11 @@ export function AboutSection({ author }) {
 					<ProfileSectionHeader icon="profileBionote" title="Bionote" />
 					{sanitizedBiography ? (
 						<div
-							className="body-body-14-regular mt-4 space-y-3 whitespace-pre-line text-text sm:ml-[57px] [&_a]:text-text-link [&_p]:m-0"
+							className="body-body-14-regular mt-4 space-y-3 whitespace-pre-line text-text sm:ml-10 [&_a]:text-text-link [&_p]:m-0"
 							dangerouslySetInnerHTML={{ __html: sanitizedBiography }}
 						/>
 					) : (
-						<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-muted sm:ml-[57px]">
+						<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-muted sm:ml-10">
 							{author.is_owner
 								? 'Tell the Cinemata community about yourself.'
 								: `${author.name || author.username} has not added a biography yet.`}
@@ -214,19 +214,19 @@ export function AboutSection({ author }) {
 							<ProfileSectionHeader icon="profileFavoriteFilms" title="Favorite Films" />
 							{favoritesQuery.isLoading ? (
 								<div
-									className="mt-4 h-24 animate-pulse rounded-lg bg-bg-skeleton sm:ml-[57px]"
+									className="mt-4 h-24 animate-pulse rounded-lg bg-bg-skeleton sm:ml-10"
 									aria-label="Loading favorite films"
 								/>
 							) : favoritesQuery.isError ? (
-								<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-danger sm:ml-[57px]">
+								<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-danger sm:ml-10">
 									Favorite films could not be loaded.
 								</Text>
 							) : favorites.length ? (
-								<div className="mt-4 sm:ml-[57px]">
+								<div className="mt-4 sm:ml-10">
 									<MediaGrid items={favorites} layout="compact" />
 								</div>
 							) : (
-								<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-muted sm:ml-[57px]">
+								<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-muted sm:ml-10">
 									No favorite films yet.
 								</Text>
 							)}
@@ -236,14 +236,14 @@ export function AboutSection({ author }) {
 						<section className="rounded-lg border border-border p-4">
 							<ProfileSectionHeader icon="profileRecentPlaylists" title="Recent Playlists" />
 							<div
-								className="mt-4 h-24 animate-pulse rounded-lg bg-bg-skeleton sm:ml-[57px]"
+								className="mt-4 h-24 animate-pulse rounded-lg bg-bg-skeleton sm:ml-10"
 								aria-label="Loading playlists"
 							/>
 						</section>
 					) : author.is_owner && playlistsError ? (
 						<section className="rounded-lg border border-border p-4">
 							<ProfileSectionHeader icon="profileRecentPlaylists" title="Recent Playlists" />
-							<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-danger sm:ml-[57px]">
+							<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-danger sm:ml-10">
 								Playlists could not be loaded.
 							</Text>
 						</section>
