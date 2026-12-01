@@ -7,6 +7,7 @@ from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
 
 from .csp import build_policy, frame_ancestors_only
+from .redis_broker import broker_url_beside_cache
 from .runtime_config import (
     env_bool,
     env_csv,
@@ -375,7 +376,12 @@ DJANGO_VITE = {
 
 
 # CELERY STUFF
-CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", REDIS_LOCATION)
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL")
+if not CELERY_BROKER_URL:
+    try:
+        CELERY_BROKER_URL = broker_url_beside_cache(REDIS_LOCATION)
+    except ValueError as error:
+        raise ImproperlyConfigured(str(error)) from error
 CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
 CELERY_ACCEPT_CONTENT = ["application/json"]
 CELERY_TASK_SERIALIZER = "json"

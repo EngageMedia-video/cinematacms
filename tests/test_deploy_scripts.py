@@ -50,6 +50,12 @@ GIT_ENVIRONMENT = {name: value for name, value in os.environ.items() if not name
     "GIT_COMMITTER_NAME": "Deployer",
     "GIT_COMMITTER_EMAIL": "deployer@example.org",
 }
+# The renderer and the installers read these from their environment, so the shell of a test run must not set them.
+ENVIRONMENT_WITHOUT_REDIS_SETTINGS = {
+    name: value
+    for name, value in os.environ.items()
+    if name not in {"REDIS_LOCATION", "CELERY_BROKER_URL", "REDIS_URL"}
+}
 
 
 def write_frontend_build(root, script):
@@ -905,6 +911,48 @@ class InstallScriptTests(unittest.TestCase):
         self.assertLess(load, script.index("./scripts/build_frontend.sh"))
         self.assertLess(load, script.index("manage.py"))
 
+    def test_installer_renders_the_environment_of_a_new_server(self):
+        self.assertIn(
+            "python3 deploy/render-app-env.py --output /etc/cinematacms/app.env "
+            '--domain "$FRONTEND_DOMAIN" --otel-enabled false --mode install\n',
+            INSTALLER.read_text(),
+        )
+
+    def test_installer_refuses_a_server_that_runs_cinematacms(self):
+        markers = (
+            "etc/cinematacms/app.env",
+            "etc/cinematacms/deployment.env",
+            "etc/systemd/system/mediacms.service",
+            "etc/systemd/system/celery_long.service",
+        )
+        for marker in markers:
+            with self.subTest(marker=marker):
+                host_root = self.test_root / marker.replace("/", "_")
+                (host_root / marker).parent.mkdir(parents=True)
+                (host_root / marker).write_text("")
+
+                result = self.run_installer_function(
+                    "refuse_installed_host",
+                    env={**ENVIRONMENT_WITHOUT_REDIS_SETTINGS, "CINEMATA_HOST_ROOT": str(host_root)},
+                )
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"/{marker}", result.stderr)
+                self.assertIn("apply-release-config.sh", result.stderr)
+
+        empty_host = self.test_root / "new-host"
+        empty_host.mkdir()
+        result = self.run_installer_function(
+            "refuse_installed_host", env={**ENVIRONMENT_WITHOUT_REDIS_SETTINGS, "CINEMATA_HOST_ROOT": str(empty_host)}
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_installer_refuses_a_running_server_before_it_changes_the_system(self):
+        script = INSTALLER.read_text()
+        main = script[script.index('if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then') :]
+
+        self.assertLess(main.index("\nrefuse_installed_host\n"), main.index("apt-get update"))
+
     def test_non_interactive_dry_run_rejects_portal_name_with_backslash(self):
         result = self.run_installer(
             "--non-interactive",
@@ -1401,6 +1449,7 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.deploy_root = Path(self.temp_dir.name) / "root"
         self.fake_bin = Path(self.temp_dir.name) / "bin"
         self.command_log = Path(self.temp_dir.name) / "commands.log"
+        self.app_dotenv = Path(self.temp_dir.name) / "checkout.env"
         self.observability_installer = Path(self.temp_dir.name) / "install-observability"
         self.fake_bin.mkdir()
         self.deploy_root.mkdir()
@@ -1442,9 +1491,10 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
     def run_updater(self, *args, nginx_exit="0"):
-        env = os.environ.copy()
+        env = ENVIRONMENT_WITHOUT_REDIS_SETTINGS.copy()
         env.update(
             {
+                "CINEMATA_APP_DOTENV": str(self.app_dotenv),
                 "CINEMATA_DEPLOY_ROOT": str(self.deploy_root),
                 "CINEMATA_SKIP_ROOT_CHECK": "1",
                 "FAKE_COMMAND_LOG": str(self.command_log),
@@ -1681,12 +1731,21 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         """Ask gunicorn for the worker count that deploy/gunicorn.conf.py gives it."""
         return gunicorn_settings(environment)["workers"]
 
-    def render_app_env(self, existing):
+    def render_app_env(self, existing, mode="upgrade", environment=None, app_dotenv=None, python=(sys.executable,)):
+        """Render app.env over `existing`, or over no file when it is None, and return the result and the file."""
         output = Path(self.temp_dir.name) / "app.env"
-        output.write_text(existing)
+        output.unlink(missing_ok=True)
+        if existing is not None:
+            output.write_text(existing)
+        arguments = ["--mode", mode] if mode else []
+        self.app_dotenv.unlink(missing_ok=True)
+        if app_dotenv is not None:
+            self.app_dotenv.write_text(app_dotenv)
+        if mode == "upgrade":
+            arguments += ["--app-dotenv", str(self.app_dotenv)]
         result = subprocess.run(
             [
-                sys.executable,
+                *python,
                 str(APP_ENV_RENDERER),
                 "--output",
                 str(output),
@@ -1694,12 +1753,19 @@ class ApplyReleaseConfigTests(unittest.TestCase):
                 "video.example.org",
                 "--otel-enabled",
                 "false",
+                *arguments,
             ],
+            env={**ENVIRONMENT_WITHOUT_REDIS_SETTINGS, **(environment or {})},
             capture_output=True,
             text=True,
             check=False,
         )
-        return result, output.read_text()
+        return result, output.read_text() if output.exists() else None
+
+    def rendered_setting(self, app_env, name):
+        (line,) = [line for line in app_env.splitlines() if line.startswith(f"{name}=")]
+        (value,) = shlex.split(line.split("=", 1)[1])
+        return value
 
     def test_app_env_drops_a_hand_set_sentry_release(self):
         result, app_env = self.render_app_env(
@@ -1709,6 +1775,154 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("SENTRY_DSN=http://public@127.0.0.1:8001/1", app_env)
         self.assertNotIn("SENTRY_RELEASE", app_env)
+
+    def test_a_new_server_keeps_its_queued_tasks_out_of_the_cache_database(self):
+        broker_by_cache = {
+            None: ("redis://127.0.0.1:6379/1", "redis://127.0.0.1:6379/2"),
+            "redis://127.0.0.1:6379/0": ("redis://127.0.0.1:6379/0", "redis://127.0.0.1:6379/1"),
+            "redis://127.0.0.1:6379/2": ("redis://127.0.0.1:6379/2", "redis://127.0.0.1:6379/3"),
+            "redis://127.0.0.1:6379/15": ("redis://127.0.0.1:6379/15", "redis://127.0.0.1:6379/0"),
+            "redis://127.0.0.1:6379": ("redis://127.0.0.1:6379", "redis://127.0.0.1:6379/1"),
+        }
+        for redis_location, (cache_url, broker_url) in broker_by_cache.items():
+            with self.subTest(redis_location=redis_location):
+                environment = {"REDIS_LOCATION": redis_location} if redis_location else {}
+
+                result, app_env = self.render_app_env(None, mode="install", environment=environment)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.rendered_setting(app_env, "REDIS_LOCATION"), cache_url)
+                self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), broker_url)
+
+    def test_a_new_server_keeps_the_broker_its_installer_names(self):
+        result, app_env = self.render_app_env(
+            None, mode="install", environment={"CELERY_BROKER_URL": "redis://queues.example:6379/5"}
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), "redis://queues.example:6379/5")
+
+    def test_a_new_server_whose_cache_database_cannot_be_read_must_name_its_broker(self):
+        result, app_env = self.render_app_env(
+            None, mode="install", environment={"REDIS_LOCATION": "unix:///run/redis/redis.sock?db=1"}
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CELERY_BROKER_URL", result.stderr)
+        self.assertIsNone(app_env)
+
+    def test_an_install_refuses_a_server_that_already_has_an_environment(self):
+        existing = "REDIS_LOCATION=redis://127.0.0.1:6379/1\n"
+
+        result, app_env = self.render_app_env(existing, mode="install")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("apply-release-config.sh", result.stderr)
+        self.assertEqual(app_env, existing)
+
+    def test_the_installer_renderer_needs_only_the_standard_library(self):
+        result, app_env = self.render_app_env(None, mode="install", python=(sys.executable, "-I", "-S"))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), "redis://127.0.0.1:6379/2")
+
+    def test_the_renderer_does_not_guess_whether_the_server_is_new(self):
+        result, app_env = self.render_app_env(None, mode=None)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--mode", result.stderr)
+        self.assertIsNone(app_env)
+
+    def test_a_running_server_keeps_the_broker_its_workers_read(self):
+        cases = {
+            "no setting anywhere": ("", None, "redis://127.0.0.1:6379/1"),
+            "the cache in app.env": ("REDIS_LOCATION=redis://cache.example:6379/4\n", None, "redis://cache.example:6379/4"),
+            "the broker in app.env": (
+                "REDIS_LOCATION=redis://127.0.0.1:6379/1\nCELERY_BROKER_URL=redis://127.0.0.1:6379/2\n",
+                "CELERY_BROKER_URL=redis://127.0.0.1:6379/9\n",
+                "redis://127.0.0.1:6379/2",
+            ),
+            "the cache in app.env and the broker in .env": (
+                "REDIS_LOCATION=redis://127.0.0.1:6379/1\n",
+                "CELERY_BROKER_URL=redis://127.0.0.1:6379/4\n",
+                "redis://127.0.0.1:6379/4",
+            ),
+            "the cache in .env only": ("", "REDIS_LOCATION=redis://127.0.0.1:6379/3\n", "redis://127.0.0.1:6379/3"),
+            "the cache in both files": (
+                "REDIS_LOCATION=redis://127.0.0.1:6379/1\n",
+                "REDIS_LOCATION=redis://127.0.0.1:6379/3\n",
+                "redis://127.0.0.1:6379/1",
+            ),
+            "a quoted and exported .env broker": (
+                "",
+                "# queues\nexport CELERY_BROKER_URL='redis://127.0.0.1:6379/6'\n",
+                "redis://127.0.0.1:6379/6",
+            ),
+            "a .env broker given twice": (
+                "",
+                "CELERY_BROKER_URL=redis://127.0.0.1:6379/6\nCELERY_BROKER_URL=redis://127.0.0.1:6379/7\n",
+                "redis://127.0.0.1:6379/7",
+            ),
+        }
+        for name, (existing, app_dotenv, broker_url) in cases.items():
+            with self.subTest(name):
+                result, app_env = self.render_app_env(existing, app_dotenv=app_dotenv)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), broker_url)
+
+    def test_a_running_server_whose_env_file_broker_cannot_be_read_must_name_its_broker(self):
+        existing = "REDIS_LOCATION=redis://127.0.0.1:6379/1\n"
+        for line in (
+            "CELERY_BROKER_URL=${REDIS_HOST}/4",
+            "CELERY_BROKER_URL=redis://127.0.0.1:6379/4 # queues",
+            'CELERY_BROKER_URL="redis://127.0.0.1:6379/4',
+            "CELERY_BROKER_URL=",
+            'REDIS_LOCATION="redis://127.0.0.1:6379/\\4"',
+        ):
+            with self.subTest(line=line):
+                result, app_env = self.render_app_env(
+                    existing if line.startswith("CELERY") else "", app_dotenv=f"{line}\n"
+                )
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("CELERY_BROKER_URL", result.stderr)
+                self.assertEqual(app_env, existing if line.startswith("CELERY") else "")
+
+    def test_a_running_server_refuses_an_exported_broker_that_is_not_the_one_its_workers_read(self):
+        existing = "CELERY_BROKER_URL=redis://127.0.0.1:6379/2\n"
+
+        moved, moved_env = self.render_app_env(existing, environment={"CELERY_BROKER_URL": "redis://127.0.0.1:6379/1"})
+        same, same_env = self.render_app_env(existing, environment={"CELERY_BROKER_URL": "redis://127.0.0.1:6379/2"})
+
+        self.assertNotEqual(moved.returncode, 0)
+        self.assertIn("CELERY_BROKER_URL", moved.stderr)
+        self.assertEqual(moved_env, existing)
+        self.assertEqual(same.returncode, 0, same.stderr)
+        self.assertEqual(self.rendered_setting(same_env, "CELERY_BROKER_URL"), "redis://127.0.0.1:6379/2")
+
+    def test_the_release_that_follows_an_install_keeps_the_broker_of_the_install(self):
+        _, installed = self.render_app_env(None, mode="install", environment={"REDIS_LOCATION": "redis://127.0.0.1:6379/2"})
+
+        result, app_env = self.render_app_env(installed)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), "redis://127.0.0.1:6379/3")
+
+    def test_a_release_keeps_the_broker_that_the_checkout_env_file_names(self):
+        app_env_path = self.deploy_root / "etc/cinematacms/app.env"
+        app_env_path.parent.mkdir(parents=True)
+        app_env_path.write_text("REDIS_LOCATION=redis://127.0.0.1:6379/1\n")
+        self.app_dotenv.write_text("CELERY_BROKER_URL=redis://127.0.0.1:6379/4\n")
+
+        result = self.run_updater(
+            "--domain", "video.example.org", "--proxy", "cloudflare", "--observability", "none", "--no-restart"
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        app_env = app_env_path.read_text()
+        self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), "redis://127.0.0.1:6379/4")
+        self.assertEqual(self.rendered_setting(app_env, "REDIS_LOCATION"), "redis://127.0.0.1:6379/1")
 
     def test_celery_pools_keep_their_sizes_and_options_without_an_override(self):
         released = {
@@ -2342,7 +2556,7 @@ class ApplyReleaseConfigTests(unittest.TestCase):
             "WHISPER_CPP_MODEL = '/opt/whisper/model.bin'\n"
         )
 
-        env = os.environ.copy()
+        env = ENVIRONMENT_WITHOUT_REDIS_SETTINGS.copy()
         for key in (
             "CORS_ALLOW_ALL_ORIGINS",
             "CORS_ALLOWED_ORIGINS",
@@ -2371,6 +2585,10 @@ class ApplyReleaseConfigTests(unittest.TestCase):
                 "video.example.org",
                 "--otel-enabled",
                 "false",
+                "--mode",
+                "upgrade",
+                "--app-dotenv",
+                str(self.app_dotenv),
                 "--legacy-local-settings",
                 str(legacy),
             ],
@@ -2418,6 +2636,8 @@ class ApplyReleaseConfigTests(unittest.TestCase):
                 "video.example.org",
                 "--otel-enabled",
                 "false",
+                "--mode",
+                "install",
             ],
             capture_output=True,
             text=True,
@@ -2462,9 +2682,14 @@ class ApplyReleaseConfigTests(unittest.TestCase):
                 "video.example.org",
                 "--otel-enabled",
                 "false",
+                "--mode",
+                "upgrade",
+                "--app-dotenv",
+                str(self.app_dotenv),
                 "--legacy-local-settings",
                 str(legacy),
             ],
+            env=ENVIRONMENT_WITHOUT_REDIS_SETTINGS,
             capture_output=True,
             text=True,
             check=False,
@@ -2490,9 +2715,14 @@ class ApplyReleaseConfigTests(unittest.TestCase):
                 "video.example.org",
                 "--otel-enabled",
                 "false",
+                "--mode",
+                "upgrade",
+                "--app-dotenv",
+                str(self.app_dotenv),
                 "--legacy-local-settings",
                 str(legacy),
             ],
+            env=ENVIRONMENT_WITHOUT_REDIS_SETTINGS,
             capture_output=True,
             text=True,
             check=False,

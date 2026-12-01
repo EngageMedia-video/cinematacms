@@ -120,6 +120,15 @@ PROCESS_COUNT_SETTINGS = (
     "CINEMATA_CELERY_WHISPER_CONCURRENCY",
 )
 POSITIVE_INTEGER = re.compile(r"[1-9][0-9]*")
+DEFAULT_CACHE_URL = "redis://127.0.0.1:6379/1"
+INSTALL = "install"
+UPGRADE = "upgrade"
+UPDATER = "deploy/apply-release-config.sh"
+# python-dotenv expands, unescapes, and strips comments from these; this reader refuses them instead.
+DOTENV_SYNTAX = re.compile(r"[$\\#`]")
+broker_url_beside_cache = runpy.run_path(str(Path(__file__).resolve().parents[1] / "cms" / "redis_broker.py"))[
+    "broker_url_beside_cache"
+]
 
 
 def parse_env(path):
@@ -131,6 +140,66 @@ def parse_env(path):
             key, value = line.split("=", 1)
             values[key] = value
     return values
+
+
+def checkout_env_setting(path, name):
+    """Return the value python-dotenv loads for `name` from the checkout's .env file, or None when it sets none.
+
+    Raises RuntimeError for a value whose python-dotenv reading this parser does not reproduce.
+    """
+    if not path.is_file():
+        return None
+    value = None
+    for line in path.read_text().splitlines():
+        declaration = line.strip()
+        if declaration.startswith("export "):
+            declaration = declaration[len("export ") :].lstrip()
+        key, separator, raw = declaration.partition("=")
+        if key.rstrip() != name or not separator:
+            continue
+        raw = raw.strip()
+        quote = raw[:1]
+        if quote in {"'", '"'}:
+            unquoted = raw[1:-1]
+            readable = len(raw) >= 2 and raw.endswith(quote) and quote not in unquoted
+        else:
+            unquoted = raw
+            readable = not any(character.isspace() for character in raw)
+        if not readable or not unquoted or DOTENV_SYNTAX.search(unquoted):
+            raise RuntimeError(f"{path} sets {name} in a form this script does not read")
+        value = unquoted
+    return value
+
+
+def shell_value(serialized):
+    (value,) = shlex.split(serialized)
+    return value
+
+
+def running_broker_url(values, app_dotenv):
+    """Return the broker that the workers of an installed server read today.
+
+    The units read app.env, and the application loads the checkout's .env under it. Before the broker had a database
+    of its own, an unset CELERY_BROKER_URL meant the cache's Redis database.
+    """
+    unreadable = f"set CELERY_BROKER_URL in the app.env file to the broker the workers use, then run {UPDATER} again"
+    try:
+        for name in ("CELERY_BROKER_URL", "REDIS_LOCATION"):
+            if name in values:
+                return shell_value(values[name])
+            value = checkout_env_setting(app_dotenv, name)
+            if value is not None:
+                return value
+    except (RuntimeError, ValueError) as error:
+        raise RuntimeError(f"{error}; {unreadable}") from error
+    return DEFAULT_CACHE_URL
+
+
+def new_server_broker_url(values):
+    try:
+        return broker_url_beside_cache(shell_value(values["REDIS_LOCATION"]))
+    except ValueError as error:
+        raise RuntimeError(str(error)) from error
 
 
 def is_positive_integer(raw):
@@ -213,7 +282,18 @@ def main():
     parser.add_argument("--otel-enabled", choices=("true", "false"), required=True)
     parser.add_argument("--legacy-observability", type=Path)
     parser.add_argument("--legacy-local-settings", type=Path)
+    parser.add_argument(
+        "--mode",
+        choices=(INSTALL, UPGRADE),
+        required=True,
+        help="install writes the environment of a new server, upgrade updates the one of a running server",
+    )
+    parser.add_argument("--app-dotenv", type=Path, help="the checkout's .env file, required with --mode upgrade")
     args = parser.parse_args()
+    if args.mode == UPGRADE and args.app_dotenv is None:
+        parser.error("--mode upgrade requires --app-dotenv")
+    if args.mode == INSTALL and args.output.exists():
+        raise SystemExit(f"{args.output} exists, so this server is installed; update it with {UPDATER}")
 
     values = parse_env(args.output)
     if args.legacy_observability:
@@ -224,6 +304,15 @@ def main():
             values.setdefault(key, value)
     # The application takes the release from its checkout. A value kept in this file would name older code.
     values.pop("SENTRY_RELEASE", None)
+    if args.mode == UPGRADE:
+        broker_url = running_broker_url(values, args.app_dotenv)
+        exported_broker_url = os.environ.get("CELERY_BROKER_URL", broker_url)
+        if exported_broker_url != broker_url:
+            raise RuntimeError(
+                "the exported CELERY_BROKER_URL differs from the broker the workers read; "
+                "move the queues as deploy/README.md describes instead"
+            )
+        values["CELERY_BROKER_URL"] = serialize(broker_url)
 
     for key in DIRECT_SETTINGS:
         if key in os.environ:
@@ -246,7 +335,9 @@ def main():
     values.setdefault("DATABASE_PORT", "5432")
     values.setdefault("DATABASE_USER", "mediacms")
     values.setdefault("DATABASE_PASSWORD", "mediacms")
-    values.setdefault("REDIS_LOCATION", "redis://127.0.0.1:6379/1")
+    values.setdefault("REDIS_LOCATION", DEFAULT_CACHE_URL)
+    if "CELERY_BROKER_URL" not in values:
+        values["CELERY_BROKER_URL"] = serialize(new_server_broker_url(values))
     values.setdefault("TELEMETRY_WORKER_ID", str(uuid.uuid4()))
     values.setdefault("TELEMETRY_WORKER_HMAC_KEY", secrets.token_urlsafe(48))
     values.setdefault("EMAIL_RECIPIENT_HMAC_KEY", secrets.token_urlsafe(48))

@@ -123,6 +123,18 @@ install_postgresql() {
         fail "could not install PostgreSQL $POSTGRESQL_MAJOR_VERSION"
 }
 
+# A rerun would rewrite the services and could move the Celery queues away from the running workers.
+refuse_installed_host() {
+    local host_root="${CINEMATA_HOST_ROOT:-}"
+    local marker
+    for marker in /etc/cinematacms/app.env /etc/cinematacms/deployment.env \
+        /etc/systemd/system/mediacms.service /etc/systemd/system/celery_long.service; do
+        if [ -e "${host_root%/}$marker" ]; then
+            fail "${host_root%/}$marker exists, so CinemataCMS is installed here; update it with deploy/apply-release-config.sh"
+        fi
+    done
+}
+
 ensure_services_ready() {
     systemctl enable --now postgresql redis-server || \
         fail "could not start PostgreSQL and Redis"
@@ -374,6 +386,7 @@ if [ "$SCRIPT_DIR" != "$EXPECTED_DIR" ]; then
     exit 1
 fi
 
+refuse_installed_host
 
 if [ "$NON_INTERACTIVE" = false ]; then
     while true; do
@@ -468,7 +481,7 @@ export CINEMATACMS_APP_PORTAL_NAME="$PORTAL_NAME"
 export CINEMATACMS_APP_FRONTEND_HOST="$FRONTEND_DOMAIN"
 # Management commands below run with the same settings and keys as the services.
 # apply-release-config.sh later sets OTEL_ENABLED from the observability mode.
-python3 deploy/render-app-env.py --output /etc/cinematacms/app.env --domain "$FRONTEND_DOMAIN" --otel-enabled false
+python3 deploy/render-app-env.py --output /etc/cinematacms/app.env --domain "$FRONTEND_DOMAIN" --otel-enabled false --mode install
 set -a
 # shellcheck source=/dev/null
 . /etc/cinematacms/app.env
