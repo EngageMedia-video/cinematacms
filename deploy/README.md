@@ -281,45 +281,29 @@ it, so the npm that the new Node.js bundles is enough.
 
 ### Make the Celery broker durable on an existing server
 
-Celery keeps its queues in the same Redis as the cache. A worker acknowledges an
-encode only after the encode ends, so the message stays in Redis until then.
-When a worker dies during an encode, Redis delivers the message again and the
-encode runs again:
+Celery keeps its queues in the same Redis as the cache. A worker acknowledges
+an encode when the encode starts, and Redis deletes the message at that moment.
+What a stop or a crash does to an encode depends on where the encode is:
 
-- When one worker process dies, for example killed for memory, the worker
-  returns the message to the queue at once.
-- When the whole worker is killed or its host goes down, the message stays in
-  the `unacked` hash. A running worker returns it once it has been there for the
-  visibility timeout, which is one day.
-  [Return the deliveries of a crashed worker](#return-the-deliveries-of-a-crashed-worker)
-  returns it sooner.
+| The encode | The worker stops cleanly | The worker is killed |
+| --- | --- | --- |
+| Waits in the queue | It stays in the queue | It stays in the queue |
+| Was taken by the worker and has not started | The worker returns it to the queue | It stays in the `unacked` hash, and a running worker returns it to the queue after one day |
+| Runs | The worker stops FFmpeg and the encode retries | Its row stays `running`, and `check_running_states` encodes it again after `RUNNING_STATE_STALE`, two hours by default |
 
-A returned message encodes its row again whatever the state of the row. Two
-cases follow from that:
-
-- An encode that kills its worker process every time it runs, for example a
-  source file that exhausts the memory, goes back to the queue each time and
-  runs again. It stops when its media is deleted.
-- A worker can die after it published a rendition and before it acknowledged
-  the message. The returned message then encodes the published row again. The
-  player does not offer that rendition until the encode ends, and it does not
-  offer it at all when the encode fails. Encode the media again from its page
-  in that case.
-
-`check_running_states` also re-encodes a `running` row once it has been silent
-for `RUNNING_STATE_STALE`, two hours by default. After a killed worker it acts
-first, so the profile plays again within about two hours. The message that
-returns a day later then finds its row replaced. A plain encode runs once more
-and leaves a second rendition of the profile beside the first. A chunk encode
-is skipped.
-
-The visibility timeout is `CELERY_BROKER_TRANSPORT_OPTIONS["visibility_timeout"]`
-in `cms/settings.py`. Redis returns every delivery older than that to the queue,
-including one that a live worker still runs, and a second worker then starts
-the same encode beside the first. The setting is therefore never below twice
-`CELERY_SOFT_TIME_LIMIT`. Do not lower it to return the deliveries of a killed
-worker sooner. It applies to every queue, and a task that runs or waits in its
-worker for longer than the timeout runs twice.
+- A clean stop is `systemctl stop` or `systemctl restart`. The worker waits for
+  its running tasks first and then returns the messages it took. A stop that
+  outlasts the stop timeout of systemd ends in a kill.
+- A kill is `SIGKILL`, the out-of-memory killer of the kernel, or a host that
+  loses power.
+- A worker takes one message ahead for each of its processes
+  (`--prefetch-multiplier=1`). `celery_long` with four processes therefore
+  holds up to four encodes that have not started.
+- The one day is the `visibility_timeout` in `cms/celery.py`. Redis returns
+  every delivery older than that to the queue, including one that a live
+  worker still holds, and the task then runs twice. Do not lower it to get the
+  encodes of a killed worker back sooner. Their rows stay `pending` for that
+  day, and `resend_lost_encodings` counts them as queued.
 
 A message that waits in the queue depends on Redis keeping it. `install.sh`
 configures Redis to write every change
@@ -383,63 +367,6 @@ The restart loads the append-only file, so the queued tasks remain. A running
 encode keeps running while its worker reconnects. Add the
 connection options of the server's `REDIS_LOCATION` to `redis-cli` when Redis
 does not listen on its default local port.
-
-### Return the deliveries of a crashed worker
-
-Redis keeps each message that a worker took and did not acknowledge in the
-`unacked` hash of the broker database. A worker that stops cleanly puts its
-messages back on their queues. A worker that crashed leaves them in the hash,
-and a running worker puts them back only after the one-day visibility timeout.
-With every worker stopped, nothing puts them back.
-
-Stop every worker on every host first. A running worker still owns its
-deliveries, and a second worker would run the same task again:
-
-```bash
-sudo systemctl stop celery_long celery_short celery_whisper celery_email
-```
-
-Then count the deliveries that no worker acknowledged, with the settings and the
-Python of the deployed application:
-
-```bash
-sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
-cd /home/cinemata/cinematacms
-runuser -u www-data -- /home/cinemata/venv/bin/python manage.py shell -v 0 -c "
-from cms import celery_app
-with celery_app.connection_for_write() as connection:
-    channel = connection.default_channel
-    print(channel.client.hlen(channel.unacked_key))
-"'
-```
-
-A count above `0` with every worker stopped means a worker crashed while it
-held messages. The hash holds the deliveries of every queue, not only the
-encodes on `long_tasks`, so the count can come from an email, a transcription
-or a short task. This command puts every delivery in the hash back on its
-queue:
-
-```bash
-sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
-cd /home/cinemata/cinematacms
-runuser -u www-data -- /home/cinemata/venv/bin/python manage.py shell -v 0 -c "
-from cms import celery_app
-with celery_app.connection_for_write() as connection:
-    channel = connection.default_channel
-    for tag in channel.client.hkeys(channel.unacked_key):
-        channel.qos.restore_by_tag(tag)
-"'
-```
-
-Start the workers again, unless you are in the middle of
-[Resend lost encodes after a broker purge](../docs/admin-guides/lost-encode-resend.md).
-That procedure keeps them stopped until its own last step.
-
-An encode that a crashed worker had started has a
-`running` row, and its returned message encodes that row again. Return the
-deliveries within `RUNNING_STATE_STALE` of the crash when you can. After that,
-`check_running_states` has replaced the row, and the returned message of a
-plain encode leaves a second rendition of the profile beside the replacement.
 
 ### Resend encodes after a broker purge
 

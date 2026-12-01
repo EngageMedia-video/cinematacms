@@ -1,8 +1,8 @@
 # Resend lost encodes after a broker purge
 
-A worker acknowledges an encode only after it finishes, and Redis keeps the
-queues on disk, so a worker crash or a Redis restart leaves the encode's message
-in place. Three events still remove a message:
+A dispatch marks the `Encoding` row dispatched and sends one message to Redis.
+Redis keeps the queues on disk, so a Redis restart leaves the message in place.
+Three events still remove the message of an encode that no worker has started:
 
 - A deliberate purge of the Celery queues.
 - A power loss or a killed Redis. Redis writes the queue to disk once a second,
@@ -12,22 +12,22 @@ in place. Three events still remove a message:
   the moment it takes a message from the queue. Both gaps are a few
   milliseconds wide, and this procedure is their recovery.
 
-What a lost message leaves behind depends on whether a worker had started the
-encode:
+Such an encode keeps its row `pending` and dispatched. The drain task skips
+that row, and the row still counts toward `MAX_ENCODING_QUEUE_DEPTH` and
+`MAX_USER_CONCURRENT_ENCODES`. `resend_lost_encodings` finds these rows and
+sends them again.
 
-- An encode that no worker started keeps its row `pending` and dispatched. The
-  drain task skips that row, and the row still counts toward
-  `MAX_ENCODING_QUEUE_DEPTH` and `MAX_USER_CONCURRENT_ENCODES`. This procedure
-  recovers these rows.
-- An encode that a worker started has a `running` row, and this procedure does
-  not list it. When only the process that ran the encode dies, the broker
-  returns the message at once and a worker encodes the row again. When the
-  whole worker is killed, or its host loses power, the message stays in the
-  `unacked` hash and the row stays `running`. The `check_running_states` task
-  encodes it again once the row has been silent for `RUNNING_STATE_STALE` (two
-  hours by default), unless you
-  [return the deliveries](../../deploy/README.md#return-the-deliveries-of-a-crashed-worker)
-  first.
+The command leaves two other cases to their own recovery:
+
+- An encode that a worker had started has a `running` row. A worker
+  acknowledges an encode when it starts, so its message is gone. The
+  `check_running_states` task encodes the row again once it has been silent
+  for `RUNNING_STATE_STALE`, two hours by default.
+- An encode that a killed worker had taken and not started keeps its message
+  in the `unacked` hash of Redis. A running worker returns it to the queue
+  after the visibility timeout of one day. The command counts that encode as
+  queued and does not resend it, because the resent message and the returned
+  one would both run.
 
 An empty report from the command therefore shows that no waiting encode was
 lost. It does not show that every encode recovered: check for `running` rows
@@ -36,13 +36,13 @@ that stopped making progress, and give `check_running_states` its two hours.
 Follow this procedure after a purge, after Redis stops uncleanly, and when an
 encode stays pending while the workers are idle.
 
-`resend_lost_encodings` finds those rows and sends them again. Run it only while
-every process that sends or takes encodes is stopped, on every host: the web
-application (`mediacms`), Celery beat (`celery_beat`) and every Celery worker.
+Run the command only while every process that sends or takes encodes is
+stopped, on every host: the web application (`mediacms`), Celery beat
+(`celery_beat`) and every Celery worker.
 
-- A running worker moves messages between the queue and the messages it took
-  but did not acknowledge while the command reads them. An encode that it holds
-  can then look lost, and the command sends it a second time.
+- A running worker takes messages off the queue while the command reads it. An
+  encode that it has just taken and not yet marked `running` looks lost, and
+  the command sends it a second time.
 - The web application, beat and the workers all send encodes. A process that
   marked a row dispatched and has not yet sent its message makes that encode
   look lost. The command then resends it or drops its row, and the message
@@ -68,34 +68,12 @@ reports it as `skipped`. Run the command again once five minutes have passed.
    ```
 
    The second command must print `inactive` six times. The site is down until
-   step 6.
+   step 5. A worker that stops this way returns the messages it took and had
+   not started to their queues.
 
-2. Count the deliveries that no worker acknowledged:
+2. Purge the queues, if that is the reason for this procedure.
 
-   ```bash
-   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
-   cd /home/cinemata/cinematacms
-   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py shell -v 0 -c "
-   from cms import celery_app
-   with celery_app.connection_for_write() as connection:
-       channel = connection.default_channel
-       print(channel.client.hlen(channel.unacked_key))
-   "'
-   ```
-
-   A worker that stops cleanly puts the messages it took back on their queues.
-   A worker that crashed leaves them in the `unacked` hash, and with every
-   worker stopped nothing returns them. The hash holds the deliveries of every
-   queue, so an email, a transcription or a short task counts too. When the
-   count is above `0`, follow
-   [Return the deliveries of a crashed worker](../../deploy/README.md#return-the-deliveries-of-a-crashed-worker),
-   then count again. The command below treats an encode that sits in the hash
-   as queued, so it does not resend it, and that encode waits a day for the
-   visibility timeout unless you return it.
-
-3. Purge the queues, if that is the reason for this procedure.
-
-4. List the lost encodes. Without `--resend` the command changes nothing. Run
+3. List the lost encodes. Without `--resend` the command changes nothing. Run
    it with the settings of the services and the Python of the deployed
    application:
 
@@ -105,7 +83,7 @@ reports it as `skipped`. Run the command again once five minutes have passed.
    runuser -u www-data -- /home/cinemata/venv/bin/python manage.py resend_lost_encodings --web-beat-and-workers-stopped'
    ```
 
-5. Review the list, then resend them:
+4. Review the list, then resend them:
 
    ```bash
    sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
@@ -113,7 +91,7 @@ reports it as `skipped`. Run the command again once five minutes have passed.
    runuser -u www-data -- /home/cinemata/venv/bin/python manage.py resend_lost_encodings --web-beat-and-workers-stopped --resend'
    ```
 
-6. Start the workers, beat and the web application:
+5. Start the workers, beat and the web application:
 
    ```bash
    sudo systemctl start celery_long celery_short celery_whisper celery_email celery_beat mediacms
@@ -145,9 +123,16 @@ dispatch, so the command cannot repeat them. It works both out again:
   starts. So the command resends only the newest lost encode of a profile and
   drops the older ones, with the reason `newer_lost_encode`. Lost chunks of one
   profile are each resent, because each chunk is its own part of the file.
+- A lost encode is left alone while another encode of the same profile, or of
+  the same chunk, is queued, deferred or running. That other encode publishes
+  the profile. A resent encode would delete its row, its message would then
+  find no row, and the profile would end with two renditions. The command
+  reports the lost encode as `skipped` with the reason `another_encode_active`.
+  If the command still lists it after the other encode ended, run the command
+  again.
 
 The command fails without changing anything when it cannot read the broker, or
 when the encode queue or the `unacked` hash holds more messages than it reads in
-one run. The hash holds the deliveries of every queue, so a backlog of emails,
-transcriptions or short tasks there also stops the command. Return those
-deliveries as step 2 describes, then run the command again.
+one run. The hash holds the deliveries of every queue. With every worker
+stopped it holds only the messages that killed workers had taken, a few for
+each worker, so a larger count means that a worker still runs.
