@@ -288,36 +288,6 @@ def chunkize_media(self, friendly_token, profiles, force=True):
     return True
 
 
-def _claim_encoding(encoding_id, task_id, retries):
-    """Mark the row running for this delivery and return it, or None when the row is gone or another delivery owns it.
-
-    Each dispatch records the id of the task it sends, so only that message starts the row. Once the
-    row runs, the same id carries on only as the task's own retry, which counts more retries than the
-    row records and is sent after the FFmpeg of the earlier attempt stopped. Every other copy of the
-    message leaves the row alone, a broker redelivery included: nothing outside the first worker can
-    prove that it is dead, so the row of a dead worker stays running until check_running_states
-    replaces it. A dispatched pending row with no task id was sent before dispatch recorded ids.
-
-    A queue wait can outlast RUNNING_STATE_STALE, so the claim restarts the heartbeat that
-    check_running_states reads. A rate-limited dispatch can mark a row deferred after the
-    drain sent it, so the claim also makes the running row count toward the rate limits.
-    """
-    claimable = Q(status="pending", task_dispatched=True, task_id="")
-    if task_id:
-        claimable |= Q(status="pending", task_id=task_id)
-        claimable |= Q(status="running", task_id=task_id, retries__lt=retries)
-    owner = {"task_id": task_id or "", "retries": retries}
-    claimed = Encoding.objects.filter(claimable, id=encoding_id).update(
-        status="running", task_dispatched=True, worker="localhost", update_date=timezone.now(), **owner
-    )
-    if not claimed:
-        return None
-    try:
-        return Encoding.objects.get(id=encoding_id, status="running", **owner)
-    except Encoding.DoesNotExist:
-        return None
-
-
 class EncodingTask(Task):
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         # mainly used to run some post failure steps
@@ -378,7 +348,6 @@ def encode_media(
 
     # TODO: if called as function, not as task, what is the value for this?
     task_id = self.request.id or None
-    redelivered = bool((self.request.delivery_info or {}).get("redelivered"))
     try:
         media = Media.objects.get(friendly_token=friendly_token)
         profile = EncodeProfile.objects.get(id=profile_id)
@@ -399,18 +368,6 @@ def encode_media(
         logger.error(f"Encoding {encoding_id} failed: {reason}")
         record_encoding_outcome(False)
 
-    # A copy of a message that does not own the row stops here, before it changes the row or its siblings
-    encoding = _claim_encoding(encoding_id, task_id, self.request.retries)
-    if encoding is None:
-        logger.info(
-            "encoding=%s task=%s retries=%s redelivered=%s operation=claim result=skipped reason=gone_or_not_owned",
-            encoding_id,
-            task_id,
-            self.request.retries,
-            redelivered,
-        )
-        return False
-
     # break logic with chunk True/False
     if chunk:
         # TODO: in case a video is chunkized and this enters here many times
@@ -423,20 +380,36 @@ def encode_media(
             Encoding.objects.filter(id=encoding_id).delete()
             record_encoding_failure("duplicate chunk encoding")
             return False
-        Encoding.objects.filter(
-            media=media,
-            profile=profile,
-            chunk=True,
-            chunk_file_path=chunk_file_path,
-        ).exclude(id=encoding_id).delete()
+        else:
+            try:
+                encoding = Encoding.objects.get(id=encoding_id)
+                encoding.status = "running"
+                Encoding.objects.filter(
+                    media=media,
+                    profile=profile,
+                    chunk=True,
+                    chunk_file_path=chunk_file_path,
+                ).exclude(id=encoding_id).delete()
+            except Encoding.DoesNotExist:
+                logger.info("Chunk encoding %s no longer exists; skipping task", encoding_id)
+                return False
     else:
         if Encoding.objects.filter(media=media, profile=profile).count() > 1 and force is False:
             Encoding.objects.filter(id=encoding_id).delete()
             record_encoding_failure("duplicate encoding")
             return False
-        Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id).delete()
+        else:
+            try:
+                encoding = Encoding.objects.get(id=encoding_id)
+                encoding.status = "running"
+                Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id).delete()
+            except Encoding.DoesNotExist:
+                encoding = Encoding(media=media, profile=profile, status="running")
 
-    # A sibling that starts at the same time deletes this row, and this save inserts it again
+    if task_id:
+        encoding.task_id = task_id
+    encoding.worker = "localhost"
+    encoding.retries = self.request.retries
     encoding.save()
 
     if profile.extension == "gif":
@@ -607,7 +580,7 @@ def encode_media(
                         # ffmpeg error, or ffmpeg was killed
                         raise
             except Exception as e:
-                # A retry claims the row, so the FFmpeg of this attempt must not outlive it
+                # The retry starts its own FFmpeg on this row, so the one of this attempt must not outlive it
                 encoding_backend.terminate_process()
                 try:
                     # output is empty, fail message is on the exception

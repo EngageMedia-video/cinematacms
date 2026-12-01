@@ -215,15 +215,23 @@ class ObservabilityRedisAdapter:
 
         A delivery moves a message from a queue list to the transport's unacked hash and a restore
         moves it back, so one transaction reads both. The hash holds the deliveries of every queue.
-        Raises BrokerSnapshotTooLarge when a list or the hash holds more than limit messages.
+        Raises BrokerSnapshotTooLarge when a list or the hash holds more than limit messages, and
+        never transfers more than limit + 1 messages of a list or limit messages of the hash.
         """
-        transaction = self._broker().pipeline(transaction=True)
-        for name in _priority_list_names(queue):
-            transaction.lrange(name, 0, limit)
-        transaction.hvals(RedisChannel.unacked_key)
-        *waiting_by_priority, delivered = transaction.execute()
-        if any(len(messages) > limit for messages in (*waiting_by_priority, delivered)):
-            raise BrokerSnapshotTooLarge(f"{queue} or the unacked hash holds more than {limit} messages")
+        too_large = BrokerSnapshotTooLarge(f"{queue} or the unacked hash holds more than {limit} messages")
+
+        def read_snapshot(transaction):
+            # HVALS has no range, so the hash is counted first. It is watched, so the read runs again if it changed.
+            if transaction.hlen(RedisChannel.unacked_key) > limit:
+                raise too_large
+            transaction.multi()
+            for name in _priority_list_names(queue):
+                transaction.lrange(name, 0, limit)
+            transaction.hvals(RedisChannel.unacked_key)
+
+        *waiting_by_priority, delivered = self._broker().transaction(read_snapshot, RedisChannel.unacked_key)
+        if any(len(messages) > limit for messages in waiting_by_priority):
+            raise too_large
         waiting = [json.loads(message) for messages in waiting_by_priority for message in messages]
         return waiting + [json.loads(delivery)[0] for delivery in delivered]
 

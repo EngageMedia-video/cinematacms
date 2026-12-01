@@ -710,6 +710,16 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertEqual(redis_conf.read_text(), self.STOCK_REDIS_CONF)
                 self.assertNotIn("systemctl restart redis-server", command_log.read_text().splitlines())
 
+    def test_an_install_makes_redis_durable_once_redis_is_installed_and_before_anything_queues_a_task(self):
+        steps = [line.strip() for line in INSTALLER.read_text().splitlines()]
+        install_redis = next(
+            number for number, step in enumerate(steps) if step.startswith("apt-get install") and "redis-server" in step
+        )
+        make_redis_durable = steps.index("configure_redis_durability")
+
+        self.assertLess(install_redis, make_redis_durable)
+        self.assertLess(make_redis_durable, steps.index("ensure_services_ready"))
+
     def test_service_readiness_fails_when_postgres_does_not_start(self):
         env, _ = self.service_env(postgres_exit="1")
 

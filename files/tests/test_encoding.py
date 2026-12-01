@@ -297,11 +297,10 @@ class TestEncodingOutcomeObservation(unittest.TestCase):
             media_file=SimpleNamespace(path="/tmp/source.mp4"),
         )
         profile = SimpleNamespace(id=2, extension=extension, resolution=720, codec="h264")
-        # Encoding.objects.get reads the row after encode_media claimed it
         encoding = SimpleNamespace(
             id=3,
             profile=profile,
-            status="running",
+            status="pending",
             temp_file="",
             commands="",
             logs="",

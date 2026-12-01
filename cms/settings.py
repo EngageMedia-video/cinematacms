@@ -382,6 +382,10 @@ CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_SOFT_TIME_LIMIT = 2 * 60 * 60
+# Kombu's Redis transport hands a message to a second worker once it has been unacknowledged for
+# visibility_timeout, whether or not the first worker still runs it. encode_media is acknowledged only
+# when it ends, and it can wait in its worker behind one task before it runs for its own time limit.
+CELERY_BROKER_TRANSPORT_OPTIONS = {"visibility_timeout": max(24 * 60 * 60, 2 * CELERY_SOFT_TIME_LIMIT)}
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 # Tasks sent without an explicit queue (send_task, `celery call`) must reach a queue a worker consumes.
 CELERY_TASK_DEFAULT_QUEUE = "short_tasks"
