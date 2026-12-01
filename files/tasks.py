@@ -60,6 +60,7 @@ from .models import (
     Tag,
     Topic,
     TranscriptionRequest,
+    _retire_superseded_encodings,
     chunk_finalisation_cache,
     chunk_finalize_lock_key,
     chunk_groups_awaiting_merge,
@@ -400,7 +401,11 @@ def encode_media(
             try:
                 encoding = Encoding.objects.get(id=encoding_id)
                 encoding.status = "running"
-                Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id).delete()
+                replaced = Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id)
+                if profile.extension != "gif":
+                    # Keep the playable rendition until this encode succeeds, so the media stays Listed meanwhile.
+                    replaced = replaced.exclude(status="success")
+                replaced.delete()
             except Encoding.DoesNotExist:
                 encoding = Encoding(media=media, profile=profile, status="running")
 
@@ -626,6 +631,9 @@ def encode_media(
             logger.warning(
                 f"Failed to save final encoding state for encoding {encoding.id}: {e}. Media may have been deleted."
             )
+        else:
+            if success and not chunk:
+                _retire_superseded_encodings(encoding)
 
         record_encoding_outcome(success)
         return success
@@ -1356,8 +1364,9 @@ def update_listings_thumbnails():
     qs = Category.objects.filter().order_by("-media_count")
     for object in qs:
         media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(category=object, state="public", is_reviewed=True)
+            Media.objects.listed()
+            .exclude(friendly_token__in=used_media)
+            .filter(category=object)
             .order_by("-views")
             .first()
         )
@@ -1375,10 +1384,7 @@ def update_listings_thumbnails():
     qs = Tag.objects.filter().order_by("-media_count")
     for object in qs:
         media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(tags=object, state="public", is_reviewed=True)
-            .order_by("-views")
-            .first()
+            Media.objects.listed().exclude(friendly_token__in=used_media).filter(tags=object).order_by("-views").first()
         )
         if media:
             object.listings_thumbnail = media.thumbnail_url
@@ -1394,8 +1400,9 @@ def update_listings_thumbnails():
     qs = Topic.objects.filter().order_by("title")
     for object in qs:
         media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(topics=object, state="public", is_reviewed=True)
+            Media.objects.listed()
+            .exclude(friendly_token__in=used_media)
+            .filter(topics=object)
             .order_by("-views")
             .first()
         )
@@ -1427,8 +1434,9 @@ def update_listings_thumbnails():
         if not language_code:
             continue
         media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(media_language=language_code, state="public", is_reviewed=True)
+            Media.objects.listed()
+            .exclude(friendly_token__in=used_media)
+            .filter(media_language=language_code)
             .order_by("-views")
             .first()
         )
@@ -1457,8 +1465,9 @@ def update_listings_thumbnails():
         if not country_code:
             continue
         media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(media_country=country_code, state="public", is_reviewed=True)
+            Media.objects.listed()
+            .exclude(friendly_token__in=used_media)
+            .filter(media_country=country_code)
             .order_by("-views")
             .first()
         )

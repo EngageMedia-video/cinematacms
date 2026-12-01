@@ -1,7 +1,6 @@
 from django.conf import settings
 from django.contrib.postgres.search import SearchQuery
 from django.contrib.syndication.views import Feed
-from django.db.models import Q
 from django.urls import reverse
 from django.utils.feedgenerator import Rss201rev2Feed
 
@@ -148,8 +147,7 @@ class SearchRSSFeed(Feed):
         award = request.GET.get("award", "")
         community_impact = _getlist(request.GET, "community_impact")
 
-        basic_query = Q(state="public", is_reviewed=True)
-        media = Media.objects.filter(basic_query)
+        media = Media.objects.listed()
 
         if category:
             media = media.filter(category__title__in=category).distinct()
