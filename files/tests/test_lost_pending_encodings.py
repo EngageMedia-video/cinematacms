@@ -784,6 +784,22 @@ class InterruptedEncodeTests(StoredRenditionMixin, TransactionTestCase):
 
         self.assertEqual(self._published().id, left_by_a_dead_worker.id)
 
+    def test_a_message_returned_after_the_dead_worker_check_replaced_its_row_leaves_the_profile_playing(self):
+        left_by_a_killed_worker = self._encoding(status="running", task_id="original")
+        self._age_past_the_dead_worker_threshold(left_by_a_killed_worker)
+        self.assertEqual(tasks.check_running_states()["changed"], 1)
+        (replacement,) = Encoding.objects.filter(profile=self.profile)
+        self.assertTrue(self._encode(replacement).result)
+        self.assertEqual(self._published().id, replacement.id)
+
+        self.assertTrue(self._encode(left_by_a_killed_worker).result)
+
+        renditions = Encoding.objects.filter(profile=self.profile).order_by("id")
+        self.assertEqual([rendition.status for rendition in renditions], ["success", "success"])
+        self.assertEqual(renditions[0].id, replacement.id)
+        for rendition in renditions:
+            self.assertTrue(Path(rendition.media_file.path).is_file())
+
     def test_a_worker_that_stops_before_it_deletes_its_siblings_leaves_the_rendition_playing(self):
         playing = self._encoding(task_id="earlier")
         self.assertTrue(self._encode(playing).result)

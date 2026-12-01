@@ -283,13 +283,34 @@ it, so the npm that the new Node.js bundles is enough.
 
 Celery keeps its queues in the same Redis as the cache. A worker acknowledges an
 encode only after the encode ends, so the message stays in Redis until then.
-When a worker dies during an encode, Redis delivers the message again, at once
-for a dead worker process and after the one-day visibility timeout for a dead
-host. That second delivery does not start the encode: its row is still
-`running`, and no worker can prove that the first one is dead.
-`check_running_states` re-encodes the row once it has been silent for
-`RUNNING_STATE_STALE`. A message that waits in the queue depends on Redis
-keeping it. `install.sh` configures Redis to write every change
+When a worker dies during an encode, Redis delivers the message again and the
+encode runs again:
+
+- When one worker process dies, for example killed for memory, the worker
+  returns the message to the queue at once.
+- When the whole worker is killed or its host goes down, the message stays in
+  the `unacked` hash. A running worker returns it once it has been there for the
+  visibility timeout, which is one day.
+  [Return the deliveries of a crashed worker](#return-the-deliveries-of-a-crashed-worker)
+  returns it sooner.
+
+`check_running_states` also re-encodes a `running` row once it has been silent
+for `RUNNING_STATE_STALE`, two hours by default. After a killed worker it acts
+first, so the profile plays again within about two hours. The message that
+returns a day later then finds its row replaced. A plain encode runs once more
+and leaves a second rendition of the profile beside the first. A chunk encode
+is skipped.
+
+The visibility timeout is `CELERY_BROKER_TRANSPORT_OPTIONS["visibility_timeout"]`
+in `cms/settings.py`. Redis returns every delivery older than that to the queue,
+including one that a live worker still runs, and a second worker then starts
+the same encode beside the first. The setting is therefore never below twice
+`CELERY_SOFT_TIME_LIMIT`. Do not lower it to return the deliveries of a killed
+worker sooner. It applies to every queue, and a task that runs or waits in its
+worker for longer than the timeout runs twice.
+
+A message that waits in the queue depends on Redis keeping it. `install.sh`
+configures Redis to write every change
 to an append-only file (`appendonly yes`, `appendfsync everysec`) and to refuse
 writes at a memory limit instead of evicting keys (`maxmemory-policy
 noeviction`). A server installed before this change runs the stock Ubuntu Redis,
@@ -351,14 +372,16 @@ encode keeps running while its worker reconnects. Add the
 connection options of the server's `REDIS_LOCATION` to `redis-cli` when Redis
 does not listen on its default local port.
 
-### Stop the old workers before the new ones start
+### Return the deliveries of a crashed worker
 
-Run this once, on the deploy that brings in the durable broker. A worker of the
-earlier release acknowledges an encode when it starts it, and it does not check
-which delivery owns the row. While such a worker and a new worker read the same
-queue, the two can run one encode twice. Stop every worker of the earlier
-release, on every host, and let it finish or give up its task before a worker
-of the new release starts:
+Redis keeps each message that a worker took and did not acknowledge in the
+`unacked` hash of the broker database. A worker that stops cleanly puts its
+messages back on their queues. A worker that crashed leaves them in the hash,
+and a running worker puts them back only after the one-day visibility timeout.
+With every worker stopped, nothing puts them back.
+
+Stop every worker on every host first. A running worker still owns its
+deliveries, and a second worker would run the same task again:
 
 ```bash
 sudo systemctl stop celery_long celery_short celery_whisper celery_email
@@ -378,27 +401,11 @@ with celery_app.connection_for_write() as connection:
 "'
 ```
 
-Deploy the release when the count is `0`, and let the deploy start the workers.
-The queued messages stay in Redis and the new workers take them. A count above
-`0` with every worker stopped means a worker crashed while it held messages.
-[Return the deliveries of a crashed worker](#return-the-deliveries-of-a-crashed-worker),
-then count again.
-
-### Return the deliveries of a crashed worker
-
-Redis keeps each message that a worker took and did not acknowledge in the
-`unacked` hash of the broker database. A worker that stops cleanly puts its
-messages back on their queues. A worker that crashed leaves them in the hash,
-and a running worker puts them back only after the one-day visibility timeout.
-With every worker stopped, nothing puts them back.
-
-The hash holds the deliveries of every queue, not only the encodes on
-`long_tasks`. A count above `0` can therefore come from an email, a
-transcription or a short task.
-
-Run this only while every worker on every host is stopped. A running worker
-still owns its deliveries, and a second worker would run the same task again.
-The command puts every delivery in the hash back on its queue:
+A count above `0` with every worker stopped means a worker crashed while it
+held messages. The hash holds the deliveries of every queue, not only the
+encodes on `long_tasks`, so the count can come from an email, a transcription
+or a short task. This command puts every delivery in the hash back on its
+queue:
 
 ```bash
 sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
@@ -412,9 +419,11 @@ with celery_app.connection_for_write() as connection:
 "'
 ```
 
-An encode that a crashed worker had started has a `running` row. Its returned
-message does not start the encode again, and `check_running_states` re-encodes
-the row once it has been silent for `RUNNING_STATE_STALE`.
+Start the workers again. An encode that a crashed worker had started has a
+`running` row, and its returned message encodes that row again. Return the
+deliveries within `RUNNING_STATE_STALE` of the crash when you can. After that,
+`check_running_states` has replaced the row, and the returned message of a
+plain encode leaves a second rendition of the profile beside the replacement.
 
 ### Resend encodes after a broker purge
 

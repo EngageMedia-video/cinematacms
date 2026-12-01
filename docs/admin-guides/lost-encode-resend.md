@@ -19,10 +19,15 @@ encode:
   drain task skips that row, and the row still counts toward
   `MAX_ENCODING_QUEUE_DEPTH` and `MAX_USER_CONCURRENT_ENCODES`. This procedure
   recovers these rows.
-- An encode that a worker started has a `running` row. When that worker dies,
-  the row stays `running`, and this procedure does not list it. The
-  `check_running_states` task encodes it again once the row has been silent for
-  `RUNNING_STATE_STALE` (two hours by default).
+- An encode that a worker started has a `running` row, and this procedure does
+  not list it. When only the process that ran the encode dies, the broker
+  returns the message at once and a worker encodes the row again. When the
+  whole worker is killed, or its host loses power, the message stays in the
+  `unacked` hash and the row stays `running`. The `check_running_states` task
+  encodes it again once the row has been silent for `RUNNING_STATE_STALE` (two
+  hours by default), unless you
+  [return the deliveries](../../deploy/README.md#return-the-deliveries-of-a-crashed-worker)
+  first.
 
 An empty report from the command therefore shows that no waiting encode was
 lost. It does not show that every encode recovered: check for `running` rows
@@ -40,8 +45,10 @@ application (`mediacms`), Celery beat (`celery_beat`) and every Celery worker.
   can then look lost, and the command sends it a second time.
 - The web application, beat and the workers all send encodes. A process that
   marked a row dispatched and has not yet sent its message makes that encode
-  look lost. The command can then drop it, and the message that arrives later
-  finds no row, so the encode never runs.
+  look lost. The command then resends it or drops its row, and the message
+  that arrives later encodes the profile a second time: on the resent row
+  while the resent message also encodes it, or into a new row beside the
+  rendition the command kept.
 
 The command cannot see whether these processes run. It pings the workers and
 refuses to run when one answers, but a worker that is busy, or cut off from
@@ -114,9 +121,11 @@ reports it as `skipped`. Run the command again once five minutes have passed.
 
 Each resent encode gets a new task id and goes through the normal dispatch. The
 output marks each encode `dropped`, `resent`, `deferred` or `skipped`. An encode over a rate limit
-stays deferred, and the drain task sends it when a slot frees up. A message of
-the old task id that turns up later finds a different id on the row and does
-nothing.
+stays deferred, and the drain task sends it when a slot frees up. A worker does
+not compare the task id of a message with the id on the row. A message of the
+old task id that turns up later therefore encodes the row a second time, which
+is why every process that sends or takes encodes stays stopped while the
+command runs.
 
 The row does not record the priority or the `force` choice of the first
 dispatch, so the command cannot repeat them. It works both out again:
