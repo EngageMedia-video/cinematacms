@@ -6,11 +6,13 @@ import uuid
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
+from threading import Event, Thread, get_ident
 from unittest.mock import patch
 
 from django.conf import settings
 from django.core.management import CommandError, call_command
 from django.db import DatabaseError, OperationalError, connection
+from django.db.models.signals import pre_delete
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from redis.exceptions import ConnectionError as BrokerConnectionError
@@ -1127,3 +1129,102 @@ class ConcurrentForcedEncodeTests(StoredRenditionMixin, TestCase):
         self.assertTrue(self._encode(forced).result)
 
         self.assertEqual(list(Encoding.objects.filter(profile=self.profile).values_list("id", flat=True)), [forced.id])
+
+
+class WorkerDied(BaseException):
+    """Ends a delivery as a killed worker process does: no handler of the task runs."""
+
+
+class DeletedRowTests(StoredRenditionMixin, TransactionTestCase):
+    """An encode whose row a sibling or the dead-worker check deletes ends as it does on main.
+
+    A TransactionTestCase, because the workers of these tests commit each write as real workers do.
+    """
+
+    def _rows(self):
+        return sorted(Encoding.objects.filter(profile=self.profile).values_list("id", "status"))
+
+    def _age_past_the_dead_worker_threshold(self, encoding):
+        Encoding.objects.filter(pk=encoding.pk).update(
+            update_date=timezone.now() - timedelta(seconds=settings.RUNNING_STATE_STALE + 60)
+        )
+
+    def _on_delete_of(self, encoding, react):
+        def receiver(sender, instance, **kwargs):
+            if instance.pk == encoding.pk:
+                react()
+
+        pre_delete.connect(receiver, sender=Encoding)
+        self.addCleanup(pre_delete.disconnect, receiver, sender=Encoding)
+
+    def test_a_worker_that_dies_before_it_deletes_its_siblings_leaves_the_older_encode_its_rendition(self):
+        older = self._encoding(task_id="older")
+        newer = self._encoding(task_id="newer")
+
+        def the_worker_dies():
+            raise WorkerDied
+
+        self._on_delete_of(older, the_worker_dies)
+        with self.assertRaises(WorkerDied):
+            self._encode(newer)
+
+        self.assertTrue(self._encode(older).result)
+        self._age_past_the_dead_worker_threshold(newer)
+        tasks.check_running_states()
+
+        self.assertEqual(self._rows(), [(older.id, "success")])
+        self.assertTrue(Path(Encoding.objects.get(pk=older.pk).media_file.path).is_file())
+
+    def test_an_encode_the_dead_worker_check_replaced_right_before_it_published_still_publishes(self):
+        encoding = self._encoding(task_id="original")
+
+        def the_dead_worker_check_replaces_the_row(output):
+            self._age_past_the_dead_worker_threshold(encoding)
+            self.assertEqual(tasks.check_running_states()["changed"], 1)
+            return {"is_video": True}
+
+        with patch("files.tasks.media_file_info", side_effect=the_dead_worker_check_replaces_the_row):
+            self.assertTrue(self._encode(encoding).result)
+
+        published = Encoding.objects.get(pk=encoding.pk)
+        self.assertEqual(published.status, "success")
+        self.assertTrue(Path(published.media_file.path).is_file())
+
+    def test_an_encode_that_starts_while_a_sibling_deletes_its_row_still_publishes(self):
+        first = self._encoding(task_id="first")
+        second = self._encoding(task_id="second")
+        first_worker = get_ident()
+        second_reached_ffmpeg = Event()
+        first_deleted_the_second_row = Event()
+        results = {}
+
+        def run_the_second_worker():
+            try:
+                results["second"] = self._encode(second).result
+            finally:
+                connection.close()
+
+        second_worker = Thread(target=run_the_second_worker)
+
+        def the_second_worker_starts_after_the_first_collected_its_row():
+            if get_ident() == first_worker:
+                second_worker.start()
+                self.assertTrue(second_reached_ffmpeg.wait(10), "the second worker never reached FFmpeg")
+
+        class FfmpegOfTwoWorkers(FfmpegStandIn):
+            def encode(self, command):
+                if get_ident() == first_worker:
+                    first_deleted_the_second_row.set()
+                else:
+                    second_reached_ffmpeg.set()
+                    assert first_deleted_the_second_row.wait(10), "the first worker never deleted the second row"
+                yield "encoded"
+
+        self._on_delete_of(second, the_second_worker_starts_after_the_first_collected_its_row)
+        with patch("files.tasks.FFmpegBackend", FfmpegOfTwoWorkers):
+            results["first"] = self._encode(first).result
+            second_worker.join(10)
+
+        self.assertFalse(second_worker.is_alive())
+        self.assertEqual(results, {"first": True, "second": True})
+        self.assertEqual(self._rows(), [(first.id, "success"), (second.id, "success")])
