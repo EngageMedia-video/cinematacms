@@ -32,25 +32,36 @@ Follow this procedure after a purge, after Redis stops uncleanly, and when an
 encode stays pending while the workers are idle.
 
 `resend_lost_encodings` finds those rows and sends them again. Run it only while
-every Celery worker is stopped, on every host. It reads the queue and the
-messages that workers took but did not acknowledge, and a running worker moves
-messages between the two while the command reads them. An encode that a running
-worker holds can then look lost, and the command sends it a second time.
+every process that sends or takes encodes is stopped, on every host: the web
+application (`mediacms`), Celery beat (`celery_beat`) and every Celery worker.
 
-The command cannot see whether a worker runs. It pings the workers and refuses
-to run when one answers, but a worker that is busy, or cut off from Redis, does
-not answer. So the command also refuses to run until you pass
-`--workers-stopped`. Pass the flag only after you stopped the worker units
-yourself and checked every host.
+- A running worker moves messages between the queue and the messages it took
+  but did not acknowledge while the command reads them. An encode that it holds
+  can then look lost, and the command sends it a second time.
+- The web application, beat and the workers all send encodes. A process that
+  marked a row dispatched and has not yet sent its message makes that encode
+  look lost. The command can then drop it, and the message that arrives later
+  finds no row, so the encode never runs.
 
-1. Stop every Celery worker, on every host that runs one:
+The command cannot see whether these processes run. It pings the workers and
+refuses to run when one answers, but a worker that is busy, or cut off from
+Redis, does not answer, and nothing answers for the web application or beat.
+So the command also refuses to run until you pass
+`--web-beat-and-workers-stopped`. Pass the flag only after you stopped those
+units yourself and checked every host. As a second guard, the command skips
+every encode of a profile with a row dispatched in the last five minutes and
+reports it as `skipped`. Run the command again once five minutes have passed.
+
+1. Stop the web application, beat and every Celery worker, on every host that
+   runs one:
 
    ```bash
-   sudo systemctl stop celery_long celery_short celery_whisper celery_email
-   systemctl is-active celery_long celery_short celery_whisper celery_email
+   sudo systemctl stop mediacms celery_beat celery_long celery_short celery_whisper celery_email
+   systemctl is-active mediacms celery_beat celery_long celery_short celery_whisper celery_email
    ```
 
-   The second command must print `inactive` four times.
+   The second command must print `inactive` six times. The site is down until
+   step 6.
 
 2. Count the deliveries that no worker acknowledged:
 
@@ -84,7 +95,7 @@ yourself and checked every host.
    ```bash
    sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
    cd /home/cinemata/cinematacms
-   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py resend_lost_encodings --workers-stopped'
+   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py resend_lost_encodings --web-beat-and-workers-stopped'
    ```
 
 5. Review the list, then resend them:
@@ -92,17 +103,17 @@ yourself and checked every host.
    ```bash
    sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
    cd /home/cinemata/cinematacms
-   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py resend_lost_encodings --workers-stopped --resend'
+   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py resend_lost_encodings --web-beat-and-workers-stopped --resend'
    ```
 
-6. Start the workers:
+6. Start the workers, beat and the web application:
 
    ```bash
-   sudo systemctl start celery_long celery_short celery_whisper celery_email
+   sudo systemctl start celery_long celery_short celery_whisper celery_email celery_beat mediacms
    ```
 
 Each resent encode gets a new task id and goes through the normal dispatch. The
-output marks each encode `dropped`, `resent` or `deferred`. An encode over a rate limit
+output marks each encode `dropped`, `resent`, `deferred` or `skipped`. An encode over a rate limit
 stays deferred, and the drain task sends it when a slot frees up. A message of
 the old task id that turns up later finds a different id on the row and does
 nothing.
@@ -121,11 +132,10 @@ dispatch, so the command cannot repeat them. It works both out again:
   A lost encode of a replaced source file is dropped the same way, so the
   rendition of the old file keeps playing. To replace that rendition, encode
   the media again from its page.
-- The command checks for a successful rendition when it runs. A resent encode
-  deletes the other rows of its profile later, when a worker starts it. Two lost
-  encodes of one profile are both resent, and the one that starts last deletes
-  the rendition of the other before it encodes its own, as any forced encode
-  does.
+- A resent encode would delete the other lost rows of its profile when it
+  starts. So the command resends only the newest lost encode of a profile and
+  drops the older ones, with the reason `newer_lost_encode`. Lost chunks of one
+  profile are each resent, because each chunk is its own part of the file.
 
 The command fails without changing anything when it cannot read the broker, or
 when the encode queue or the `unacked` hash holds more messages than it reads in
