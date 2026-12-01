@@ -14,6 +14,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 
+import redis
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -816,10 +817,9 @@ class FullStackContractTests(unittest.TestCase):
             "redis://127.0.0.1:6379/1": "db1",
             "redis://127.0.0.1:6379": "db0",
             "redis://127.0.0.1:6379/": "db0",
-            "redis://127.0.0.1:6379/3/": "db3",
+            "redis://127.0.0.1:6379/03": "db3",
             "redis://:secret@127.0.0.1:6379/2?timeout=5": "db2",
             "redis://127.0.0.1:6379?timeout=5": "db0",
-            "redis://127.0.0.1:6379/notanumber": "db0",
         }.items():
             result = subprocess.run(
                 ["bash", "-c", f'{functions}\nREDIS_URL="$1"; celery_queue_keys', "bash", url],
@@ -828,6 +828,24 @@ class FullStackContractTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.stdout, ",".join(f"{database}={key}" for key in expected_keys), url)
+            # The workers reach the broker through redis-py, so the exporters must watch the database that it selects.
+            self.assertEqual(database, f"db{redis.ConnectionPool.from_url(url).connection_kwargs.get('db', 0)}", url)
+
+    def test_the_installer_stops_at_a_database_that_it_would_read_differently_from_the_application(self):
+        # redis-py and Kombu select database 1, 3 and 3 for the first three paths, and reject the other two.
+        for path in ("/%31", "/+3", "//3", "/3/", "/notanumber"):
+            url = f"redis://:secret@127.0.0.1:6379{path}"
+            with tempfile.TemporaryDirectory() as directory:
+                app_env = Path(directory) / "app.env"
+                app_env.write_text(f"CELERY_BROKER_URL={url}\n")
+                for name, result in (
+                    ("the broker of the application", self.installed_exporter_redis_url(app_env)),
+                    ("REDIS_URL", self.installed_exporter_redis_url(app_env, redis_url=url)),
+                ):
+                    with self.subTest(name, path=path):
+                        self.assertEqual((result.returncode, result.stdout), (1, ""))
+                        self.assertIn("plain number", result.stderr)
+                        self.assertNotIn("secret", result.stderr)
 
     def test_application_metrics_listener_is_loopback_only(self):
         nginx = (OBSERVABILITY / "templates/nginx-app-metrics.conf").read_text()

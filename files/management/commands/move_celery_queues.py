@@ -21,6 +21,11 @@ def server_run_id(client):
     return client.info("server")["run_id"]
 
 
+def printable(keys):
+    """Name the keys without the control characters that separate a queue from its priority."""
+    return ", ".join(key.replace(RedisChannel.sep, " at priority ") for key in keys)
+
+
 def connect(url):
     return Redis.from_url(
         url, socket_connect_timeout=BROKER_SOCKET_TIMEOUT_SECONDS, socket_timeout=BROKER_SOCKET_TIMEOUT_SECONDS
@@ -53,7 +58,7 @@ class Command(BaseCommand):
             self.stdout.write(f"Redis database {cache_database.number} holds no Celery task.")
             return
         self.stdout.write(
-            f"Moved {', '.join(moved)} from Redis database {cache_database.number} to database {broker_database.number}."
+            f"Moved {printable(moved)} from Redis database {cache_database.number} to database {broker_database.number}."
         )
 
     def move_tasks(self, cache, broker, broker_database_number):
@@ -68,7 +73,7 @@ class Command(BaseCommand):
         already_in_broker = [key for key in waiting if broker.exists(key)]
         if already_in_broker:
             raise CommandError(
-                f"both Redis databases hold {', '.join(map(repr, already_in_broker))}, so the new broker already "
+                f"both Redis databases hold {printable(already_in_broker)}, so the new broker already "
                 "received tasks; run the workers until the new broker no longer holds these keys, stop them, and "
                 "run this command again"
             )
@@ -78,5 +83,5 @@ class Command(BaseCommand):
             results = transaction.execute()
         left_behind = [key for key, was_moved in zip(waiting, results, strict=True) if not was_moved]
         if left_behind:
-            raise CommandError(f"Redis did not move {', '.join(map(repr, left_behind))}; run the command again")
+            raise CommandError(f"Redis did not move {printable(left_behind)}; run the command again")
         return waiting

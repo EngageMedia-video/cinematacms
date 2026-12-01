@@ -359,26 +359,31 @@ install_configuration() {
   configure_postgres_monitor_role
 }
 
-# Database number of a redis:// URL: the first path segment, db 0 when absent or not numeric.
+# Database number of a redis:// URL: the path as a plain number, db 0 without a path. The application also reads
+# other spellings, such as /%31, so any other path stops the installer instead of naming a database by a guess.
 redis_database_number() {
-  local url="${1%%\?*}" authority_and_path path
+  local url="${1%%\?*}" authority_and_path path=""
   authority_and_path="${url#*://}"
-  [[ "$authority_and_path" == */* ]] || { printf '0'; return; }
-  path="${authority_and_path#*/}"
-  path="${path%%/*}"
-  [[ "$path" =~ ^[0-9]+$ ]] && printf '%s' "$path" || printf '0'
+  [[ "$authority_and_path" != */* ]] || path="${authority_and_path#*/}"
+  [[ -n "$path" ]] || { printf '0'; return; }
+  [[ "$path" =~ ^[0-9]+$ ]] \
+    || fail "cannot read the database of the Redis URL for the exporters; write it as a plain number, as in redis://127.0.0.1:6379/2"
+  printf '%d' "$((10#$path))"
 }
 
 # The exporters read the Celery queues, so they follow the broker that the application uses. Exporters on another
 # database report empty queues, so the installer stops when it cannot tell which one that is.
 follow_application_broker() {
-  [[ -z "$REDIS_URL" ]] || return 0
-  local app_env="${APP_ENV_FILE:-/etc/cinematacms/app.env}"
-  local remedy="set REDIS_URL in the observability environment file to the Redis database that holds the Celery queues"
-  [[ -r "$app_env" ]] || fail "cannot read ${app_env} to find the Celery broker; ${remedy}"
-  # shellcheck source=/dev/null
-  REDIS_URL="$(unset CELERY_BROKER_URL; source "$app_env"; printf '%s' "${CELERY_BROKER_URL:-}")"
-  [[ -n "$REDIS_URL" ]] || fail "${app_env} names no CELERY_BROKER_URL; ${remedy}"
+  if [[ -z "$REDIS_URL" ]]; then
+    local app_env="${APP_ENV_FILE:-/etc/cinematacms/app.env}"
+    local remedy="set REDIS_URL in the observability environment file to the Redis database that holds the Celery queues"
+    [[ -r "$app_env" ]] || fail "cannot read ${app_env} to find the Celery broker; ${remedy}"
+    # shellcheck source=/dev/null
+    REDIS_URL="$(unset CELERY_BROKER_URL; source "$app_env"; printf '%s' "${CELERY_BROKER_URL:-}")"
+    [[ -n "$REDIS_URL" ]] || fail "${app_env} names no CELERY_BROKER_URL; ${remedy}"
+  fi
+  # celery_queue_keys reads the number inside a command substitution, which would hide a refusal.
+  redis_database_number "$REDIS_URL" >/dev/null
 }
 
 # Queues the worker units consume. cms/tests/test_celery_queues.py checks this list against

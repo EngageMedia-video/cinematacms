@@ -90,6 +90,8 @@ class MoveCeleryQueuesTests(SimpleTestCase):
         self.assertEqual(self.cache.get(":1:page"), b"cached")
         self.assertIsNone(self.broker.get(":1:page"))
         self.assertIn(f"database {CACHE_DATABASE} to database {BROKER_DATABASE}", output)
+        self.assertIn("long_tasks at priority 6", output)
+        self.assertTrue(output.strip().isprintable(), repr(output))
 
     def test_a_cache_clear_after_the_move_keeps_the_tasks(self):
         self.send(CACHE_URL, "short_tasks", "queued")
