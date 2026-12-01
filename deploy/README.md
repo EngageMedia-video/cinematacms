@@ -644,87 +644,123 @@ An existing server can keep its queues in the cache database. Move them during
 a maintenance window. The site is down from step 3 to step 5, and step 4 waits
 for every running task, encodes included, to end.
 
-1. Read the two current databases. `app.env` holds `CELERY_BROKER_URL` once
-   `deploy/apply-release-config.sh` of this release has run. In these steps the cache and the queues are
-   in database 1 and the queues move to database 2. Use the numbers of the
-   server, and add the connection options of its Redis to every `redis-cli`
-   command when Redis does not listen on its default local port.
+Run every step in one root shell (`sudo -i`). The variables of step 1 then last
+until the end, and no Redis URL, which can hold a password, reaches the sudo
+log. `redis-cli -u` reads the scheme, password, host, port, and database of a
+URL. For a `rediss://` URL, add the certificate options that the server needs to
+every `redis-cli` command.
+
+1. Read the broker and the cache from `app.env`, which holds both once
+   `deploy/apply-release-config.sh` of this release has run. `NEW_URL` is the
+   cache URL with the next database number, so it keeps the server, password,
+   and options of the cache. `app` runs a management command the way the units
+   run the application.
 
    ```bash
-   sudo grep -E '^(REDIS_LOCATION|CELERY_BROKER_URL|CELERY_RESULT_BACKEND)=' /etc/cinematacms/app.env
-   OLD=1
-   NEW=2
+   cd /home/cinemata/cinematacms
+   app_env() { bash -c 'set -a; source /etc/cinematacms/app.env; printf "%s" "${!1}"' app_env "$1"; }
+   app() { (cd /home/cinemata/cinematacms; set -a; source /etc/cinematacms/app.env; set +a
+     exec runuser -u www-data -- /home/cinemata/venv/bin/python manage.py "$@"); }
+   OLD_URL="$(app_env CELERY_BROKER_URL)"
+   NEW_URL="$(CACHE_URL="$(app_env REDIS_LOCATION)" python3 -c 'import os, runpy
+   print(runpy.run_path("cms/redis_broker.py")["broker_url_beside_cache"](os.environ["CACHE_URL"]))')"
+   app_env CELERY_RESULT_BACKEND
    ```
 
-2. Check that the new database differs from the cache's and is empty. The
-   command must print `0`:
+   The queues share the cache database when `OLD_URL` equals `REDIS_LOCATION`.
+   Otherwise they already have a database of their own, and nothing moves.
+
+2. Check that the new database is empty. The command must print `0`:
 
    ```bash
-   redis-cli -n "$NEW" DBSIZE
+   redis-cli -u "$NEW_URL" --no-auth-warning DBSIZE
    ```
 
 3. Stop the processes that send tasks. The workers keep running and empty the
    old database:
 
    ```bash
-   sudo systemctl stop mediacms celery_beat
+   systemctl stop mediacms celery_beat
    ```
 
 4. Repeat these commands until the first prints nothing and the second prints
-   `0`. The first lists the queues that still hold tasks, priority queues
-   included. The second counts the tasks that workers hold now.
+   `idle`. The first lists the queues that still hold tasks, priority queues
+   included. A worker acknowledges a task when it starts it, so Redis keeps no
+   message for a running encode. The second asks every worker for its active,
+   reserved, and scheduled tasks, and names each worker that holds one or does
+   not reply. Name only the workers whose units run.
 
    ```bash
-   redis-cli -n "$OLD" --scan | grep -aE '^(long|short|whisper|email)_tasks'
-   redis-cli -n "$OLD" HLEN unacked
+   redis-cli -u "$OLD_URL" --no-auth-warning --scan | grep -aE '^(long|short|whisper|email)_tasks'
+   app celery_workers_idle --broker "$OLD_URL" long short whisper email
    ```
 
-   A worker that crashed leaves its tasks in `unacked`, and the workers return
-   them to their queue only after the visibility timeout of `cms/celery.py`,
-   one day. A task that a worker runs, has reserved, or holds for a later
-   retry also counts in `unacked`. When the queues are empty and `unacked`
-   stays above `0` while this command lists no task under any of the three,
-   the rest are leftovers. Go on with step 5, and step 7 runs them.
+   Then count the tasks left in `unacked`:
 
    ```bash
-   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
-     for view in active reserved scheduled; do /home/cinemata/venv/bin/celery -A cms inspect "$view"; done'
+   redis-cli -u "$OLD_URL" --no-auth-warning HLEN unacked
    ```
 
-5. Set the new database in `/etc/cinematacms/app.env`, then restart every
-   unit. Change `CELERY_RESULT_BACKEND` too when step 1 printed it.
+   No idle worker holds a task, so each one left belongs to a worker that
+   crashed. The workers return those tasks to their queue only after the
+   visibility timeout of `cms/celery.py`, one day. Go on with step 5, and step 7
+   runs them.
+
+5. Set the new broker in `/etc/cinematacms/app.env`, then restart every unit.
+   When step 1 printed a `CELERY_RESULT_BACKEND`, change it by hand too.
 
    ```bash
-   sudo sed -i "s|^CELERY_BROKER_URL=.*|CELERY_BROKER_URL=redis://127.0.0.1:6379/$NEW|" /etc/cinematacms/app.env
-   sudo systemctl restart celery_long celery_short celery_whisper celery_email mediacms celery_beat
+   NEW_URL="$NEW_URL" python3 - /etc/cinematacms/app.env <<'EOF'
+   import os
+   import shlex
+   import sys
+   from pathlib import Path
+
+   app_env = Path(sys.argv[1])
+   lines = app_env.read_text().splitlines()
+   brokers = [index for index, line in enumerate(lines) if line.startswith("CELERY_BROKER_URL=")]
+   if len(brokers) != 1:
+       sys.exit(f"{app_env} must set CELERY_BROKER_URL on exactly one line")
+   lines[brokers[0]] = f"CELERY_BROKER_URL={shlex.quote(os.environ['NEW_URL'])}"
+   app_env.write_text("\n".join(lines) + "\n")
+   EOF
+   systemctl restart celery_long celery_short celery_whisper celery_email mediacms celery_beat
    ```
 
-6. Check the old database again with both commands of step 4. A worker that
-   ended a task between step 4 and step 5 can have sent a follow-up task there.
-   Both commands must print nothing and `0`.
+6. Check the old database again with the `--scan` and `HLEN` commands of step
+   4. A worker that ended a task between step 4 and step 5 can have sent a
+   follow-up task there. The first must print nothing and the second `0`.
 
 7. When step 6 finds a queue or a nonzero `unacked`, empty the old database.
-   No worker reads it now, so every task left in `unacked` is a leftover. The
-   first command returns those tasks to their queues. The second runs a worker
-   pinned to the old database. Stop it with `Ctrl-C` once both commands of
-   step 4 print nothing and `0`.
+   No unit reads it now, so every task left in `unacked` is a leftover. The
+   first command returns those tasks to their queues. The second starts a
+   worker pinned to the old database in the background.
 
    ```bash
-   OLD_URL="redis://127.0.0.1:6379/$OLD"
-   sudo -u www-data /home/cinemata/venv/bin/python - "$OLD_URL" <<'EOF'
-   import sys
+   OLD_URL="$OLD_URL" runuser -u www-data -- /home/cinemata/venv/bin/python - <<'EOF'
+   import os
    from kombu import Connection
 
    # A visibility timeout of 0 makes every held task old enough to return to its queue.
-   with Connection(sys.argv[1], transport_options={"visibility_timeout": 0}) as connection:
+   with Connection(os.environ["OLD_URL"], transport_options={"visibility_timeout": 0}) as connection:
        channel = connection.default_channel
        while channel.client.hlen(channel.qos.unacked_key):
            channel.qos.restore_visible(num=100, interval=1)
    EOF
-   cd /home/cinemata/cinematacms
-   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a; export CELERY_BROKER_URL="$1"
+   (cd /home/cinemata/cinematacms; set -a; source /etc/cinematacms/app.env; set +a
+     export CELERY_BROKER_URL="$OLD_URL" PYTHONPATH=/home/cinemata/cinematacms
      exec runuser -u www-data -- /home/cinemata/venv/bin/celery -A cms worker -n drain@%h \
-       --concurrency=1 -Q long_tasks,short_tasks,whisper_tasks,email_tasks' drain "$OLD_URL"
+       --concurrency=1 -Q long_tasks,short_tasks,whisper_tasks,email_tasks) > /root/drain-worker.log 2>&1 &
+   ```
+
+   Repeat these commands until the first prints nothing, the second `0`, and
+   the third `idle`. Then stop the worker and wait for it to exit:
+
+   ```bash
+   redis-cli -u "$OLD_URL" --no-auth-warning --scan | grep -aE '^(long|short|whisper|email)_tasks'
+   redis-cli -u "$OLD_URL" --no-auth-warning HLEN unacked
+   app celery_workers_idle --broker "$OLD_URL" drain
+   kill %1; wait %1
    ```
 
 8. When the full observability stack is installed, remove `REDIS_URL` from its
@@ -732,7 +768,28 @@ for every running task, encodes included, to end.
    database. Then run `deploy/observability/install.sh` again with that file.
    Until then the queue panels read the old database and show empty queues.
 
-To roll back, repeat the steps with the two database numbers exchanged.
+### Move the queues back to the cache database
+
+Moving back puts the queues where a cache clear deletes them again. A code
+rollback does not need it, because every release reads `CELERY_BROKER_URL` from
+`app.env`. To move back anyway, follow the steps above with two changes:
+
+- In step 1, after the block, point `OLD_URL` at the broker's database and
+  `NEW_URL` at the cache's:
+
+  ```bash
+  OLD_URL="$(app_env CELERY_BROKER_URL)"
+  NEW_URL="$(app_env REDIS_LOCATION)"
+  ```
+
+- In step 2, the cache database holds cache entries, so it is not empty. Check
+  instead that it holds no task. The first command must print nothing and the
+  second `0`:
+
+  ```bash
+  redis-cli -u "$NEW_URL" --no-auth-warning --scan | grep -aE '^(long|short|whisper|email)_tasks'
+  redis-cli -u "$NEW_URL" --no-auth-warning HLEN unacked
+  ```
 
 ## Apply release configuration
 

@@ -1990,6 +1990,99 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), "redis://127.0.0.1:6379/4")
         self.assertEqual(self.rendered_setting(app_env, "REDIS_LOCATION"), "redis://127.0.0.1:6379/1")
 
+    def broker_move_block(self, marker):
+        """Return the bash block of the broker move runbook that holds `marker`, as the operator pastes it."""
+        readme = DEPLOY_README.read_text()
+        runbook = readme[readme.index("### Move the queues of an existing server") : readme.index("## Apply release")]
+        blocks = [textwrap.dedent(block) for block in re.findall(r"```bash\n(.*?)\s*```", runbook, re.DOTALL)]
+        (block,) = [block for block in blocks if marker in block]
+        return block
+
+    def run_broker_move_block(self, block, app_env, environment=None):
+        script = block.replace("/etc/cinematacms/app.env", str(app_env)).replace(
+            "cd /home/cinemata/cinematacms", f"cd {shlex.quote(str(PROJECT_ROOT))}"
+        )
+        return subprocess.run(
+            ["bash", "-c", script],
+            env={**ENVIRONMENT_WITHOUT_REDIS_SETTINGS, **(environment or {})},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    def test_the_broker_move_takes_complete_urls_from_app_env(self):
+        # A password with shell and sed metacharacters, TLS, and an option in the query all stay in both URLs.
+        cache_url = "rediss://:p%40ss&w|rd@cache.example:6380/3?ssl_cert_reqs=required"
+        app_env = Path(self.temp_dir.name) / "app.env"
+        app_env.write_text(f"REDIS_LOCATION={shlex.quote(cache_url)}\nCELERY_BROKER_URL={shlex.quote(cache_url)}\n")
+        read_urls = self.broker_move_block('OLD_URL="$(app_env CELERY_BROKER_URL)"\nNEW_URL="$(CACHE_URL=')
+
+        result = self.run_broker_move_block(f'{read_urls}\nprintf "%s\\n" "$OLD_URL" "$NEW_URL"', app_env)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [cache_url, "rediss://:p%40ss&w|rd@cache.example:6380/4?ssl_cert_reqs=required"],
+        )
+
+    def test_the_broker_move_writes_a_new_broker_that_the_updater_keeps(self):
+        _, legacy = self.render_app_env("REDIS_LOCATION=redis://:secret@cache.example:6379/1\n")
+        app_env = Path(self.temp_dir.name) / "app.env"
+        app_env.write_text(legacy)
+        new_url = "redis://:s&cr|t$x@cache.example:6379/2"
+        switch = self.broker_move_block("python3 - /etc/cinematacms/app.env")
+        write_new_broker = switch[: switch.index("\nEOF\n") + len("\nEOF\n")]
+
+        result = self.run_broker_move_block(write_new_broker, app_env, {"NEW_URL": new_url})
+        written = app_env.read_text()
+        sourced = subprocess.run(
+            ["bash", "-c", 'set -a; source "$1"; printf "%s" "$CELERY_BROKER_URL"', "source", str(app_env)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        updated_result, updated = self.render_app_env(written)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.rendered_setting(written, "CELERY_BROKER_URL"), new_url)
+        self.assertEqual(sourced.stdout, new_url)
+        self.assertEqual(updated_result.returncode, 0, updated_result.stderr)
+        self.assertEqual(self.rendered_setting(updated, "CELERY_BROKER_URL"), new_url)
+        other_settings = [
+            [line for line in text.splitlines() if not line.startswith("CELERY_BROKER_URL=")]
+            for text in (legacy, written)
+        ]
+        self.assertEqual(other_settings[1], other_settings[0])
+
+    def test_the_broker_move_changes_nothing_in_an_app_env_without_one_broker_line(self):
+        app_env = Path(self.temp_dir.name) / "app.env"
+        switch = self.broker_move_block("python3 - /etc/cinematacms/app.env")
+        write_new_broker = switch[: switch.index("\nEOF\n") + len("\nEOF\n")]
+        for existing in ("REDIS_LOCATION=redis://127.0.0.1:6379/1\n", "CELERY_BROKER_URL=a\nCELERY_BROKER_URL=b\n"):
+            with self.subTest(existing=existing):
+                app_env.write_text(existing)
+
+                result = self.run_broker_move_block(write_new_broker, app_env, {"NEW_URL": "redis://127.0.0.1:6379/2"})
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(app_env.read_text(), existing)
+
+    def test_the_broker_move_waits_for_every_worker_the_units_start(self):
+        unit_workers = sorted(
+            re.search(r" -n (\w+)@%H ", (PROJECT_ROOT / "deploy" / f"celery_{pool}.service").read_text()).group(1)
+            for pool in ("long", "short", "whisper", "email")
+        )
+        drained = self.broker_move_block('app celery_workers_idle --broker "$OLD_URL" long')
+        drain = self.broker_move_block("kill %1")
+        drain_worker = re.search(r" -n (\w+)@%h ", self.broker_move_block("worker -n drain@%h")).group(1)
+
+        self.assertEqual(
+            sorted(re.search(r'celery_workers_idle --broker "\$OLD_URL" ([\w ]+)', drained).group(1).split()),
+            unit_workers,
+        )
+        self.assertLess(drain.index(f'celery_workers_idle --broker "$OLD_URL" {drain_worker}\n'), drain.index("kill"))
+
     def test_celery_pools_keep_their_sizes_and_options_without_an_override(self):
         released = {
             "long": ("4", ["-Ofair", "--prefetch-multiplier=1"]),
