@@ -1354,6 +1354,8 @@ class Media(models.Model):
         from . import tasks
 
         if self._is_encoding_rate_limited():
+            encoding.task_dispatched = False
+            encoding.save(update_fields=["task_dispatched"])
             return False
 
         # Atomically claim the row before dispatching

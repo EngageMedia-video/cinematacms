@@ -14,6 +14,10 @@ app = Celery("cms")
 app.config_from_object("django.conf:settings", namespace="CELERY")
 app.autodiscover_tasks()
 
+app.conf.broker_transport_options = {"visibility_timeout": 60 * 60 * 24}  # 1 day
+# http://docs.celeryproject.org/en/latest/getting-started/brokers/redis.html#redis-caveats
+
+
 app.conf.worker_prefetch_multiplier = 1
 
 

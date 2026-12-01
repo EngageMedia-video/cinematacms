@@ -75,24 +75,34 @@ class Command(BaseCommand):
         ]
         lost_by_target = {}
         for encoding in lost:
-            lost_by_target.setdefault(
-                (encoding.media_id, encoding.profile_id, encoding.chunk, encoding.chunk_file_path), []
-            ).append(encoding)
+            lost_by_target.setdefault(_target(encoding), []).append(encoding)
+        media_with_a_lost_encode = {encoding.media_id for encoding in lost}
+        # The other encode publishes the target. Its message finds no row once a resent encode deleted it,
+        # and a plain encode without a row publishes a second rendition.
+        targets_another_encode_will_publish = {
+            _target(encoding)
+            for encoding in Encoding.objects.filter(
+                status__in=["pending", "running"], media_id__in=media_with_a_lost_encode
+            ).exclude(id__in=[encoding.id for encoding in lost])
+        }
         # A resent encode runs with force, which deletes the other rows of its profile, so a lost encode
         # whose profile already plays is dropped instead of sent
         profiles_that_play = set(
-            Encoding.objects.filter(
-                status="success", chunk=False, media_id__in={encoding.media_id for encoding in lost}
-            ).values_list("media_id", "profile_id")
+            Encoding.objects.filter(status="success", chunk=False, media_id__in=media_with_a_lost_encode).values_list(
+                "media_id", "profile_id"
+            )
         )
         recently_dispatched = timezone.now() - timedelta(seconds=RECENT_DISPATCH_SECONDS)
 
-        sending = []
+        to_skip = []
         to_drop = []
         to_resend = []
-        for encodings in lost_by_target.values():
+        for target, encodings in lost_by_target.items():
             if any(encoding.update_date >= recently_dispatched for encoding in encodings):
-                sending.extend(encodings)
+                to_skip.extend((encoding, "dispatched_recently") for encoding in encodings)
+                continue
+            if target in targets_another_encode_will_publish:
+                to_skip.extend((encoding, "another_encode_active") for encoding in encodings)
                 continue
             # Each resent encode of one target would delete the others when it starts, so only the newest goes
             *older, newest = encodings
@@ -102,10 +112,10 @@ class Command(BaseCommand):
             else:
                 to_resend.append(newest)
 
-        for encoding in sending:
+        for encoding, reason in to_skip:
             self.stdout.write(
                 f"encoding={encoding.id} media={encoding.media.friendly_token} action=skip "
-                "reason=dispatched_recently result=skipped"
+                f"reason={reason} result=skipped"
             )
 
         if not options["resend"]:
@@ -118,7 +128,7 @@ class Command(BaseCommand):
                 self.stdout.write(
                     f"encoding={encoding.id} media={encoding.media.friendly_token} action=would_resend result=dry_run"
                 )
-            self.stdout.write(f"lost={len(lost)} dropped=0 resent=0 deferred=0 skipped={len(sending)} mode=dry_run")
+            self.stdout.write(f"lost={len(lost)} dropped=0 resent=0 deferred=0 skipped={len(to_skip)} mode=dry_run")
             return
 
         dropped = 0
@@ -157,8 +167,13 @@ class Command(BaseCommand):
             )
         self.stdout.write(
             f"lost={len(lost)} dropped={dropped} resent={resent} deferred={len(released) - resent} "
-            f"skipped={len(sending)} mode=resend"
+            f"skipped={len(to_skip)} mode=resend"
         )
+
+
+def _target(encoding):
+    """Identify what an encode produces: one profile of a media, or one chunk of it."""
+    return (encoding.media_id, encoding.profile_id, encoding.chunk, encoding.chunk_file_path)
 
 
 def _queued_encode_messages():

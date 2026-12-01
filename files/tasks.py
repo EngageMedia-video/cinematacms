@@ -310,8 +310,6 @@ class EncodingTask(Task):
     bind=True,
     queue="long_tasks",
     soft_time_limit=settings.CELERY_SOFT_TIME_LIMIT,
-    acks_late=True,
-    reject_on_worker_lost=True,
 )
 def encode_media(
     self,
@@ -324,8 +322,6 @@ def encode_media(
     chunk_file_path="",
 ):
     logger.info(f"Encode Media started, friendly token {friendly_token}, profile id {profile_id}, force {force}")
-    # Celery reuses the task object, and on_failure fails the row it still holds from an earlier encode
-    vars(self).pop("encoding", None)
 
     # Track queue wait time for monitoring
     enqueued_at = (self.request.headers or {}).get("enqueued_at")
@@ -580,8 +576,6 @@ def encode_media(
                         # ffmpeg error, or ffmpeg was killed
                         raise
             except Exception as e:
-                # The retry starts its own FFmpeg on this row, so the one of this attempt must not outlive it
-                encoding_backend.terminate_process()
                 try:
                     # output is empty, fail message is on the exception
                     output = e.message
@@ -1104,10 +1098,9 @@ def check_running_states():
     """Re-encode profiles whose worker died mid-encode.
 
     A running encode saves update_date as a heartbeat, so a row silent for
-    RUNNING_STATE_STALE belongs to a dead worker. When a whole worker dies, the
-    broker redelivers its message only after the visibility timeout, so without
-    this the row stays 'running' for a day and holds one of its owner's
-    MAX_USER_CONCURRENT_ENCODES slots.
+    RUNNING_STATE_STALE belongs to a dead worker. Celery acks early and does not
+    redeliver the task, so without this the row stays 'running' and holds one of
+    its owner's MAX_USER_CONCURRENT_ENCODES slots for good.
     """
     stale_cutoff = timezone.now() - timedelta(seconds=settings.RUNNING_STATE_STALE)
     stale_pairs = (
