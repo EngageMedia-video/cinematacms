@@ -724,7 +724,8 @@ describe('createTusUploader', () => {
 			await context.settled(UPLOAD_STATUS.FILE_NEEDED);
 
 			expect(context.statuses.at(-1)).toEqual([0, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE]);
-			expect(context.server.requests).toHaveLength(requestsBefore);
+			// Only the check whether the server still needs bytes.
+			expect(context.server.requests.slice(requestsBefore).map((request) => request.method)).toEqual(['HEAD']);
 			expect(context.storedText()).toEqual([CONTENT.slice(0, 10)]);
 			expect(context.events.filter(([name]) => name === 'error')).toEqual([]);
 		});
@@ -790,6 +791,104 @@ describe('createTusUploader', () => {
 			expect(statuses.map(([, status]) => status)).not.toContain(UPLOAD_STATUS.FAILED);
 			expect(events.filter(([name]) => name === 'error')).toEqual([]);
 			expect(storedText()).toEqual([CONTENT.slice(0, 20)]);
+		});
+
+		it('shows the bytes the server holds when the file becomes unreadable during a chunk', async () => {
+			const { server, uploader, progress, settled } = setup({ retryDelays: [] });
+			const file = makeFile();
+			server.intercept = (request) => {
+				if (request.method !== 'PATCH' || request.headers['Upload-Offset'] !== '10') return null;
+				loseAccess(file);
+				return { networkError: true };
+			};
+
+			uploader.addFiles([file]);
+			await settled(UPLOAD_STATUS.FILE_NEEDED);
+
+			// The chunk left the browser in full, and none of it was stored.
+			expect(progress).toContainEqual([20, 26]);
+			expect(progress.at(-1)).toEqual([10, 26]);
+		});
+
+		it('refuses a file selected again when the upload has no fingerprint to check it against', async () => {
+			vi.stubGlobal('crypto', {});
+			try {
+				const context = await waitForFileAfterSignIn();
+				const requestsBefore = context.server.requests.length;
+
+				expect(context.uploader.selectFileAgain(0, makeFile())).toBe(true);
+				await vi.waitFor(() => expect(context.statuses.at(-1)?.[1]).not.toBe(UPLOAD_STATUS.UPLOADING));
+
+				expect(context.statuses.at(-1)).toEqual([
+					0,
+					UPLOAD_STATUS.FILE_NEEDED,
+					'This browser cannot check that the selected file is clip.mp4. Cancel this upload, then upload the file again.',
+				]);
+				expect(context.server.requests).toHaveLength(requestsBefore);
+				expect(context.storedText()).toEqual([CONTENT.slice(0, 10)]);
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		});
+
+		it('ignores the file check of a transfer that was paused and continued while the check ran', async () => {
+			const { server, uploader, statuses, events, settled, storedText } = setup({ retryDelays: [] });
+			const file = makeFile();
+			const slice = file.slice.bind(file);
+			let releaseCheck = null;
+			file.slice = (start, end) => {
+				if (start !== 0 || end !== 1 || releaseCheck) return slice(start, end);
+				const check = new Promise((resolve) => {
+					releaseCheck = () => resolve(new ArrayBuffer(1));
+				});
+				return { size: 1, arrayBuffer: () => check };
+			};
+			let lostOnce = false;
+			server.intercept = (request) => {
+				if (request.method !== 'PATCH' || request.headers['Upload-Offset'] !== '10') return null;
+				if (!lostOnce) {
+					lostOnce = true;
+					return { networkError: true };
+				}
+				// The first transfer's check finishes while the continued transfer sends this chunk.
+				releaseCheck();
+				return null;
+			};
+
+			uploader.addFiles([file]);
+			await vi.waitFor(() => expect(releaseCheck).not.toBeNull());
+			expect(uploader.pauseUpload(0)).toBe(true);
+			expect(uploader.continueUpload(0)).toBe(true);
+			await settled(UPLOAD_STATUS.COMPLETE);
+
+			expect(statuses.map(([, status]) => status)).not.toContain(UPLOAD_STATUS.FAILED);
+			expect(events.filter(([name]) => name === 'error')).toEqual([]);
+			expect(storedText()).toEqual([CONTENT]);
+		});
+
+		it('finishes an upload the server holds in full without asking for the file again', async () => {
+			const { server, uploader, statuses, events, settled, patches } = setup();
+			const file = makeFile();
+			let signedIn = true;
+			server.intercept = (request) => {
+				if (!signedIn) return { status: 401 };
+				if (request.method !== 'PATCH' || request.headers['Upload-Offset'] !== '20') return null;
+				// The last chunk is stored, its response is lost, and the session ends before the retry.
+				server.uploads.get(new URL(request.url, 'http://localhost').pathname).text += CONTENT.slice(20);
+				signedIn = false;
+				return { networkError: true };
+			};
+
+			uploader.addFiles([file]);
+			await settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+			loseAccess(file);
+			server.intercept = () => null;
+			expect(uploader.continueUpload(0)).toBe(true);
+			await vi.waitFor(() => expect(statuses.at(-1)?.[1]).not.toBe(UPLOAD_STATUS.UPLOADING));
+
+			expect(statuses.at(-1)[1]).toBe(UPLOAD_STATUS.COMPLETE);
+			expect(events.at(-1)).toEqual(['complete', 0, { media_url: MEDIA_URL }]);
+			expect(patches()).toHaveLength(3);
 		});
 	});
 

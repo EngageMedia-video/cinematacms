@@ -241,7 +241,7 @@ export function createTusUploader({
 	// server may hold fewer. A stopped upload shows the server's offset instead. A refused chunk
 	// stores nothing, so these statuses show the last offset the server reported. A paused upload
 	// is different: see reportStoredBytesAfterPause.
-	const STOPPED_STATUSES = [UPLOAD_STATUS.AWAITING_SIGN_IN, UPLOAD_STATUS.FAILED];
+	const STOPPED_STATUSES = [UPLOAD_STATUS.AWAITING_SIGN_IN, UPLOAD_STATUS.FILE_NEEDED, UPLOAD_STATUS.FAILED];
 
 	function reportStoredBytes(item) {
 		if (item.acceptedBytes != null) {
@@ -407,15 +407,27 @@ export function createTusUploader({
 				} else {
 					// In a browser a lost file fails its requests like a lost connection.
 					const failedWith = item.upload;
+					// Pausing and continuing during the check starts another transfer of the same Upload.
+					const failedStart = item.startToken;
 					isReadable(item.file).then((readable) => {
 						if (items.get(item.id) !== item || item.upload !== failedWith) return;
-						if (item.status !== UPLOAD_STATUS.UPLOADING) return;
+						if (item.startToken !== failedStart || item.status !== UPLOAD_STATUS.UPLOADING) return;
 						if (readable) fail(item, 'Upload failed.');
 						else setStatus(item, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE);
 					});
 				}
 			},
 		});
+	}
+
+	/** The server's offset of the upload at `url`, or null when it does not give one. */
+	async function askStoredBytes(item, url) {
+		const request = (httpStack ?? new DefaultHttpStack()).createRequest('HEAD', url);
+		const headers = { 'Tus-Resumable': '1.0.0', ...requestHeaders(item) };
+		Object.entries(headers).forEach(([name, value]) => request.setHeader(name, value));
+		const response = await request.send();
+		const offset = Number.parseInt(response.getHeader('Upload-Offset'), 10);
+		return response.getStatus() < 400 && !Number.isNaN(offset) ? offset : null;
 	}
 
 	// How much of an interrupted chunk the server keeps depends on what sits in front of it: a
@@ -430,12 +442,8 @@ export function createTusUploader({
 			// The server stops writing the interrupted chunk once the request is gone.
 			await aborted;
 			if (upload?.url && !stale()) {
-				const request = (httpStack ?? new DefaultHttpStack()).createRequest('HEAD', upload.url);
-				const headers = { 'Tus-Resumable': '1.0.0', ...requestHeaders(item) };
-				Object.entries(headers).forEach(([name, value]) => request.setHeader(name, value));
-				const response = await request.send();
-				const offset = Number.parseInt(response.getHeader('Upload-Offset'), 10);
-				if (response.getStatus() < 400 && !Number.isNaN(offset) && !stale()) item.acceptedBytes = offset;
+				const offset = await askStoredBytes(item, upload.url);
+				if (offset != null && !stale()) item.acceptedBytes = offset;
 			}
 		} catch {
 			// Continue asks the server again before it sends anything.
@@ -490,12 +498,22 @@ export function createTusUploader({
 		item.upload.start();
 	}
 
+	// An upload the server holds in full, such as one whose last response was lost, needs no more bytes.
+	async function heldInFull(item) {
+		if (!item.upload?.url) return false;
+		try {
+			return (await askStoredBytes(item, item.upload.url)) === item.file.size;
+		} catch {
+			return false;
+		}
+	}
+
 	// Without this check a lost file fails every request as a network error, and its retries with it.
 	async function restart(item) {
 		const stale = claimStart(item);
-		const readable = await isReadable(item.file);
+		const needsFile = !(await isReadable(item.file)) && !(await heldInFull(item));
 		if (stale()) return;
-		if (!readable) setStatus(item, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE);
+		if (needsFile) setStatus(item, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE);
 		else if (item.upload) item.upload.start();
 		else begin(item);
 	}
@@ -505,7 +523,13 @@ export function createTusUploader({
 		const stale = claimStart(item);
 		const fingerprint = await fileFingerprint(file).catch(() => null);
 		if (stale()) return;
-		if (item.fingerprint ? fingerprint !== item.fingerprint : !isSameFile(file, item.file)) {
+		if (!item.fingerprint) {
+			// Name, size and date do not show that the content is the same.
+			const message = `This browser cannot check that the selected file is ${item.file.name}. Cancel this upload, then upload the file again.`;
+			setStatus(item, UPLOAD_STATUS.FILE_NEEDED, message);
+			return;
+		}
+		if (fingerprint !== item.fingerprint) {
 			const message = `This is not the file the upload started with. Select ${item.file.name} again to continue the upload.`;
 			setStatus(item, UPLOAD_STATUS.FILE_NEEDED, message);
 			return;

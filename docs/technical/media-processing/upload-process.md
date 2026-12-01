@@ -128,11 +128,13 @@ state every upload shares in `uploader/sessions.py` and the `uploader.UploadSess
   nothing is sent to the other account.
 - **File needed:** a file moved or deleted on disk keeps its `File` object, and in a browser its
   requests fail like a lost connection. **Continue** first reads one byte of the file, and a transfer
-  that gives up without a server response does the same. If the file cannot be read, the upload
-  waits in the *file needed* state and keeps the bytes the server holds. **Select file** takes the
-  file again: when its fingerprint matches, the same upload continues from the server's offset; a
-  different file is refused, so its bytes never join the stored part. **Cancel** deletes the stored
-  part.
+  that gives up without a server response does the same. If the file cannot be read, **Continue**
+  asks the server for its offset: an upload the server holds in full finishes without the file.
+  Otherwise the upload waits in the *file needed* state and keeps the bytes the server holds.
+  **Select file** takes the file again: when its fingerprint matches, the same upload continues
+  from the server's offset; a different file is refused, so its bytes never join the stored part.
+  An upload without a fingerprint (no Web Crypto) refuses every file, because name, size and date
+  do not show that the content is the same. **Cancel** deletes the stored part.
 - **Expiry:** an upload untouched for `ORPHANED_UPLOAD_CLEANUP_HOURS` (24 by default) expires. Its
   bytes are deleted and later requests get `410`. `Upload-Expires` tells the browser when. The
   browser never starts a replacement upload on its own: it shows the upload as expired, and **Retry**
