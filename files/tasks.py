@@ -19,8 +19,9 @@ from celery.signals import task_revoked, worker_shutting_down
 from celery.utils.log import get_task_logger
 from django.conf import settings
 from django.core.files import File
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, router, transaction
 from django.db.models import F, Q
+from django.db.models.signals import post_save
 from django.urls import reverse
 from django.utils import timezone
 
@@ -361,22 +362,29 @@ def _finish_if_owned(encoding, *fields, held_status="running"):
 def _publish_output_if_owned(encoding, output, name, *fields):
     """Store the verified output as the rendition of the profile if this delivery still owns the row.
 
-    Output that is not published is removed, because no row points at it.
+    One conditional write records the rendition with all of its metadata. The post_save receivers then
+    run its follow-ups, as the save that published a rendition always did, with no second write that
+    could fail between the two. Output whose write matched no row is removed, because no row points at
+    it. A write that raised may have committed before its reply was lost, so its output stays.
     """
     encoding.media_file.save(content=output, name=name, save=False)
+    encoding.set_file_metadata()
     encoding.status = "success"
-    published = False
-    try:
-        published = _write_if_owned(encoding, "status", "media_file", *fields)
-    finally:
-        if not published:
-            encoding.media_file.delete(save=False)
-            encoding.media_file = ""
-            encoding.status = "running"
-    if not published:
+    published_fields = ("status", "media_file", "filename", "size", *fields)
+    if not _write_if_owned(encoding, *published_fields):
+        encoding.media_file.delete(save=False)
+        encoding.media_file = ""
+        encoding.status = "running"
         _log_lost_ownership(encoding)
         return False
-    encoding.save(update_fields=["status", "media_file", "filename", "size", *fields])
+    post_save.send(
+        sender=Encoding,
+        instance=encoding,
+        created=False,
+        update_fields=frozenset(published_fields),
+        raw=False,
+        using=router.db_for_write(Encoding),
+    )
     return True
 
 
@@ -495,6 +503,10 @@ def encode_media(
         return False
     # on_failure fails the claimed row when anything below raises
     self.encoding = encoding
+    # A sibling another delivery encodes keeps its row, as a dead worker's row does not
+    encoded_by_another_delivery = Q(
+        status="running", update_date__gte=timezone.now() - timedelta(seconds=settings.RUNNING_STATE_STALE)
+    )
 
     # break logic with chunk True/False
     if chunk:
@@ -519,7 +531,9 @@ def encode_media(
             Encoding.objects.filter(id=encoding_id).delete()
             record_encoding_failure("duplicate encoding")
             return False
-        Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id).delete()
+        Encoding.objects.filter(media=media, profile=profile).exclude(encoded_by_another_delivery).exclude(
+            id=encoding_id
+        ).delete()
 
     if profile.extension == "gif":
         tf = create_temp_file(suffix=".gif")
@@ -1240,10 +1254,11 @@ def check_running_states():
 
 
 def _reencode_dead_profiles(media_id, profile_ids, stale_cutoff):
-    """Replace the dead encodes of one media, and return whether any were replaced.
+    """Replace the dead encodes of one media, and return whether any were replaced or retired.
 
     A profile is skipped while its chunk group is being merged, or while any of its
-    encodes still has a heartbeat. Media.encode runs before the dead rows are deleted:
+    encodes still has a heartbeat. A dead encode older than a published rendition of its
+    profile is deleted without an encode in its place. Media.encode runs before the dead rows are deleted:
     if splitting a long media cannot be queued it raises and the rows stay for the next
     run; an unqueued plain encode is kept as a deferred row that the drain task sends.
     """
@@ -1270,22 +1285,34 @@ def _reencode_dead_profiles(media_id, profile_ids, stale_cutoff):
             if not stale_encodings:
                 continue
             dead_encodings.extend(stale_encodings)
+            # A forced encode that starts keeps a running sibling it cannot tell from a live one.
+            # Once that encode published, the dead row it kept needs no replacement.
+            replaced_by_a_newer_rendition = (
+                not any(encoding.chunk for encoding in stale_encodings)
+                and profile_encodings.filter(
+                    status="success", chunk=False, add_date__gt=max(encoding.add_date for encoding in stale_encodings)
+                ).exists()
+            )
+            if replaced_by_a_newer_rendition:
+                dead_encoding_ids.extend(encoding.id for encoding in stale_encodings)
+                continue
             # A chunk group cannot finish once one chunk is lost, so the whole profile is rebuilt
             chunk_ids = profile_encodings.filter(chunk=True).values_list("id", flat=True)
             dead_encoding_ids.extend({encoding.id for encoding in stale_encodings}.union(chunk_ids))
             dead_profiles.append(profile)
 
-        if not dead_profiles:
+        if not dead_encodings:
             return False
-        media.encode(profiles=dead_profiles)
+        if dead_profiles:
+            media.encode(profiles=dead_profiles)
+            logger.info(
+                "Re-encoding stale profiles %s for media %s",
+                ", ".join(profile.name for profile in dead_profiles),
+                media.friendly_token,
+            )
         Encoding.objects.filter(id__in=dead_encoding_ids).delete()
         for encoding in dead_encodings:
             record_stale_encoding(encoding)
-        logger.info(
-            "Re-encoding stale profiles %s for media %s",
-            ", ".join(profile.name for profile in dead_profiles),
-            media.friendly_token,
-        )
         return True
     finally:
         for lock_key, lock_token in held_locks:

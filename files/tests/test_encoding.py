@@ -315,6 +315,9 @@ class TestEncodingOutcomeObservation(unittest.TestCase):
             update_date=datetime(2024, 1, 1, tzinfo=UTC),
             media_file=Mock(),
             save=Mock(),
+            filename="",
+            size="",
+            set_file_metadata=Mock(),
         )
         query = Mock()
         query.count.return_value = 1
@@ -356,6 +359,7 @@ class TestEncodingOutcomeObservation(unittest.TestCase):
             stack.enter_context(patch("files.tasks.FFmpegBackend", return_value=backend))
             stack.enter_context(patch("files.tasks._check_media_exists_or_cleanup", return_value=True))
             stack.enter_context(patch("files.tasks.observe_media_pipeline", observer))
+            stack.enter_context(patch("files.tasks.post_save"))
             if task_retries is not None:
                 stack.enter_context(patch.object(encode_media.request, "retries", task_retries))
             stack.enter_context(patch("files.tasks.os.path.exists", side_effect=path_exists))

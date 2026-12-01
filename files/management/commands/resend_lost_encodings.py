@@ -2,33 +2,42 @@
 
 import base64
 import json
+from datetime import timedelta
 
 from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
 
 from cms import celery_app
 from cms.redis_telemetry import BrokerSnapshotTooLarge, observability_redis
 from files.models import Encoding, encode_priority
 from files.tasks import encode_media
 
-# Every worker is stopped, so the queue holds only what the web processes sent since the purge
+PUBLISHERS_STOPPED_FLAG = "--web-beat-and-workers-stopped"
+# Every process that sends encodes is stopped, so the queue holds only what was sent before
 BROKER_MESSAGES_READ = 10000
 WORKER_PING_TIMEOUT_SECONDS = 2
 ENCODING_ID_ARG = 2
+# A dispatch records its task id just before it sends the message, so a row dispatched this recently
+# may still have its message on the way. A send that hangs longer is not ruled out, so this only
+# narrows the window that stopping every publisher closes.
+RECENT_DISPATCH_SECONDS = 5 * 60
 
 
 class Command(BaseCommand):
     help = (
-        "With every Celery worker stopped after a broker purge, list or resend the dispatched encodes "
-        "that have no message at the broker"
+        "With the web application, Celery beat and every Celery worker stopped after a broker purge, list or "
+        "resend the dispatched encodes that have no message at the broker"
     )
 
     def add_arguments(self, parser):
         parser.add_argument(
-            "--workers-stopped",
+            PUBLISHERS_STOPPED_FLAG,
             action="store_true",
+            dest="publishers_stopped",
             help=(
-                "Confirm that you stopped every Celery worker on every host. The command pings the workers "
-                "too, but a busy or unreachable worker does not answer, so the ping cannot confirm it."
+                "Confirm that you stopped the web application, Celery beat and every Celery worker on every "
+                "host. Each of them sends encodes. The command pings the workers too, but a busy or unreachable "
+                "worker does not answer, and nothing answers for the web application or beat."
             ),
         )
         parser.add_argument(
@@ -38,10 +47,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        if not options["workers_stopped"]:
+        if not options["publishers_stopped"]:
             raise CommandError(
-                "Stop every Celery worker on every host, then pass --workers-stopped to confirm it. "
-                "A running worker makes this command list encodes that are not lost."
+                "Stop the web application, Celery beat and every Celery worker on every host, then pass "
+                f"{PUBLISHERS_STOPPED_FLAG} to confirm it. A process that still sends encodes makes this command "
+                "list encodes that are not lost."
             )
         # A worker that is busy or cut off from the broker does not answer, so silence proves nothing
         answering = celery_app.control.ping(timeout=WORKER_PING_TIMEOUT_SECONDS)
@@ -54,7 +64,7 @@ class Command(BaseCommand):
         dispatched = list(
             Encoding.objects.filter(status="pending", task_dispatched=True)
             .select_related("media", "profile")
-            .order_by("add_date")
+            .order_by("add_date", "id")
         )
         queued_task_ids, queued_encoding_ids = _queued_encode_messages()
         # A row dispatched before dispatch recorded task ids can only be matched by the row id its message carries
@@ -63,6 +73,11 @@ class Command(BaseCommand):
             for encoding in dispatched
             if (encoding.task_id not in queued_task_ids if encoding.task_id else encoding.id not in queued_encoding_ids)
         ]
+        lost_by_target = {}
+        for encoding in lost:
+            lost_by_target.setdefault(
+                (encoding.media_id, encoding.profile_id, encoding.chunk, encoding.chunk_file_path), []
+            ).append(encoding)
         # A resent encode runs with force, which deletes the other rows of its profile, so a lost encode
         # whose profile already plays is dropped instead of sent
         profiles_that_play = set(
@@ -70,34 +85,50 @@ class Command(BaseCommand):
                 status="success", chunk=False, media_id__in={encoding.media_id for encoding in lost}
             ).values_list("media_id", "profile_id")
         )
-        superseded = [
-            encoding
-            for encoding in lost
-            if not encoding.chunk and (encoding.media_id, encoding.profile_id) in profiles_that_play
-        ]
-        to_resend = [encoding for encoding in lost if encoding not in superseded]
+        recently_dispatched = timezone.now() - timedelta(seconds=RECENT_DISPATCH_SECONDS)
+
+        sending = []
+        to_drop = []
+        to_resend = []
+        for encodings in lost_by_target.values():
+            if any(encoding.update_date >= recently_dispatched for encoding in encodings):
+                sending.extend(encodings)
+                continue
+            # Each resent encode of one target would delete the others when it starts, so only the newest goes
+            *older, newest = encodings
+            to_drop.extend((encoding, "newer_lost_encode") for encoding in older)
+            if not newest.chunk and (newest.media_id, newest.profile_id) in profiles_that_play:
+                to_drop.append((newest, "rendition_plays"))
+            else:
+                to_resend.append(newest)
+
+        for encoding in sending:
+            self.stdout.write(
+                f"encoding={encoding.id} media={encoding.media.friendly_token} action=skip "
+                "reason=dispatched_recently result=skipped"
+            )
 
         if not options["resend"]:
-            for encoding in superseded:
+            for encoding, reason in to_drop:
                 self.stdout.write(
                     f"encoding={encoding.id} media={encoding.media.friendly_token} action=would_drop "
-                    "reason=rendition_plays result=dry_run"
+                    f"reason={reason} result=dry_run"
                 )
             for encoding in to_resend:
                 self.stdout.write(
                     f"encoding={encoding.id} media={encoding.media.friendly_token} action=would_resend result=dry_run"
                 )
-            self.stdout.write(f"lost={len(lost)} dropped=0 resent=0 deferred=0 mode=dry_run")
+            self.stdout.write(f"lost={len(lost)} dropped=0 resent=0 deferred=0 skipped={len(sending)} mode=dry_run")
             return
 
         dropped = 0
-        for encoding in superseded:
+        for encoding, reason in to_drop:
             deleted, _ = Encoding.objects.filter(
                 id=encoding.id, status="pending", task_dispatched=True, task_id=encoding.task_id
             ).delete()
             dropped += bool(deleted)
             self.stdout.write(
-                f"encoding={encoding.id} media={encoding.media.friendly_token} action=drop reason=rendition_plays "
+                f"encoding={encoding.id} media={encoding.media.friendly_token} action=drop reason={reason} "
                 f"result={'dropped' if deleted else 'skipped'}"
             )
 
@@ -125,7 +156,8 @@ class Command(BaseCommand):
                 f"encoding={encoding.id} media={encoding.media.friendly_token} action=resend result={result}"
             )
         self.stdout.write(
-            f"lost={len(lost)} dropped={dropped} resent={resent} deferred={len(released) - resent} mode=resend"
+            f"lost={len(lost)} dropped={dropped} resent={resent} deferred={len(released) - resent} "
+            f"skipped={len(sending)} mode=resend"
         )
 
 

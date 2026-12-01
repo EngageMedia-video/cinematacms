@@ -10,18 +10,20 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.management import CommandError, call_command
-from django.db import DatabaseError
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.db import DatabaseError, OperationalError, connection
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from redis.exceptions import ConnectionError as BrokerConnectionError
 
 from cms import celery_app
 from cms.redis_telemetry import observability_redis
 from files import tasks
-from files.models import ENCODE_PRIORITY_FIRST, EncodeProfile, Encoding
+from files.management.commands.resend_lost_encodings import RECENT_DISPATCH_SECONDS
+from files.models import ENCODE_PRIORITY_FIRST, ChunkMergeError, EncodeProfile, Encoding, Media
 from files.tests.helpers import create_test_media, create_test_user
 
 PRIORITY_STEPS = (9, 6, 3, 0)
+PUBLISHERS_STOPPED = "--web-beat-and-workers-stopped"
 
 
 def encode_message(task_id, args, kwargs=None, priority=0, task="encode_media"):
@@ -117,6 +119,14 @@ class EncodingRowsMixin:
 
     def _sent(self):
         return [(call.kwargs["args"][2], call.kwargs["task_id"]) for call in self.encode_queue.call_args_list]
+
+    def _resend_lost_encodings(self, *args, publishers_confirmed_stopped=(PUBLISHERS_STOPPED,)):
+        """Run the command as an operator does, once the publishers stopped longer ago than a send can take."""
+        stopped_at = timezone.now() - timedelta(seconds=RECENT_DISPATCH_SECONDS + 60)
+        Encoding.objects.filter(update_date__gt=stopped_at).update(update_date=stopped_at)
+        out = StringIO()
+        call_command("resend_lost_encodings", *publishers_confirmed_stopped, *args, stdout=out)
+        return out.getvalue()
 
 
 class EncodeTaskAcknowledgementTests(SimpleTestCase):
@@ -353,10 +363,8 @@ class PreviewPriorityTests(EncodingRowsMixin, TestCase):
 class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
     """After a purge with every worker stopped, the operator resends the dispatched encodes whose message is gone."""
 
-    def _run(self, *args, workers_confirmed_stopped=("--workers-stopped",)):
-        out = StringIO()
-        call_command("resend_lost_encodings", *workers_confirmed_stopped, *args, stdout=out)
-        return out.getvalue()
+    def _run(self, *args, publishers_confirmed_stopped=(PUBLISHERS_STOPPED,)):
+        return self._resend_lost_encodings(*args, publishers_confirmed_stopped=publishers_confirmed_stopped)
 
     def _rows(self):
         return list(Encoding.objects.order_by("id").values_list("id", "status", "task_dispatched", "task_id"))
@@ -372,7 +380,7 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
         self.assertIn(
             f"encoding={lost.id} media={self.media.friendly_token} action=would_resend result=dry_run", output
         )
-        self.assertIn("lost=1 dropped=0 resent=0 deferred=0 mode=dry_run", output)
+        self.assertIn("lost=1 dropped=0 resent=0 deferred=0 skipped=0 mode=dry_run", output)
         self.assertEqual(self._rows(), rows_before)
         self.encode_queue.assert_not_called()
 
@@ -404,7 +412,7 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
         self.assertNotIn(resent_task_id, {lost.task_id, ""})
         self.assertEqual(Encoding.objects.get(pk=lost.pk).task_id, resent_task_id)
         self.assertEqual([row for row in self._rows() if row[0] != lost.id], untouched_before)
-        self.assertIn("lost=1 dropped=0 resent=1 deferred=0 mode=resend", output)
+        self.assertIn("lost=1 dropped=0 resent=1 deferred=0 skipped=0 mode=resend", output)
 
     def test_a_resent_encode_keeps_the_priority_its_upload_sent_it_with(self, ping):
         preview = EncodeProfile.objects.create(name="preview", extension="gif", codec="", resolution=480)
@@ -467,17 +475,49 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
 
         self.assertEqual([encoding_id for encoding_id, _ in self._sent()], [first.id])
         self.assertEqual(Encoding.objects.get(pk=second.pk).task_dispatched, False)
-        self.assertIn("lost=2 dropped=0 resent=1 deferred=1 mode=resend", output)
+        self.assertIn("lost=2 dropped=0 resent=1 deferred=1 skipped=0 mode=resend", output)
 
-    def test_refuses_until_the_operator_confirms_that_every_worker_is_stopped(self, ping):
+    def test_resends_only_the_newest_lost_encode_of_a_profile(self, ping):
+        older = self._encoding(task_id="lost-first")
+        newer = self._encoding(task_id="lost-later")
+
+        dry_run = self._run()
+        output = self._run("--resend")
+
+        self.assertIn(
+            f"encoding={older.id} media={self.media.friendly_token} action=would_drop reason=newer_lost_encode "
+            "result=dry_run",
+            dry_run,
+        )
+        self.assertEqual([encoding_id for encoding_id, _ in self._sent()], [newer.id])
+        self.assertFalse(Encoding.objects.filter(pk=older.pk).exists())
+        self.assertIn(
+            f"encoding={older.id} media={self.media.friendly_token} action=drop reason=newer_lost_encode "
+            "result=dropped",
+            output,
+        )
+        self.assertIn("lost=2 dropped=1 resent=1 deferred=0 skipped=0 mode=resend", output)
+
+    def test_resends_every_lost_chunk_of_a_profile(self, ping):
+        chunks = [
+            self._encoding(task_id=f"lost-{part}", chunk=True, chunk_file_path=f"/media/chunks/0{part}_source.mkv")
+            for part in (1, 2)
+        ]
+
+        output = self._run("--resend")
+
+        self.assertEqual(sorted(encoding_id for encoding_id, _ in self._sent()), [chunk.id for chunk in chunks])
+        self.assertIn("lost=2 dropped=0 resent=2 deferred=0 skipped=0 mode=resend", output)
+
+    def test_refuses_until_the_operator_confirms_that_every_publisher_and_worker_is_stopped(self, ping):
         self._dispatched_encoding()
         self.broker.purge()
         self.encode_queue.reset_mock()
         rows_before = self._rows()
 
         for args in ((), ("--resend",)):
-            with self.subTest(args=args), self.assertRaisesMessage(CommandError, "--workers-stopped"):
-                self._run(*args, workers_confirmed_stopped=())
+            with self.subTest(args=args), self.assertRaisesMessage(CommandError, PUBLISHERS_STOPPED):
+                self._run(*args, publishers_confirmed_stopped=())
 
         self.assertEqual(self._rows(), rows_before)
         self.encode_queue.assert_not_called()
@@ -550,15 +590,14 @@ class PlayableRenditionTests(EncodingRowsMixin, TestCase):
         lost = self._dispatched_encoding()
         self.broker.purge()
         self.encode_queue.reset_mock()
-        out = StringIO()
 
-        call_command("resend_lost_encodings", "--workers-stopped", "--resend", stdout=out)
+        output = self._resend_lost_encodings("--resend")
 
         self.encode_queue.assert_not_called()
         self.assertFalse(Encoding.objects.filter(pk=lost.pk).exists())
         self.assertEqual(Encoding.objects.get(pk=playable.pk).status, "success")
-        self.assertIn(f"encoding={lost.id} media={self.media.friendly_token} action=drop", out.getvalue())
-        self.assertIn("lost=1 dropped=1 resent=0 deferred=0 mode=resend", out.getvalue())
+        self.assertIn(f"encoding={lost.id} media={self.media.friendly_token} action=drop", output)
+        self.assertIn("lost=1 dropped=1 resent=0 deferred=0 skipped=0 mode=resend", output)
 
     @override_settings(MAX_USER_CONCURRENT_ENCODES=1)
     @patch("files.tasks.produce_ffmpeg_commands", return_value=[])
@@ -576,7 +615,7 @@ class PlayableRenditionTests(EncodingRowsMixin, TestCase):
         self.broker.purge()
         self.encode_queue.reset_mock()
 
-        call_command("resend_lost_encodings", "--workers-stopped", "--resend", stdout=StringIO())
+        self._resend_lost_encodings("--resend")
         sent = []
         while self.encode_queue.call_args_list:
             calls = self.encode_queue.call_args_list
@@ -589,6 +628,29 @@ class PlayableRenditionTests(EncodingRowsMixin, TestCase):
         self.assertEqual(sent, [resent_at_once.id, resent_by_the_drain.id])
         self.assertEqual(Encoding.objects.get(pk=playable.pk).status, "success")
         self.assertFalse(Encoding.objects.filter(pk=superseded.pk).exists())
+
+    def test_an_encode_whose_publisher_is_still_sending_it_is_left_alone(self, kill_ffmpeg, hls, ping):
+        self._playable()
+        reencode = Encoding.objects.create(media=self.media, profile=self.profile, task_dispatched=False)
+        reports = []
+
+        def the_operator_resends_while_the_message_is_on_its_way(*args, **message):
+            out = StringIO()
+            call_command("resend_lost_encodings", PUBLISHERS_STOPPED, "--resend", stdout=out)
+            reports.append(out.getvalue())
+            self.broker.publish(*args, **message)
+
+        self.encode_queue.side_effect = the_operator_resends_while_the_message_is_on_its_way
+
+        self.assertTrue(self.media._dispatch_encoding(reencode, self.profile, force=True))
+
+        (report,) = reports
+        self.assertIn(
+            f"encoding={reencode.id} media={self.media.friendly_token} action=skip reason=dispatched_recently", report
+        )
+        self.assertIn("lost=1 dropped=0 resent=0 deferred=0 skipped=1 mode=resend", report)
+        (sent,) = self.encode_queue.call_args_list
+        self.assertEqual(Encoding.objects.get(pk=reencode.pk).task_id, sent.kwargs["task_id"])
 
     def test_a_redelivery_of_a_finished_encode_keeps_its_rendition_while_another_waits(self, kill_ffmpeg, hls, ping):
         finished = self._playable(task_id="original")
@@ -885,15 +947,183 @@ class EncodeFailureHandlerTests(StoredRenditionMixin, TestCase):
     def test_a_failure_after_the_rendition_is_published_keeps_it(self):
         encoding = self._encoding(task_id="original")
 
-        with patch.object(Encoding, "save", side_effect=DatabaseError("connection lost")):
+        with patch.object(Media, "post_encode_actions", side_effect=DatabaseError("connection lost")):
             self._encode(encoding)
 
         self.assertEqual(self._status(encoding), "success")
 
     def test_a_published_chunk_whose_merge_raises_fails(self):
-        chunk = self._encoding(task_id="original", chunk=True, chunk_file_path="/chunks/part-0.mkv")
+        chunk = self._encoding(
+            task_id="original", chunk=True, chunk_file_path="/chunks/part-0.mkv", chunks_info=CHUNKS_INFO
+        )
 
-        with patch.object(Encoding, "save", side_effect=DatabaseError("connection lost")):
+        with (
+            patch("files.models._encoded_chunks_when_complete", return_value=[chunk]),
+            patch("files.models.finalize_chunk_group", side_effect=ChunkMergeError("concat failed")),
+        ):
             self._encode(chunk, chunk=True, chunk_file_path=chunk.chunk_file_path)
 
-        self.assertEqual(self._status(chunk), "fail")
+        self.assertEqual(
+            list(Encoding.objects.filter(profile=self.profile).values_list("chunk", "status")), [(False, "fail")]
+        )
+
+
+CHUNKS_INFO = json.dumps({"/chunks/part-0.mkv": {}})
+
+
+def fail_publication(reached_the_database):
+    """Fail the write that publishes a rendition, as a dropped connection does before or after the commit."""
+
+    def wrapper(execute, sql, params, many, context):
+        publishes = sql.startswith('UPDATE "files_encoding"') and "success" in (params or ())
+        if not publishes:
+            return execute(sql, params, many, context)
+        if reached_the_database:
+            execute(sql, params, many, context)
+        raise OperationalError("server closed the connection unexpectedly")
+
+    return wrapper
+
+
+def fail_encoding_writes_after_publication(execute, sql, params, many, context):
+    """Let the write that publishes a rendition through, then fail every later write of an encoding row."""
+    if not sql.startswith('UPDATE "files_encoding"'):
+        return execute(sql, params, many, context)
+    if fail_encoding_writes_after_publication.published:
+        raise OperationalError("server closed the connection unexpectedly")
+    result = execute(sql, params, many, context)
+    fail_encoding_writes_after_publication.published = "success" in (params or ())
+    return result
+
+
+class PublicationFaultTests(StoredRenditionMixin, TransactionTestCase):
+    """A database fault around the publication leaves what main left: the stored file, its name and the follow-ups.
+
+    A TransactionTestCase, because a worker writes in autocommit and a failed write inside a test transaction poisons it.
+    """
+
+    def setUp(self):
+        super().setUp()
+        fail_encoding_writes_after_publication.published = False
+
+    def _encoded_files(self):
+        return [name for name in self._stored_files() if name.startswith("encoded")]
+
+    def test_a_lost_reply_to_the_committed_publication_keeps_the_rendition_file(self):
+        encoding = self._encoding(task_id="original")
+
+        with connection.execute_wrapper(fail_publication(reached_the_database=True)):
+            self._encode(encoding)
+
+        row = Encoding.objects.get(pk=encoding.pk)
+        self.assertEqual(row.status, "success")
+        self.assertTrue(Path(row.media_file.path).is_file())
+
+    def test_a_publication_that_did_not_reach_the_database_keeps_the_rendition_file(self):
+        encoding = self._encoding(task_id="original")
+
+        with connection.execute_wrapper(fail_publication(reached_the_database=False)):
+            self._encode(encoding)
+
+        self.assertEqual(len(self._encoded_files()), 1)
+
+    def test_a_failed_write_after_the_publication_keeps_the_file_name_and_sends_hls(self):
+        encoding = self._encoding(task_id="original")
+
+        with (
+            patch("files.tasks.create_hls.delay") as hls,
+            connection.execute_wrapper(fail_encoding_writes_after_publication),
+        ):
+            self._encode(encoding)
+
+        row = Encoding.objects.get(pk=encoding.pk)
+        self.assertEqual((row.status, row.filename), ("success", Path(row.media_file.name).name))
+        self.assertNotEqual(row.size, "")
+        hls.assert_called_once_with(self.media.friendly_token)
+
+    def test_a_failed_write_after_the_preview_is_published_keeps_it_as_the_media_preview(self):
+        encoding = self._encoding(profile=self.preview, task_id="original")
+
+        with (
+            patch("files.tasks.run_command", side_effect=write_the_preview),
+            connection.execute_wrapper(fail_encoding_writes_after_publication),
+        ):
+            self._encode(encoding)
+
+        row = Encoding.objects.get(pk=encoding.pk)
+        self.assertEqual((row.status, row.filename), ("success", Path(row.media_file.name).name))
+        self.media.refresh_from_db()
+        self.assertEqual(self.media.preview_file_path, row.media_file.name)
+
+    def test_a_failed_write_after_a_chunk_is_published_still_finalizes_its_group(self):
+        chunk = self._encoding(
+            task_id="original", chunk=True, chunk_file_path="/chunks/part-0.mkv", chunks_info=CHUNKS_INFO
+        )
+
+        with (
+            patch("files.models._encoded_chunks_when_complete", return_value=[chunk]),
+            patch("files.models.finalize_chunk_group") as finalize,
+            connection.execute_wrapper(fail_encoding_writes_after_publication),
+        ):
+            self._encode(chunk, chunk=True, chunk_file_path=chunk.chunk_file_path)
+
+        finalize.assert_called_once()
+        self.assertEqual(finalize.call_args.args[0].pk, chunk.pk)
+
+
+class ConcurrentForcedEncodeTests(StoredRenditionMixin, TestCase):
+    """A forced encode that starts leaves alone a sibling another worker encodes, as main ends up doing."""
+
+    def test_two_resent_encodes_of_one_profile_that_start_together_both_publish(self):
+        first = self._encoding(task_id="resent-first")
+        second = self._encoding(task_id="resent-second")
+        Encoding.objects.filter(pk=second.pk).update(status="running", worker="localhost", update_date=timezone.now())
+        results = []
+
+        def the_second_worker_encodes_after_its_claim():
+            FfmpegStandIn.while_running = None
+            # The second worker claimed its row before the first one started, so its encode runs as its own retry
+            results.append(
+                tasks.encode_media.apply(
+                    args=[self.media.friendly_token, self.profile.id, second.id, "url"],
+                    task_id="resent-second",
+                    retries=1,
+                ).result
+            )
+
+        FfmpegStandIn.while_running = the_second_worker_encodes_after_its_claim
+        results.insert(0, self._encode(first).result)
+
+        self.assertEqual(results, [True, True])
+        self.assertEqual(
+            sorted(Encoding.objects.filter(profile=self.profile).values_list("id", "status")),
+            [(first.id, "success"), (second.id, "success")],
+        )
+
+    def test_a_dead_workers_row_that_a_forced_encode_kept_is_retired_without_encoding_again(self):
+        dead = self._encoding(status="running", task_id="dead")
+        Encoding.objects.filter(pk=dead.pk).update(update_date=timezone.now() - timedelta(minutes=10))
+        forced = self._encoding(task_id="forced")
+        self.assertTrue(self._encode(forced).result)
+        Encoding.objects.filter(pk=dead.pk).update(
+            update_date=timezone.now() - timedelta(seconds=settings.RUNNING_STATE_STALE + 60)
+        )
+
+        with patch.object(Media, "encode") as encode_again:
+            tasks.check_running_states()
+
+        encode_again.assert_not_called()
+        self.assertEqual(
+            list(Encoding.objects.filter(profile=self.profile).values_list("id", "status")), [(forced.id, "success")]
+        )
+
+    def test_a_forced_encode_replaces_a_sibling_whose_worker_died(self):
+        dead = self._encoding(status="running", task_id="dead")
+        Encoding.objects.filter(pk=dead.pk).update(
+            update_date=timezone.now() - timedelta(seconds=settings.RUNNING_STATE_STALE + 60)
+        )
+        forced = self._encoding(task_id="forced")
+
+        self.assertTrue(self._encode(forced).result)
+
+        self.assertEqual(list(Encoding.objects.filter(profile=self.profile).values_list("id", flat=True)), [forced.id])

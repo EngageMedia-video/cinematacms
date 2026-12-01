@@ -2154,18 +2154,18 @@ class Encoding(models.Model):
             return helpers.build_versioned_url(base_url, self.media.media_version)
         return None
 
-    def save(self, *args, **kwargs):
-        # Auto-populate filename from media_file for faster lookups
-        if self.media_file:
-            self.filename = os.path.basename(self.media_file.name)
+    def set_file_metadata(self):
+        """Set the filename, used for faster lookups, and the displayed size from the stored media file."""
+        self.filename = os.path.basename(self.media_file.name)
+        try:
+            if os.path.exists(self.media_file.path):
+                self.size = helpers.show_file_size(os.path.getsize(self.media_file.path))
+        except (OSError, ValueError) as e:
+            logger.warning(f"Failed to get size for encoding {self.id}: {e}")
 
-            # Use cross-platform method to get file size
-            try:
-                if os.path.exists(self.media_file.path):
-                    size = os.path.getsize(self.media_file.path)
-                    self.size = helpers.show_file_size(size)
-            except (OSError, ValueError) as e:
-                logger.warning(f"Failed to get size for encoding {self.id}: {e}")
+    def save(self, *args, **kwargs):
+        if self.media_file:
+            self.set_file_metadata()
         if self.chunk_file_path and not self.md5sum:
             cmd = ["md5sum", self.chunk_file_path]
             stdout = helpers.run_command(cmd).get("out")
