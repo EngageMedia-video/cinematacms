@@ -123,6 +123,40 @@ install_postgresql() {
         fail "could not install PostgreSQL $POSTGRESQL_MAJOR_VERSION"
 }
 
+redis_append_only_file_is_complete() {
+    local persistence
+    local field
+
+    # redis-cli ends each line of a reply with a carriage return
+    persistence=$(redis-cli INFO persistence | tr -d '\r') || return 1
+    for field in aof_enabled:1 aof_rewrite_in_progress:0 aof_rewrite_scheduled:0 aof_last_bgrewrite_status:ok; do
+        grep -qxF "$field" <<<"$persistence" || return 1
+    done
+}
+
+# Celery's broker shares this Redis, so a queued encode must survive a Redis
+# restart and must never be evicted to make room for cache entries.
+#
+# Redis that starts with "appendonly yes" and no append-only file ignores its
+# snapshot and starts empty. The file is therefore built from the running data
+# before the setting reaches the configuration file and before any restart.
+configure_redis_durability() {
+    local redis_conf="${CINEMATA_REDIS_CONF:-/etc/redis/redis.conf}"
+    local durability_conf="${CINEMATA_REDIS_DURABILITY_CONF:-/etc/redis/cinematacms-durability.conf}"
+    local include_line="include $durability_conf"
+
+    systemctl start redis-server || fail "could not start Redis"
+    wait_for_service "Redis" redis-cli ping
+    # redis-cli exits 0 on an error reply, so the reply itself is checked
+    [ "$(redis-cli CONFIG SET appendonly yes | tr -d '\r')" = "OK" ] || \
+        fail "Redis did not turn on append-only persistence"
+    wait_for_service "The Redis append-only file" redis_append_only_file_is_complete
+
+    printf '%s\n' "appendonly yes" "appendfsync everysec" "maxmemory-policy noeviction" > "$durability_conf"
+    grep -qxF "$include_line" "$redis_conf" || printf '%s\n' "$include_line" >> "$redis_conf"
+    systemctl restart redis-server || fail "could not restart Redis with append-only persistence"
+}
+
 ensure_services_ready() {
     systemctl enable --now postgresql redis-server || \
         fail "could not start PostgreSQL and Redis"
@@ -400,6 +434,9 @@ apt-get install python3-venv python3-dev python3-virtualenv python3-pip virtuale
 
 CURRENT_STEP="PostgreSQL installation"
 install_postgresql
+
+CURRENT_STEP="Redis persistence configuration"
+configure_redis_durability
 
 CURRENT_STEP="PostgreSQL and Redis startup"
 ensure_services_ready

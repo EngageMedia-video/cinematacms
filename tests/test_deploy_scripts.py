@@ -602,6 +602,114 @@ class InstallScriptTests(unittest.TestCase):
             ],
         )
 
+    STOCK_REDIS_CONF = "appendonly no\n# include /path/to/other.conf\n"
+
+    def redis_durability_env(self, rewrite="running", rewrite_ends_at_poll=1, config_set_reply="OK"):
+        """A Redis that builds its append-only file over some INFO polls, replying as redis-cli does, with CRLF."""
+        env, command_log = self.service_env()
+        redis_conf = self.test_root / "redis.conf"
+        redis_conf.write_text(self.STOCK_REDIS_CONF)
+        durability_conf = self.test_root / "cinematacms-durability.conf"
+        unfinished = {
+            "running": "aof_rewrite_in_progress:1 aof_rewrite_scheduled:0 aof_last_bgrewrite_status:ok",
+            "scheduled": "aof_rewrite_in_progress:0 aof_rewrite_scheduled:1 aof_last_bgrewrite_status:ok",
+            "failed": "aof_rewrite_in_progress:0 aof_rewrite_scheduled:0 aof_last_bgrewrite_status:err",
+        }[rewrite]
+        redis_cli = self.test_root / "service-bin" / "redis-cli"
+        redis_cli.write_text(
+            textwrap.dedent(
+                """\
+                #!/bin/sh
+                printf '%s\\n' "redis-cli $*" >> "$FAKE_COMMAND_LOG"
+                case "$*" in
+                "CONFIG SET appendonly yes") printf '%s\\n' "$FAKE_REDIS_CONFIG_SET_REPLY" ;;
+                "INFO persistence")
+                    polls=$(($(cat "$FAKE_REDIS_POLLS" 2>/dev/null || echo 0) + 1))
+                    echo "$polls" > "$FAKE_REDIS_POLLS"
+                    fields="$FAKE_REDIS_UNFINISHED_REWRITE"
+                    if [ "$polls" -ge "$FAKE_REDIS_REWRITE_ENDS_AT_POLL" ]; then
+                        fields="aof_rewrite_in_progress:0 aof_rewrite_scheduled:0 aof_last_bgrewrite_status:ok"
+                    fi
+                    printf '%s\\r\\n' "# Persistence" "aof_enabled:1" $fields
+                    ;;
+                esac
+                """
+            )
+        )
+        env.update(
+            {
+                "CINEMATA_REDIS_CONF": str(redis_conf),
+                "CINEMATA_REDIS_DURABILITY_CONF": str(durability_conf),
+                "CINEMATA_SERVICE_WAIT_ATTEMPTS": "5",
+                "FAKE_REDIS_CONFIG_SET_REPLY": config_set_reply,
+                "FAKE_REDIS_POLLS": str(self.test_root / "redis-info-polls"),
+                "FAKE_REDIS_UNFINISHED_REWRITE": unfinished,
+                "FAKE_REDIS_REWRITE_ENDS_AT_POLL": str(rewrite_ends_at_poll),
+            }
+        )
+        return env, command_log, redis_conf, durability_conf
+
+    def test_redis_keeps_queued_tasks_across_a_restart_and_never_evicts_them(self):
+        env, command_log, redis_conf, durability_conf = self.redis_durability_env()
+
+        for _ in range(2):
+            result = self.run_installer_function("configure_redis_durability", env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        self.assertEqual(
+            durability_conf.read_text().splitlines(),
+            ["appendonly yes", "appendfsync everysec", "maxmemory-policy noeviction"],
+        )
+        # Redis applies the last occurrence of a directive, so the include must come after the stock settings
+        self.assertEqual(
+            redis_conf.read_text().splitlines(),
+            ["appendonly no", "# include /path/to/other.conf", f"include {durability_conf}"],
+        )
+
+    def test_redis_builds_its_append_only_file_from_the_running_data_before_a_restart_loads_it(self):
+        for rewrite in ("running", "scheduled"):
+            with self.subTest(rewrite=rewrite):
+                env, command_log, _, _ = self.redis_durability_env(rewrite=rewrite, rewrite_ends_at_poll=3)
+                command_log.unlink(missing_ok=True)
+                Path(env["FAKE_REDIS_POLLS"]).unlink(missing_ok=True)
+
+                result = self.run_installer_function("configure_redis_durability", env=env)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    command_log.read_text().splitlines(),
+                    [
+                        "systemctl start redis-server",
+                        "redis-cli ping",
+                        "redis-cli CONFIG SET appendonly yes",
+                        "redis-cli INFO persistence",
+                        "redis-cli INFO persistence",
+                        "redis-cli INFO persistence",
+                        "systemctl restart redis-server",
+                    ],
+                )
+
+    def test_redis_is_not_restarted_onto_an_append_only_file_that_is_not_complete(self):
+        never_complete = [
+            {"rewrite": "running", "rewrite_ends_at_poll": 99},
+            {"rewrite": "scheduled", "rewrite_ends_at_poll": 99},
+            {"rewrite": "failed", "rewrite_ends_at_poll": 99},
+            {"config_set_reply": "ERR Changing directory: Permission denied"},
+        ]
+        for redis in never_complete:
+            with self.subTest(**redis):
+                env, command_log, redis_conf, durability_conf = self.redis_durability_env(**redis)
+                command_log.unlink(missing_ok=True)
+                Path(env["FAKE_REDIS_POLLS"]).unlink(missing_ok=True)
+
+                result = self.run_installer_function("configure_redis_durability", env=env)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("append-only", result.stderr)
+                self.assertFalse(durability_conf.exists())
+                self.assertEqual(redis_conf.read_text(), self.STOCK_REDIS_CONF)
+                self.assertNotIn("systemctl restart redis-server", command_log.read_text().splitlines())
+
     def test_service_readiness_fails_when_postgres_does_not_start(self):
         env, _ = self.service_env(postgres_exit="1")
 
