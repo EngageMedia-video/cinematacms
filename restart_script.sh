@@ -377,14 +377,17 @@ if [ "$NEW_SHA" != "$PREV_SHA" ]; then
   echo "Recorded deploy in $DEPLOY_LOG (was $PREV_SHA, now $NEW_SHA)."
 fi
 
+# Reconcile the single runtime environment before any process can start on the new
+# code. On a server that predates the broker's own database, this writes the broker
+# that the workers read today; without it the new code derives another database.
+deploy/apply-release-config.sh --no-restart
+
 trap restart_application_services_after_interrupted_deploy EXIT
 
 # Install any new requirements
 echo "Installing any new requirements..."
 install_python_requirements
 
-# Reconcile the single runtime environment before Django or systemd reads it.
-deploy/apply-release-config.sh --no-restart
 set -a
 # shellcheck source=/etc/cinematacms/app.env
 source /etc/cinematacms/app.env

@@ -4788,11 +4788,40 @@ class StaticReleaseTests(unittest.TestCase):
             checkout, lambda: self.start_rollback(checkout, "c" * 40)
         )
 
+    def test_a_deploy_whose_package_install_fails_restarts_the_units_on_the_updated_app_env(self):
+        # On a server that predates the broker's own database, app.env names no broker until the updater
+        # writes the one the workers read. The new code would derive another database without it.
+        checkout = self.host_checkout(pip="exit 9")
+        self.serve_from_a_release(checkout)
+
+        result, steps, _ = self.run_restart_main("--revision", self.NEW_REVISION)
+
+        self.assertEqual(result.returncode, 9, result.stderr)
+        self.assertEqual(
+            steps[1:],
+            [
+                "deploy/apply-release-config.sh --no-restart",
+                "pip install -r requirements.txt",
+                "systemctl daemon-reload",
+                *APPLICATION_RESTART,
+            ],
+        )
+
+    def test_a_deploy_whose_release_config_fails_restarts_nothing(self):
+        checkout = self.host_checkout()
+        self.serve_from_a_release(checkout)
+        self.write_stand_in(checkout / "deploy/apply-release-config.sh", "deploy/apply-release-config.sh", "exit 3")
+
+        result, steps, _ = self.run_restart_main("--revision", self.NEW_REVISION)
+
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(steps, [self.LINKS_A_LEGACY_VENV, "deploy/apply-release-config.sh --no-restart"])
+
     def test_restart_with_a_prebuilt_frontend_keeps_every_other_step(self):
         before_the_frontend = [
             self.LINKS_A_LEGACY_VENV,
-            "pip install -r requirements.txt",
             "deploy/apply-release-config.sh --no-restart",
+            "pip install -r requirements.txt",
         ]
         after_the_frontend = [
             "python manage.py migrate",
