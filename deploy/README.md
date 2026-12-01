@@ -58,6 +58,11 @@ the units even when a later step fails or the script receives `SIGTERM` or
 script but not `pip`, so the restart waits until `pip` exits. The restart does
 not run after `SIGKILL` or a host crash.
 
+`restart_script.sh` runs `deploy/apply-release-config.sh --no-restart` after
+it moves the checkout and before `pip`, so a unit that restarts after a failure
+reads the `app.env` of the new release. When that script fails, nothing
+restarts, and the units keep running the code they loaded.
+
 After a failed frontend build or migration, the units therefore run the new
 code with the previous static files or a partly migrated database. Fix the
 failure and run `restart_script.sh` again, or run `rollback.sh`.
@@ -637,6 +642,13 @@ database of `CELERY_BROKER_URL`. That database must differ from the one in
   `app.env` by hand in the first case.
 - The application stops at startup when `CELERY_BROKER_URL` is unset and the
   cache URL names no database number that it can read.
+- The first deploy of this release to an existing server runs the
+  `restart_script.sh` of the release it replaces, which installs the Python
+  packages before it runs the updater. When that install fails, the units
+  restart on the new code before `app.env` names the broker, and the workers
+  read the database after the cache's. Deploy this release with the three
+  commands of [Runtime configuration](#runtime-configuration), which run the
+  updater first.
 
 ### Move the queues of an existing server
 
@@ -646,9 +658,10 @@ for every running task, encodes included, to end.
 
 Run every step in one root shell (`sudo -i`). The variables of step 1 then last
 until the end, and no Redis URL, which can hold a password, reaches the sudo
-log. `redis-cli -u` reads the scheme, password, host, port, and database of a
-URL. For a `rediss://` URL, add the certificate options that the server needs to
-every `redis-cli` command.
+log. `redis_db` runs `redis-cli` on the database that the application reads from
+a URL. `redis-cli -u` alone reads `/%31` as database 0, where redis-py and Kombu
+read database 1. For a `rediss://` URL, add the certificate options that the
+server needs to `redis_db`.
 
 1. Read the broker and the cache from `app.env`, which holds both once
    `deploy/apply-release-config.sh` of this release has run. `NEW_URL` is the
@@ -659,11 +672,12 @@ every `redis-cli` command.
    ```bash
    cd /home/cinemata/cinematacms
    app_env() { bash -c 'set -a; source /etc/cinematacms/app.env; printf "%s" "${!1}"' app_env "$1"; }
+   redis_db() { redis-cli -u "$1" -n "$(python3 /home/cinemata/cinematacms/cms/redis_broker.py "$1")" --no-auth-warning "${@:2}"; }
    app() { (cd /home/cinemata/cinematacms; set -a; source /etc/cinematacms/app.env; set +a
      exec runuser -u www-data -- /home/cinemata/venv/bin/python manage.py "$@"); }
    OLD_URL="$(app_env CELERY_BROKER_URL)"
    NEW_URL="$(CACHE_URL="$(app_env REDIS_LOCATION)" python3 -c 'import os, runpy
-   print(runpy.run_path("cms/redis_broker.py")["broker_url_beside_cache"](os.environ["CACHE_URL"]))')"
+   print(runpy.run_path("/home/cinemata/cinematacms/cms/redis_broker.py")["broker_url_beside_cache"](os.environ["CACHE_URL"]))')"
    app_env CELERY_RESULT_BACKEND
    ```
 
@@ -673,7 +687,7 @@ every `redis-cli` command.
 2. Check that the new database is empty. The command must print `0`:
 
    ```bash
-   redis-cli -u "$NEW_URL" --no-auth-warning DBSIZE
+   redis_db "$NEW_URL" DBSIZE
    ```
 
 3. Stop the processes that send tasks. The workers keep running and empty the
@@ -691,14 +705,14 @@ every `redis-cli` command.
    not reply. Name only the workers whose units run.
 
    ```bash
-   redis-cli -u "$OLD_URL" --no-auth-warning --scan | grep -aE '^(long|short|whisper|email)_tasks'
+   redis_db "$OLD_URL" --scan | grep -aE '^(long|short|whisper|email)_tasks'
    app celery_workers_idle --broker "$OLD_URL" long short whisper email
    ```
 
    Then count the tasks left in `unacked`:
 
    ```bash
-   redis-cli -u "$OLD_URL" --no-auth-warning HLEN unacked
+   redis_db "$OLD_URL" HLEN unacked
    ```
 
    No idle worker holds a task, so each one left belongs to a worker that
@@ -757,8 +771,8 @@ every `redis-cli` command.
    the third `idle`. Then stop the worker and wait for it to exit:
 
    ```bash
-   redis-cli -u "$OLD_URL" --no-auth-warning --scan | grep -aE '^(long|short|whisper|email)_tasks'
-   redis-cli -u "$OLD_URL" --no-auth-warning HLEN unacked
+   redis_db "$OLD_URL" --scan | grep -aE '^(long|short|whisper|email)_tasks'
+   redis_db "$OLD_URL" HLEN unacked
    app celery_workers_idle --broker "$OLD_URL" drain
    kill %1; wait %1
    ```
@@ -787,8 +801,8 @@ rollback does not need it, because every release reads `CELERY_BROKER_URL` from
   second `0`:
 
   ```bash
-  redis-cli -u "$NEW_URL" --no-auth-warning --scan | grep -aE '^(long|short|whisper|email)_tasks'
-  redis-cli -u "$NEW_URL" --no-auth-warning HLEN unacked
+  redis_db "$NEW_URL" --scan | grep -aE '^(long|short|whisper|email)_tasks'
+  redis_db "$NEW_URL" HLEN unacked
   ```
 
 ## Apply release configuration

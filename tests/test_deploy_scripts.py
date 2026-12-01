@@ -2000,7 +2000,7 @@ class ApplyReleaseConfigTests(unittest.TestCase):
 
     def run_broker_move_block(self, block, app_env, environment=None):
         script = block.replace("/etc/cinematacms/app.env", str(app_env)).replace(
-            "cd /home/cinemata/cinematacms", f"cd {shlex.quote(str(PROJECT_ROOT))}"
+            "/home/cinemata/cinematacms", shlex.quote(str(PROJECT_ROOT))
         )
         return subprocess.run(
             ["bash", "-c", script],
@@ -2024,6 +2024,36 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertEqual(
             result.stdout.splitlines(),
             [cache_url, "rediss://:p%40ss&w|rd@cache.example:6380/4?ssl_cert_reqs=required"],
+        )
+
+    def test_the_broker_move_asks_redis_for_the_database_that_the_application_reads(self):
+        # redis-cli -u reads /%31 as database 0, and a later -n overrides the database of -u.
+        fake_bin = Path(self.temp_dir.name) / "redis-cli-bin"
+        fake_bin.mkdir()
+        redis_cli = fake_bin / "redis-cli"
+        redis_cli.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n')
+        redis_cli.chmod(0o755)
+        app_env = Path(self.temp_dir.name) / "app.env"
+        app_env.write_text("REDIS_LOCATION=redis://127.0.0.1:6379/1\nCELERY_BROKER_URL=redis://127.0.0.1:6379/1\n")
+        read_urls = self.broker_move_block("redis_db() {")
+        calls = [
+            'redis_db "redis://:secret@cache.example:6379/%31" HLEN unacked',
+            'redis_db "redis://cache.example:6379/12" DBSIZE',
+            'redis_db "redis://cache.example:6379" --scan',
+        ]
+
+        result = self.run_broker_move_block(
+            "\n".join([read_urls, *calls]), app_env, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [
+                "-u redis://:secret@cache.example:6379/%31 -n 1 --no-auth-warning HLEN unacked",
+                "-u redis://cache.example:6379/12 -n 12 --no-auth-warning DBSIZE",
+                "-u redis://cache.example:6379 -n 0 --no-auth-warning --scan",
+            ],
         )
 
     def test_the_broker_move_writes_a_new_broker_that_the_updater_keeps(self):
