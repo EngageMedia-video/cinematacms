@@ -135,6 +135,27 @@ refuse_installed_host() {
     done
 }
 
+# A cache clear flushes the cache's whole Redis database, so a new server keeps the Celery queues in another one.
+choose_broker_database() {
+    [ -z "${CELERY_BROKER_URL:-}" ] || return 0
+    if [ -n "${REDIS_LOCATION:-}" ]; then
+        fail "REDIS_LOCATION is set without CELERY_BROKER_URL; set CELERY_BROKER_URL to another Redis database than the cache's"
+    fi
+    # deploy/render-app-env.py puts the cache of a new server in database 1.
+    export CELERY_BROKER_URL="redis://127.0.0.1:6379/2"
+}
+
+# The application's own check compares the two URLs as redis-py and Celery read them.
+require_broker_database_apart_from_cache() {
+    local app_env="$1"
+    if python manage.py check --tag celery_broker --fail-level WARNING; then
+        return 0
+    fi
+    # refuse_installed_host takes this file for a finished installation, so a corrected run needs it gone.
+    rm -f "$app_env"
+    fail "the Celery broker must not use the cache's Redis database; set CELERY_BROKER_URL to another database and run the installer again"
+}
+
 ensure_services_ready() {
     systemctl enable --now postgresql redis-server || \
         fail "could not start PostgreSQL and Redis"
@@ -387,6 +408,7 @@ if [ "$SCRIPT_DIR" != "$EXPECTED_DIR" ]; then
 fi
 
 refuse_installed_host
+choose_broker_database
 
 if [ "$NON_INTERACTIVE" = false ]; then
     while true; do
@@ -481,11 +503,12 @@ export CINEMATACMS_APP_PORTAL_NAME="$PORTAL_NAME"
 export CINEMATACMS_APP_FRONTEND_HOST="$FRONTEND_DOMAIN"
 # Management commands below run with the same settings and keys as the services.
 # apply-release-config.sh later sets OTEL_ENABLED from the observability mode.
-python3 deploy/render-app-env.py --output /etc/cinematacms/app.env --domain "$FRONTEND_DOMAIN" --otel-enabled false --mode install
+python3 deploy/render-app-env.py --output /etc/cinematacms/app.env --domain "$FRONTEND_DOMAIN" --otel-enabled false
 set -a
 # shellcheck source=/dev/null
 . /etc/cinematacms/app.env
 set +a
+require_broker_database_apart_from_cache /etc/cinematacms/app.env
 
 mkdir -p logs
 mkdir -p pids

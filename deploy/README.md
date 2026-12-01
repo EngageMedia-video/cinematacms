@@ -58,11 +58,6 @@ the units even when a later step fails or the script receives `SIGTERM` or
 script but not `pip`, so the restart waits until `pip` exits. The restart does
 not run after `SIGKILL` or a host crash.
 
-`restart_script.sh` runs `deploy/apply-release-config.sh --no-restart` after
-it moves the checkout and before `pip`, so a unit that restarts after a failure
-reads the `app.env` of the new release. When that script fails, nothing
-restarts, and the units keep running the code they loaded.
-
 After a failed frontend build or migration, the units therefore run the new
 code with the previous static files or a partly migrated database. Fix the
 failure and run `restart_script.sh` again, or run `rollback.sh`.
@@ -621,189 +616,80 @@ listed, as its warning describes.
 
 ## Celery broker database
 
-A cache clear flushes the whole Redis database of the cache. Celery keeps its
-queued tasks, and the `unacked` hash of the tasks that workers hold, in the
-database of `CELERY_BROKER_URL`. That database must differ from the one in
-`REDIS_LOCATION`, or a cache clear deletes queued encodes.
+A cache clear deletes every key in the cache's Redis database. A Celery broker
+in the same database loses its queued tasks at each clear, so the broker needs
+a database of its own.
 
-- `install.sh` writes a `CELERY_BROKER_URL` that names the database after the
-  cache's: database 2 for the default cache in database 1, database 0 for a
-  cache in database 15. It stops when it cannot read the cache's database
-  number. Set `CELERY_BROKER_URL` in its environment in that case.
-- `install.sh` refuses a server that already has `/etc/cinematacms/app.env`,
-  `/etc/cinematacms/deployment.env`, or the CinemataCMS systemd units. Update
-  such a server with `deploy/apply-release-config.sh`.
-- `deploy/apply-release-config.sh` never moves the queues. It writes the broker
-  that the workers read today to `app.env`: the `CELERY_BROKER_URL` of
-  `app.env`, else the one of the checkout's `.env`, else the cache's
-  `REDIS_LOCATION`. It stops when the `.env` value uses quoting, comments, or
-  variables that it does not read the way the application does, and when an
-  exported `CELERY_BROKER_URL` names another broker. Set `CELERY_BROKER_URL` in
-  `app.env` by hand in the first case.
-- The application stops at startup when `CELERY_BROKER_URL` is unset and the
-  cache URL names no database number that it can read.
-- The first deploy of this release to an existing server runs the
-  `restart_script.sh` of the release it replaces, which installs the Python
-  packages before it runs the updater. When that install fails, the units
-  restart on the new code before `app.env` names the broker, and the workers
-  read the database after the cache's. Deploy this release with the three
-  commands of [Runtime configuration](#runtime-configuration), which run the
-  updater first.
+`CELERY_BROKER_URL` names the broker. Without it, the broker is the cache URL,
+`REDIS_LOCATION`.
+
+- `install.sh` gives a new server the cache in database 1 and the broker in
+  database 2. It stops when the two settings name the same database.
+- A release never changes the broker of an existing server. A deploy or an
+  update leaves `/etc/cinematacms/app.env` without a `CELERY_BROKER_URL` line
+  when it has none, and the queues stay where they are.
+- While the broker shares the cache's database, each `manage.py` command prints
+  the warning `cms.W001`. The steps below remove the cause.
+- `deploy/observability/install.sh` points its exporters at `REDIS_URL` from
+  its environment file. Without `REDIS_URL` it reads `CELERY_BROKER_URL` from
+  `/etc/cinematacms/app.env`, and it stops when that file names no broker.
 
 ### Move the queues of an existing server
 
-An existing server can keep its queues in the cache database. Move them during
-a maintenance window. The site is down from step 3 to step 5, and step 4 waits
-for every running task, encodes included, to end.
+The move stops the site and the workers for as long as a restart of the
+services takes, so do it in a maintenance window. A stop waits for running
+tasks as each deploy does.
 
-Run every step in one root shell (`sudo -i`). The variables of step 1 then last
-until the end, and no Redis URL, which can hold a password, reaches the sudo
-log. `redis_db` runs `redis-cli` on the database that the application reads from
-a URL. `redis-cli -u` alone reads `/%31` as database 0, where redis-py and Kombu
-read database 1. For a `rediss://` URL, add the certificate options that the
-server needs to `redis_db`.
-
-1. Read the broker and the cache from `app.env`, which holds both once
-   `deploy/apply-release-config.sh` of this release has run. `NEW_URL` is the
-   cache URL with the next database number, so it keeps the server, password,
-   and options of the cache. `app` runs a management command the way the units
-   run the application.
+1. Choose a database that holds no keys on the Redis server of
+   `REDIS_LOCATION`. `redis-cli INFO keyspace` lists the databases that hold
+   keys.
+2. Add the broker to `/etc/cinematacms/app.env`, with the server and the
+   password of `REDIS_LOCATION` and the database from step 1:
 
    ```bash
-   cd /home/cinemata/cinematacms
-   app_env() { bash -c 'set -a; source /etc/cinematacms/app.env; printf "%s" "${!1}"' app_env "$1"; }
-   redis_db() { redis-cli -u "$1" -n "$(python3 /home/cinemata/cinematacms/cms/redis_broker.py "$1")" --no-auth-warning "${@:2}"; }
-   app() { (cd /home/cinemata/cinematacms; set -a; source /etc/cinematacms/app.env; set +a
-     exec runuser -u www-data -- /home/cinemata/venv/bin/python manage.py "$@"); }
-   OLD_URL="$(app_env CELERY_BROKER_URL)"
-   NEW_URL="$(CACHE_URL="$(app_env REDIS_LOCATION)" python3 -c 'import os, runpy
-   print(runpy.run_path("/home/cinemata/cinematacms/cms/redis_broker.py")["broker_url_beside_cache"](os.environ["CACHE_URL"]))')"
-   app_env CELERY_RESULT_BACKEND
+   CELERY_BROKER_URL=redis://127.0.0.1:6379/2
    ```
 
-   The queues share the cache database when `OLD_URL` equals `REDIS_LOCATION`.
-   Otherwise they already have a database of their own, and nothing moves.
-
-2. Check that the new database is empty. The command must print `0`:
+   When the file sets `CELERY_BROKER_READ_URL` or `CELERY_BROKER_WRITE_URL`,
+   give each the same database. The services keep their old broker until they
+   restart.
+3. Stop the services, move the tasks, and start the services:
 
    ```bash
-   redis_db "$NEW_URL" DBSIZE
+   sudo bash -euo pipefail -c '
+     units="mediacms celery_beat celery_long celery_short celery_whisper celery_email"
+     systemctl stop $units
+     cd /home/cinemata/cinematacms
+     set -a; . /etc/cinematacms/app.env; set +a
+     runuser -u www-data -- /home/cinemata/venv/bin/python manage.py move_celery_queues
+     systemctl start $units
+   '
    ```
 
-3. Stop the processes that send tasks. The workers keep running and empty the
-   old database:
+   `move_celery_queues` moves the queued tasks, the tasks that wait at a lower
+   priority, and the tasks that a killed worker held, in one Redis transaction.
+   It prints the keys that it moved. A second run finds nothing to move and
+   succeeds.
 
-   ```bash
-   systemctl stop mediacms celery_beat
-   ```
+   When a step fails, the block stops and the services stay stopped. Read the
+   message, correct the cause, and run the block again. The command changes
+   nothing when the broker settings still name the cache's database, name more
+   than one database or another Redis server, or when the new database already
+   holds a queue.
+4. When `deploy/observability/install.sh` installed the full observability
+   stack and its environment file sets `REDIS_URL`, set `REDIS_URL` to the new
+   broker and run that installer again. Exporters on the old database report
+   empty queues. Without `REDIS_URL`, the installer reads `CELERY_BROKER_URL`
+   from `/etc/cinematacms/app.env`.
 
-4. Repeat these commands until the first prints nothing and the second prints
-   `idle`. The first lists the queues that still hold tasks, priority queues
-   included. A worker acknowledges a task when it starts it, so Redis keeps no
-   message for a running encode. The second asks every worker for its active,
-   reserved, and scheduled tasks, and names each worker that holds one or does
-   not reply. Name only the workers whose units run.
+To return to the old state before step 3 succeeds, remove the lines from step
+2 and start the six units.
 
-   ```bash
-   redis_db "$OLD_URL" --scan | grep -aE '^(long|short|whisper|email)_tasks'
-   app celery_workers_idle --broker "$OLD_URL" long short whisper email
-   ```
-
-   Then count the tasks left in `unacked`:
-
-   ```bash
-   redis_db "$OLD_URL" HLEN unacked
-   ```
-
-   No idle worker holds a task, so each one left belongs to a worker that
-   crashed. The workers return those tasks to their queue only after the
-   visibility timeout of `cms/celery.py`, one day. Go on with step 5, and step 7
-   runs them.
-
-5. Set the new broker in `/etc/cinematacms/app.env`, then restart every unit.
-   When step 1 printed a `CELERY_RESULT_BACKEND`, change it by hand too.
-
-   ```bash
-   NEW_URL="$NEW_URL" python3 - /etc/cinematacms/app.env <<'EOF'
-   import os
-   import shlex
-   import sys
-   from pathlib import Path
-
-   app_env = Path(sys.argv[1])
-   lines = app_env.read_text().splitlines()
-   brokers = [index for index, line in enumerate(lines) if line.startswith("CELERY_BROKER_URL=")]
-   if len(brokers) != 1:
-       sys.exit(f"{app_env} must set CELERY_BROKER_URL on exactly one line")
-   lines[brokers[0]] = f"CELERY_BROKER_URL={shlex.quote(os.environ['NEW_URL'])}"
-   app_env.write_text("\n".join(lines) + "\n")
-   EOF
-   systemctl restart celery_long celery_short celery_whisper celery_email mediacms celery_beat
-   ```
-
-6. Check the old database again with the `--scan` and `HLEN` commands of step
-   4. A worker that ended a task between step 4 and step 5 can have sent a
-   follow-up task there. The first must print nothing and the second `0`.
-
-7. When step 6 finds a queue or a nonzero `unacked`, empty the old database.
-   No unit reads it now, so every task left in `unacked` is a leftover. The
-   first command returns those tasks to their queues. The second starts a
-   worker pinned to the old database in the background.
-
-   ```bash
-   OLD_URL="$OLD_URL" runuser -u www-data -- /home/cinemata/venv/bin/python - <<'EOF'
-   import os
-   from kombu import Connection
-
-   # A visibility timeout of 0 makes every held task old enough to return to its queue.
-   with Connection(os.environ["OLD_URL"], transport_options={"visibility_timeout": 0}) as connection:
-       channel = connection.default_channel
-       while channel.client.hlen(channel.qos.unacked_key):
-           channel.qos.restore_visible(num=100, interval=1)
-   EOF
-   (cd /home/cinemata/cinematacms; set -a; source /etc/cinematacms/app.env; set +a
-     export CELERY_BROKER_URL="$OLD_URL" PYTHONPATH=/home/cinemata/cinematacms
-     exec runuser -u www-data -- /home/cinemata/venv/bin/celery -A cms worker -n drain@%h \
-       --concurrency=1 -Q long_tasks,short_tasks,whisper_tasks,email_tasks) > /root/drain-worker.log 2>&1 &
-   ```
-
-   Repeat these commands until the first prints nothing, the second `0`, and
-   the third `idle`. Then stop the worker and wait for it to exit:
-
-   ```bash
-   redis_db "$OLD_URL" --scan | grep -aE '^(long|short|whisper|email)_tasks'
-   redis_db "$OLD_URL" HLEN unacked
-   app celery_workers_idle --broker "$OLD_URL" drain
-   kill %1; wait %1
-   ```
-
-8. When the full observability stack is installed, remove `REDIS_URL` from its
-   environment file so that it follows `app.env`, or set it to the new
-   database. Then run `deploy/observability/install.sh` again with that file.
-   Until then the queue panels read the old database and show empty queues.
-
-### Move the queues back to the cache database
-
-Moving back puts the queues where a cache clear deletes them again. A code
-rollback does not need it, because every release reads `CELERY_BROKER_URL` from
-`app.env`. To move back anyway, follow the steps above with two changes:
-
-- In step 1, after the block, point `OLD_URL` at the broker's database and
-  `NEW_URL` at the cache's:
-
-  ```bash
-  OLD_URL="$(app_env CELERY_BROKER_URL)"
-  NEW_URL="$(app_env REDIS_LOCATION)"
-  ```
-
-- In step 2, the cache database holds cache entries, so it is not empty. Check
-  instead that it holds no task. The first command must print nothing and the
-  second `0`:
-
-  ```bash
-  redis_db "$NEW_URL" --scan | grep -aE '^(long|short|whisper|email)_tasks'
-  redis_db "$NEW_URL" HLEN unacked
-  ```
+No command moves tasks back to the cache's database. To go back after the
+move, stop `mediacms` and `celery_beat`, wait until the workers finish the
+queued tasks, stop the workers, remove the lines from step 2, and start the
+six units. A task that still waits for its start time stays in the broker's
+database and does not run.
 
 ## Apply release configuration
 

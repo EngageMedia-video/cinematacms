@@ -359,9 +359,14 @@ install_configuration() {
   configure_postgres_monitor_role
 }
 
-# Database number of a redis:// URL, read as the application reads it.
+# Database number of a redis:// URL: the first path segment, db 0 when absent or not numeric.
 redis_database_number() {
-  python3 -I "${SCRIPT_DIR}/../../cms/redis_broker.py" "$1"
+  local url="${1%%\?*}" authority_and_path path
+  authority_and_path="${url#*://}"
+  [[ "$authority_and_path" == */* ]] || { printf '0'; return; }
+  path="${authority_and_path#*/}"
+  path="${path%%/*}"
+  [[ "$path" =~ ^[0-9]+$ ]] && printf '%s' "$path" || printf '0'
 }
 
 # The exporters read the Celery queues, so they follow the broker that the application uses. Exporters on another
@@ -369,7 +374,7 @@ redis_database_number() {
 follow_application_broker() {
   [[ -z "$REDIS_URL" ]] || return 0
   local app_env="${APP_ENV_FILE:-/etc/cinematacms/app.env}"
-  local remedy="run deploy/apply-release-config.sh, which records the broker there, or set REDIS_URL in the observability environment file"
+  local remedy="set REDIS_URL in the observability environment file to the Redis database that holds the Celery queues"
   [[ -r "$app_env" ]] || fail "cannot read ${app_env} to find the Celery broker; ${remedy}"
   # shellcheck source=/dev/null
   REDIS_URL="$(unset CELERY_BROKER_URL; source "$app_env"; printf '%s' "${CELERY_BROKER_URL:-}")"
