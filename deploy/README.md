@@ -623,27 +623,74 @@ a database of its own.
 `CELERY_BROKER_URL` names the broker. Without it, the broker is the cache URL,
 `REDIS_LOCATION`.
 
-- `install.sh` gives a new server the cache in database 1 and the broker in
-  database 2. It stops when the two settings name the same database.
+- `install.sh` gives a new server a broker in the database after the cache's:
+  the cache in database 1 and the broker in database 2, unless the installer's
+  environment names another `REDIS_LOCATION` or `CELERY_BROKER_URL`. It stops
+  when the two settings name the same database, and when it cannot derive a
+  broker from a cache URL that is not a plain `redis://` URL.
 - A release never changes the broker of an existing server. A deploy or an
   update leaves `/etc/cinematacms/app.env` without a `CELERY_BROKER_URL` line
   when it has none, and the queues stay where they are.
 - While the broker shares the cache's database, each `manage.py` command prints
-  the warning `cms.W001`. The steps below remove the cause.
+  the warning `cms.W001`. The steps below remove the cause. The check compares
+  Redis URLs only: it does not report a Sentinel broker or cache, or a cache
+  whose database number comes from its `OPTIONS`.
 - `deploy/observability/install.sh` points its exporters at `REDIS_URL` from
   its environment file. Without `REDIS_URL` it reads `CELERY_BROKER_URL` from
-  `/etc/cinematacms/app.env`, and it stops when that file names no broker.
+  `/etc/cinematacms/app.env`, and it stops when that file names no broker. It
+  loads `app.env` as a shell does, which is the format that
+  `deploy/render-app-env.py` writes, and it reads the database number of the
+  URL with the application's Python in `/home/cinemata/venv`.
 
-### Move the queues of an existing server
+### Change the broker of an existing server
 
-The move stops the site and the workers for as long as a restart of the
-services takes, so do it in a maintenance window. A stop waits for running
-tasks as each deploy does.
+No command moves tasks between databases. The server stops taking requests,
+the workers finish every task, and the broker changes while it holds none.
+
+The site is down from step 2 until step 4. That lasts until the queued tasks
+have run and the running encodes have finished, which can take as long as the
+encode time limit of two hours for each encode that still waits. Choose a
+maintenance window with few uploads. To see what waits now, run the last
+command of step 2 before the window: it reads Redis and the database, and
+changes neither.
 
 1. Choose a database that holds no keys on the Redis server of
    `REDIS_LOCATION`. `redis-cli INFO keyspace` lists the databases that hold
    keys.
-2. Add the broker to `/etc/cinematacms/app.env`, with the server and the
+2. Stop the units that queue tasks, wait for the workers to finish, stop the
+   workers, and confirm that the broker holds no task:
+
+   ```bash
+   sudo bash -euo pipefail -c '
+     cd /home/cinemata/cinematacms
+     set -a; . /etc/cinematacms/app.env; set +a
+     systemctl stop mediacms celery_beat
+     runuser -u www-data -- /home/cinemata/venv/bin/python manage.py celery_broker_drained --timeout 7200
+     systemctl stop celery_long celery_short celery_whisper celery_email
+     runuser -u www-data -- /home/cinemata/venv/bin/python manage.py celery_broker_drained
+   '
+   ```
+
+   `celery_broker_drained` succeeds when no task waits in a queue, no worker
+   holds a task, and no encode runs. The first run waits for that. A worker
+   that stops interrupts a running encode and queues it again, and a running
+   task can queue another one, so the second run reads the broker again after
+   the workers have stopped. Only that second run shows that the broker is
+   empty.
+
+   When the block fails, it stops and prints what remains. `app.env` is
+   unchanged, so nothing is lost:
+
+   - To continue, run `sudo systemctl start celery_long celery_short
+     celery_whisper celery_email`, and run the block again.
+   - To give up, start the six units. The server runs as before.
+   - `held by workers` after the workers have stopped means that a worker was
+     killed with a task. Redis returns that task to its queue at the time the
+     command prints, one day after its delivery. Give up, and repeat the
+     procedure after that time.
+   - An encode whose worker was killed counts as running until two hours after
+     its last progress.
+3. Set the broker in `/etc/cinematacms/app.env`, with the server and the
    password of `REDIS_LOCATION` and the database from step 1:
 
    ```bash
@@ -651,45 +698,40 @@ tasks as each deploy does.
    ```
 
    When the file sets `CELERY_BROKER_READ_URL` or `CELERY_BROKER_WRITE_URL`,
-   give each the same database. The services keep their old broker until they
-   restart.
-3. Stop the services, move the tasks, and start the services:
+   give each the same database.
+4. Confirm that the broker no longer shares the cache's database, and start
+   the units:
 
    ```bash
    sudo bash -euo pipefail -c '
-     units="mediacms celery_beat celery_long celery_short celery_whisper celery_email"
-     systemctl stop $units
      cd /home/cinemata/cinematacms
      set -a; . /etc/cinematacms/app.env; set +a
-     runuser -u www-data -- /home/cinemata/venv/bin/python manage.py move_celery_queues
-     systemctl start $units
+     runuser -u www-data -- /home/cinemata/venv/bin/python manage.py check --tag celery_broker --fail-level WARNING
+     systemctl start mediacms celery_beat celery_long celery_short celery_whisper celery_email
    '
    ```
 
-   `move_celery_queues` moves the queued tasks, the tasks that wait at a lower
-   priority, and the tasks that a killed worker held, in one Redis transaction.
-   It prints the keys that it moved. A second run finds nothing to move and
-   succeeds.
+   When the check fails, the units stay stopped. Correct the lines from step
+   3 and run the block again.
+5. On a server with the full observability stack, run its installer again, so
+   that the exporters read the new database. Exporters on the old database
+   report empty queues. When the environment file of the installer sets
+   `REDIS_URL`, set it to the new broker first:
 
-   When a step fails, the block stops and the services stay stopped. Read the
-   message, correct the cause, and run the block again. The command changes
-   nothing when the broker settings still name the cache's database, name more
-   than one database or another Redis server, or when the new database already
-   holds a queue.
-4. When `deploy/observability/install.sh` installed the full observability
-   stack and its environment file sets `REDIS_URL`, set `REDIS_URL` to the new
-   broker and run that installer again. Exporters on the old database report
-   empty queues. Without `REDIS_URL`, the installer reads `CELERY_BROKER_URL`
-   from `/etc/cinematacms/app.env`.
+   ```bash
+   sudo deploy/observability/install.sh --env <environment file>
+   ```
 
-To return to the old state before step 3 succeeds, remove the lines from step
-2 and start the six units.
+Until step 4 starts the units, neither database holds a task: to return to
+the old broker, remove the lines from step 3 and start the six units. After
+step 4, new tasks wait in the new database. Keep the new settings when a unit
+fails to start, and correct that failure. To return to the old broker later,
+repeat the procedure with the old URL in step 3.
 
-No command moves tasks back to the cache's database. To go back after the
-move, stop `mediacms` and `celery_beat`, wait until the workers finish the
-queued tasks, stop the workers, remove the lines from step 2, and start the
-six units. A task that still waits for its start time stays in the broker's
-database and does not run.
+The procedure does not wait for a running task other than an encode, such as
+a transcription: the stop in step 2 handles it as the stop of each deploy
+does. The results of finished tasks stay in the old database until they
+expire.
 
 ## Apply release configuration
 

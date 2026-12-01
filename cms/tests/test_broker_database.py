@@ -6,26 +6,31 @@ from unittest import mock
 
 from django.conf import settings
 from django.core.checks import run_checks
+from django.core.management import call_command
+from django.core.management.base import SystemCheckError
 from django.test import SimpleTestCase, override_settings
+from kombu import Connection
+from kombu.transport.redis import Channel as RedisChannel
 
-from cms.broker_database import redis_database
+from cms.broker_database import RedisDatabase, broker_database, cache_database
 from cms.celery import BROKER_DATABASE_CHECK_TAG
 
 BROKER_ENVIRONMENT = {"CELERY_BROKER_URL", "CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL"}
 REDIS_ENVIRONMENT = BROKER_ENVIRONMENT | {"REDIS_LOCATION", "REDIS_URL"}
 CACHE_URL = "redis://127.0.0.1:6379/1"
+DJANGO_REDIS = "django_redis.cache.RedisCache"
 PRINT_REDIS_URLS = (
     "import json; from cms import settings as loaded; "
     "print(json.dumps({'cache': loaded.REDIS_LOCATION, 'broker': loaded.CELERY_BROKER_URL}))"
 )
 
 
-def broker_database_warnings(broker, cache=CACHE_URL, eager=False, **other_broker_urls):
+def broker_database_warnings(broker, cache=CACHE_URL, eager=False, caches=None, **other_urls):
     """Run the broker database check for a server that queues its tasks with these URLs."""
     environment = {name: value for name, value in os.environ.items() if name not in BROKER_ENVIRONMENT}
     environment["CELERY_BROKER_URL"] = broker
-    environment.update(other_broker_urls)
-    caches = {"default": {"BACKEND": "django_redis.cache.RedisCache", "LOCATION": cache}}
+    environment.update(other_urls)
+    caches = caches or {"default": {"BACKEND": DJANGO_REDIS, "LOCATION": cache}}
     with (
         mock.patch.dict(os.environ, environment, clear=True),
         override_settings(CACHES=caches, CELERY_TASK_ALWAYS_EAGER=eager),
@@ -33,34 +38,94 @@ def broker_database_warnings(broker, cache=CACHE_URL, eager=False, **other_broke
         return run_checks(tags=[BROKER_DATABASE_CHECK_TAG])
 
 
-class RedisDatabaseTests(SimpleTestCase):
-    def test_a_url_names_the_database_that_redis_py_and_kombu_select(self):
-        database_by_path = {"/3": 3, "/+3": 3, "/%33": 3, "/03": 3, "//3": 3, "": 0, "/": 0}
-        for path, number in database_by_path.items():
-            with self.subTest(path=path):
-                self.assertEqual(redis_database(f"redis://127.0.0.1:6379{path}").number, number)
+def database_that_kombu_connects_to(url):
+    """Open a Kombu channel for the URL without a Redis server, and return the database of its connection."""
+    with mock.patch.object(RedisChannel, "_create_client"), Connection(url) as connection:
+        parameters = connection.default_channel._connparams()
+    server = parameters["path"] if "path" in parameters else f"{parameters['host']}:{parameters['port']}"
+    return RedisDatabase(server, parameters["db"])
 
+
+class BrokerDatabaseTests(SimpleTestCase):
+    def test_a_broker_url_names_the_database_that_kombu_connects_to(self):
+        for url, database in {
+            "redis://127.0.0.1:6379/3": RedisDatabase("127.0.0.1:6379", 3),
+            "redis://127.0.0.1:6379/+3": RedisDatabase("127.0.0.1:6379", 3),
+            "redis://127.0.0.1:6379/%33": RedisDatabase("127.0.0.1:6379", 3),
+            "redis://127.0.0.1:6379/03": RedisDatabase("127.0.0.1:6379", 3),
+            "redis://127.0.0.1:6379//3": RedisDatabase("127.0.0.1:6379", 3),
+            "redis://127.0.0.1:6379": RedisDatabase("127.0.0.1:6379", 0),
+            "redis://127.0.0.1:6379/": RedisDatabase("127.0.0.1:6379", 0),
+            "redis://127.0.0.1/1": RedisDatabase("127.0.0.1:6379", 1),
+            "redis:///1": RedisDatabase("127.0.0.1:6379", 1),
+            "redis://:secret@127.0.0.1:6379/1?heartbeat=30": RedisDatabase("127.0.0.1:6379", 1),
+            "rediss://:secret@127.0.0.1:6380/2?ssl_cert_reqs=CERT_REQUIRED": RedisDatabase("127.0.0.1:6380", 2),
+            "redis+socket:///run/redis/redis.sock": RedisDatabase("/run/redis/redis.sock", 0),
+            "redis+socket:///run/redis/redis.sock?virtual_host=1": RedisDatabase("/run/redis/redis.sock", 1),
+        }.items():
+            with self.subTest(url=url):
+                self.assertEqual(broker_database(url), database)
+                self.assertEqual(database, database_that_kombu_connects_to(url))
+
+    def test_a_broker_url_that_kombu_does_not_connect_to_redis_with_names_no_database(self):
+        for url in (
+            "amqp://guest@localhost//",
+            "memory://",
+            "sentinel://:secret@sentinel-1.example:26379/1",
+            # Kombu fails on each of these when the worker starts.
+            "redis://127.0.0.1:6379/3/",
+            "redis://127.0.0.1:6379/cache",
+            "redis://127.0.0.1:6379/1?virtual_host=5",
+            "redis://127.0.0.1:port/1",
+            "redis://[::1/1",
+            "sqs://key:secret@",
+            "an-unknown-transport://127.0.0.1/1",
+            "",
+            None,
+        ):
+            with self.subTest(url=url):
+                self.assertIsNone(broker_database(url))
+
+
+class CacheDatabaseTests(SimpleTestCase):
+    def test_a_cache_url_names_the_database_that_redis_py_connects_to(self):
+        for url, database in {
+            "redis://127.0.0.1:6379/3": RedisDatabase("127.0.0.1:6379", 3),
+            "redis://127.0.0.1:6379/+3": RedisDatabase("127.0.0.1:6379", 3),
+            "redis://127.0.0.1:6379/%33": RedisDatabase("127.0.0.1:6379", 3),
+            "redis://127.0.0.1:6379": RedisDatabase("127.0.0.1:6379", 0),
+            "redis://127.0.0.1/1": RedisDatabase("127.0.0.1:6379", 1),
+            "rediss://:secret@127.0.0.1:6380/2?ssl_cert_reqs=required": RedisDatabase("127.0.0.1:6380", 2),
+            "unix:///run/redis/redis.sock?db=1": RedisDatabase("/run/redis/redis.sock", 1),
+        }.items():
+            with self.subTest(url=url):
+                self.assertEqual(cache_database(url), database)
+
+    def test_a_cache_location_that_redis_py_does_not_read_names_no_database(self):
+        for location in ("unique-snowflake", "127.0.0.1:11211", "redis://127.0.0.1:6379/1?db=x", "", None):
+            with self.subTest(location=location):
+                self.assertIsNone(cache_database(location))
+
+
+class OneServerTests(SimpleTestCase):
     def test_one_server_is_recognized_under_each_of_its_local_names(self):
-        local = redis_database("redis://127.0.0.1:6379/1")
+        local = RedisDatabase("127.0.0.1:6379", 1)
 
         for url in ("redis://localhost:6379/1", "redis://127.0.0.1/1", "redis://[::1]:6379/1", "redis:///1"):
             with self.subTest(url=url):
-                self.assertEqual(redis_database(url), local)
+                self.assertEqual(broker_database(url), local)
+                self.assertEqual(cache_database(url), local)
         for url in ("redis://127.0.0.1:6380/1", "redis://cache.example:6379/1", "redis://127.0.0.1:6379/2"):
             with self.subTest(url=url):
-                self.assertNotEqual(redis_database(url), local)
+                self.assertNotEqual(broker_database(url), local)
+                self.assertNotEqual(cache_database(url), local)
 
     def test_a_unix_socket_is_its_own_server(self):
-        socket = redis_database("unix:///run/redis/redis.sock?db=1")
+        socket = cache_database("unix:///run/redis/redis.sock?db=1")
 
-        self.assertEqual(socket, redis_database("unix:///run/redis/redis.sock?db=1"))
-        self.assertNotEqual(socket, redis_database("unix:///run/redis/redis.sock?db=2"))
-        self.assertNotEqual(socket, redis_database("unix:///run/redis/other.sock?db=1"))
-
-    def test_a_url_that_redis_py_does_not_read_names_no_database(self):
-        for url in ("amqp://guest@localhost//", "memory://", "sentinel://127.0.0.1:26379/1", "redis://h:1/1?db=x", ""):
-            with self.subTest(url=url):
-                self.assertIsNone(redis_database(url))
+        self.assertEqual(socket, broker_database("redis+socket:///run/redis/redis.sock?virtual_host=1"))
+        self.assertNotEqual(socket, cache_database("unix:///run/redis/redis.sock?db=2"))
+        self.assertNotEqual(socket, cache_database("unix:///run/redis/other.sock?db=1"))
 
 
 class BrokerDatabaseCheckTests(SimpleTestCase):
@@ -80,9 +145,47 @@ class BrokerDatabaseCheckTests(SimpleTestCase):
                 self.assertEqual(broker_database_warnings(broker), [])
 
     def test_the_cache_database_is_recognized_however_the_broker_url_spells_it(self):
-        for broker in ("redis://127.0.0.1:6379/+1", "redis://127.0.0.1:6379/%31", "redis://localhost/1"):
+        for broker in (
+            "redis://127.0.0.1:6379/+1",
+            "redis://127.0.0.1:6379/%31",
+            "redis://localhost/1",
+            "redis://127.0.0.1:6379/1?heartbeat=30",
+        ):
             with self.subTest(broker=broker):
                 self.assertEqual(len(broker_database_warnings(broker)), 1)
+
+    def test_a_broker_and_a_cache_on_one_unix_socket_are_reported(self):
+        cache = "unix:///run/redis/redis.sock?db=1"
+
+        shared = broker_database_warnings("redis+socket:///run/redis/redis.sock?virtual_host=1", cache=cache)
+        apart = broker_database_warnings("redis+socket:///run/redis/redis.sock?virtual_host=2", cache=cache)
+
+        self.assertEqual([warning.id for warning in shared], ["cms.W001"])
+        self.assertIn("database 1 of /run/redis/redis.sock", shared[0].msg)
+        self.assertEqual(apart, [])
+
+    def test_a_tls_broker_with_certificate_options_is_checked(self):
+        cache = "rediss://127.0.0.1:6379/1"
+
+        shared = broker_database_warnings("rediss://127.0.0.1:6379/1?ssl_cert_reqs=CERT_REQUIRED", cache=cache)
+        apart = broker_database_warnings("rediss://127.0.0.1:6379/2?ssl_cert_reqs=CERT_REQUIRED", cache=cache)
+
+        self.assertEqual([warning.id for warning in shared], ["cms.W001"])
+        self.assertEqual(apart, [])
+
+    def test_a_sentinel_broker_or_cache_is_not_compared_so_it_is_never_reported(self):
+        sentinel_cache = {
+            "default": {
+                "BACKEND": DJANGO_REDIS,
+                # django-redis reads the host of this URL as the name of a Sentinel master.
+                "LOCATION": "redis://cinemata/1",
+                "OPTIONS": {"SENTINELS": [("sentinel-1.example", 26379)]},
+            }
+        }
+        sentinel_broker = "sentinel://sentinel-1.example:26379/1;sentinel://sentinel-2.example:26379/1"
+
+        self.assertEqual(broker_database_warnings(sentinel_broker), [])
+        self.assertEqual(broker_database_warnings("redis://cinemata:6379/1", caches=sentinel_cache), [])
 
     def test_a_separate_read_or_write_url_in_the_cache_database_is_reported(self):
         for name in ("CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL"):
@@ -97,22 +200,78 @@ class BrokerDatabaseCheckTests(SimpleTestCase):
         self.assertEqual(len(warnings), 1)
 
     def test_a_broker_that_is_not_redis_is_not_reported(self):
-        for broker in ("amqp://guest@localhost//", "memory://", "sentinel://127.0.0.1:26379/1"):
+        for broker in ("amqp://guest@localhost//", "memory://"):
             with self.subTest(broker=broker):
                 self.assertEqual(broker_database_warnings(broker), [])
 
-    def test_a_cache_that_is_not_redis_is_not_reported(self):
-        self.assertEqual(broker_database_warnings(CACHE_URL, cache="unique-snowflake"), [])
+    def test_a_broker_url_that_cannot_be_read_is_not_reported_and_does_not_stop_the_command(self):
+        for broker in ("redis://127.0.0.1:6379/cache", "redis://127.0.0.1:port/1", "redis://[::1/1", "not a url"):
+            with self.subTest(broker=broker):
+                self.assertEqual(broker_database_warnings(broker), [])
+
+    def test_every_redis_cache_is_compared(self):
+        def caches_with_sessions_in(backend):
+            return {
+                "default": {"BACKEND": DJANGO_REDIS, "LOCATION": "redis://127.0.0.1:6379/5"},
+                "sessions": {"BACKEND": backend, "LOCATION": ["redis://127.0.0.1:6379/6", CACHE_URL]},
+            }
+
+        for backend in (DJANGO_REDIS, "django.core.cache.backends.redis.RedisCache"):
+            with self.subTest(backend=backend):
+                warnings = broker_database_warnings(CACHE_URL, caches=caches_with_sessions_in(backend))
+
+                self.assertEqual(len(warnings), 1)
+
+    def test_every_server_of_a_cache_location_in_one_string_is_compared(self):
+        for separator in (",", ";"):
+            with self.subTest(separator=separator):
+                cache = f"redis://127.0.0.1:6379/6{separator}{CACHE_URL}"
+
+                self.assertEqual(len(broker_database_warnings(CACHE_URL, cache=cache)), 1)
+
+    def test_a_cache_that_is_not_redis_is_not_reported_whatever_its_location_looks_like(self):
+        for backend, location in (
+            (DJANGO_REDIS, "unique-snowflake"),
+            ("django.core.cache.backends.locmem.LocMemCache", CACHE_URL),
+            ("django.core.cache.backends.filebased.FileBasedCache", CACHE_URL),
+            ("a.backend.that.is.not.Installed", CACHE_URL),
+        ):
+            with self.subTest(backend=backend):
+                caches = {"default": {"BACKEND": backend, "LOCATION": location}}
+
+                self.assertEqual(broker_database_warnings(CACHE_URL, caches=caches), [])
 
     def test_tasks_that_run_in_the_caller_are_never_queued_so_nothing_is_reported(self):
         self.assertEqual(broker_database_warnings(CACHE_URL, eager=True), [])
 
 
-def run_as_a_server_with(arguments, **redis_environment) -> subprocess.CompletedProcess:
-    """Run Python in a fresh interpreter with the production settings, these Redis settings and no other."""
+class InstallerBrokerCheckTests(SimpleTestCase):
+    """install.sh stops a new server when this command fails."""
+
+    INSTALLER_CHECK = ["check", "--tag", BROKER_DATABASE_CHECK_TAG, "--fail-level", "WARNING"]
+
+    def run_installer_check(self, broker):
+        environment = {name: value for name, value in os.environ.items() if name not in BROKER_ENVIRONMENT}
+        caches = {"default": {"BACKEND": DJANGO_REDIS, "LOCATION": CACHE_URL}}
+        with (
+            mock.patch.dict(os.environ, {**environment, "CELERY_BROKER_URL": broker}, clear=True),
+            override_settings(CACHES=caches, CELERY_TASK_ALWAYS_EAGER=False),
+        ):
+            call_command(*self.INSTALLER_CHECK)
+
+    def test_the_check_command_fails_for_a_broker_in_the_cache_database(self):
+        with self.assertRaisesRegex(SystemCheckError, "cms.W001"):
+            self.run_installer_check("redis://localhost/+1")
+
+    def test_the_check_command_passes_for_a_broker_with_a_database_of_its_own(self):
+        self.run_installer_check("redis://127.0.0.1:6379/2")
+
+
+def redis_urls_of_settings_loaded_with(**redis_environment) -> dict:
+    """Load the production settings in a fresh interpreter with these Redis settings and no other."""
     environment = {name: value for name, value in os.environ.items() if name not in REDIS_ENVIRONMENT}
-    return subprocess.run(
-        [sys.executable, *arguments],
+    loaded = subprocess.run(
+        [sys.executable, "-c", PRINT_REDIS_URLS],
         env={
             **environment,
             "DJANGO_SETTINGS_MODULE": "cms.settings",
@@ -127,34 +286,7 @@ def run_as_a_server_with(arguments, **redis_environment) -> subprocess.Completed
         timeout=120,
         check=False,
     )
-
-
-def redis_urls_of_settings_loaded_with(**redis_environment) -> dict:
-    loaded = run_as_a_server_with(["-c", PRINT_REDIS_URLS], **redis_environment)
     return json.loads(loaded.stdout)
-
-
-class InstallerBrokerCheckTests(SimpleTestCase):
-    """install.sh stops a new server when this command fails."""
-
-    INSTALLER_CHECK = ["manage.py", "check", "--tag", BROKER_DATABASE_CHECK_TAG, "--fail-level", "WARNING"]
-
-    def test_the_check_command_fails_for_a_broker_in_the_cache_database(self):
-        checked = run_as_a_server_with(
-            self.INSTALLER_CHECK, REDIS_LOCATION="redis://127.0.0.1:6379/1", CELERY_BROKER_URL="redis://localhost/+1"
-        )
-
-        self.assertNotEqual(checked.returncode, 0)
-        self.assertIn("cms.W001", checked.stderr)
-
-    def test_the_check_command_passes_for_a_broker_with_a_database_of_its_own(self):
-        checked = run_as_a_server_with(
-            self.INSTALLER_CHECK,
-            REDIS_LOCATION="redis://127.0.0.1:6379/1",
-            CELERY_BROKER_URL="redis://127.0.0.1:6379/2",
-        )
-
-        self.assertEqual(checked.returncode, 0, checked.stderr)
 
 
 class BrokerSettingTests(SimpleTestCase):

@@ -359,16 +359,16 @@ install_configuration() {
   configure_postgres_monitor_role
 }
 
-# Database number of a redis:// URL: the path as a plain number, db 0 without a path. The application also reads
-# other spellings, such as /%31, so any other path stops the installer instead of naming a database by a guess.
+# Database number of a Redis URL, read by the redis-py of the application so that no second reading of the URL exists.
 redis_database_number() {
-  local url="${1%%\?*}" authority_and_path path=""
-  authority_and_path="${url#*://}"
-  [[ "$authority_and_path" != */* ]] || path="${authority_and_path#*/}"
-  [[ -n "$path" ]] || { printf '0'; return; }
-  [[ "$path" =~ ^[0-9]+$ ]] \
-    || fail "cannot read the database of the Redis URL for the exporters; write it as a plain number, as in redis://127.0.0.1:6379/2"
-  printf '%d' "$((10#$path))"
+  local app_python="${APP_PYTHON:-/home/cinemata/venv/bin/python}"
+  [[ -x "$app_python" ]] \
+    || fail "cannot read the Redis URL for the exporters without the Python of the application at ${app_python}"
+  REDIS_URL="$1" "$app_python" -c '
+import os
+from redis.connection import parse_url
+print(parse_url(os.environ["REDIS_URL"]).get("db", 0), end="")' 2>/dev/null \
+    || fail "cannot read the database of the Redis URL for the exporters; write it as redis://127.0.0.1:6379/2"
 }
 
 # The exporters read the Celery queues, so they follow the broker that the application uses. Exporters on another
@@ -378,8 +378,10 @@ follow_application_broker() {
     local app_env="${APP_ENV_FILE:-/etc/cinematacms/app.env}"
     local remedy="set REDIS_URL in the observability environment file to the Redis database that holds the Celery queues"
     [[ -r "$app_env" ]] || fail "cannot read ${app_env} to find the Celery broker; ${remedy}"
-    # shellcheck source=/dev/null
-    REDIS_URL="$(unset CELERY_BROKER_URL; source "$app_env"; printf '%s' "${CELERY_BROKER_URL:-}")"
+    # deploy/render-app-env.py writes this file for a shell, and restart_script.sh loads it the same way. A shell of
+    # its own stops at the first line that fails; a subshell of this script would not, left of the "||".
+    REDIS_URL="$(bash -c 'set -e; unset CELERY_BROKER_URL; . "$1"; printf "%s" "${CELERY_BROKER_URL:-}"' bash "$app_env")" \
+      || fail "a shell cannot load ${app_env}, so its Celery broker is unknown; correct the file or ${remedy}"
     [[ -n "$REDIS_URL" ]] || fail "${app_env} names no CELERY_BROKER_URL; ${remedy}"
   fi
   # celery_queue_keys reads the number inside a command substitution, which would hide a refusal.

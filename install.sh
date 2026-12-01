@@ -135,25 +135,68 @@ refuse_installed_host() {
     done
 }
 
-# A cache clear flushes the cache's whole Redis database, so a new server keeps the Celery queues in another one.
-choose_broker_database() {
-    [ -z "${CELERY_BROKER_URL:-}" ] || return 0
-    if [ -n "${REDIS_LOCATION:-}" ]; then
-        fail "REDIS_LOCATION is set without CELERY_BROKER_URL; set CELERY_BROKER_URL to another Redis database than the cache's"
-    fi
-    # deploy/render-app-env.py puts the cache of a new server in database 1.
-    export CELERY_BROKER_URL="redis://127.0.0.1:6379/2"
+# Management commands of the installer run with the settings and keys that the services read from this file.
+render_and_load_app_env() {
+    local app_env="$1"
+    python3 deploy/render-app-env.py --output "$app_env" --domain "$FRONTEND_DOMAIN" --otel-enabled false
+    set -a
+    # shellcheck source=/dev/null
+    . "$app_env"
+    set +a
 }
 
-# The application's own check compares the two URLs as redis-py and Celery read them.
+# Print the URL of the Redis database after the cache's, on the same server. Only a plain redis:// cache URL has a
+# broker URL that Kombu reads as redis-py reads the cache URL, so any other form fails.
+broker_url_beside_cache() {
+    python - <<'PY'
+import os
+import sys
+from urllib.parse import urlsplit
+
+from redis.connection import parse_url
+
+DATABASES_OF_A_DEFAULT_REDIS = 16
+cache_url = os.environ["REDIS_LOCATION"]
+cache = urlsplit(cache_url)
+if cache.scheme != "redis" or cache.query or cache.fragment:
+    sys.exit(1)
+broker_database = (parse_url(cache_url).get("db", 0) + 1) % DATABASES_OF_A_DEFAULT_REDIS
+print(cache._replace(path=f"/{broker_database}").geturl())
+PY
+}
+
+# A cache clear flushes the cache's whole Redis database, so a new server keeps the Celery queues in another one.
+give_broker_a_database_of_its_own() {
+    local app_env="$1"
+    [ -z "${CELERY_BROKER_URL:-}" ] || return 0
+    if ! CELERY_BROKER_URL="$(broker_url_beside_cache)"; then
+        # refuse_installed_host takes this file for a finished installation, so a corrected run needs it gone.
+        rm -f "$app_env"
+        fail "cannot derive a Celery broker URL from the cache URL in REDIS_LOCATION; set CELERY_BROKER_URL to another Redis database than the cache's and run the installer again"
+    fi
+    export CELERY_BROKER_URL
+    render_and_load_app_env "$app_env"
+}
+
+# The application's own check compares the two URLs as the cache client and Celery read them. It runs with the
+# settings of the runtime environment file alone, because the services get no setting from the installer's shell.
 require_broker_database_apart_from_cache() {
     local app_env="$1"
-    if python manage.py check --tag celery_broker --fail-level WARNING; then
+    local report
+    if report="$(env -i PATH="$PATH" bash -c \
+        'set -ea; . "$1"; set +a; exec python manage.py check --tag celery_broker --fail-level WARNING' \
+        bash "$app_env" 2>&1)"; then
         return 0
     fi
+    echo "$report" >&2
     # refuse_installed_host takes this file for a finished installation, so a corrected run needs it gone.
     rm -f "$app_env"
-    fail "the Celery broker must not use the cache's Redis database; set CELERY_BROKER_URL to another database and run the installer again"
+    case "$report" in
+        *cms.W001*)
+            fail "the Celery broker must not use the cache's Redis database; set CELERY_BROKER_URL to another database and run the installer again"
+            ;;
+    esac
+    fail "the check of the Celery broker database did not run, so the error above is not about the broker; correct it and run the installer again"
 }
 
 ensure_services_ready() {
@@ -408,7 +451,6 @@ if [ "$SCRIPT_DIR" != "$EXPECTED_DIR" ]; then
 fi
 
 refuse_installed_host
-choose_broker_database
 
 if [ "$NON_INTERACTIVE" = false ]; then
     while true; do
@@ -501,17 +543,14 @@ cd ../cinematacms || exit 1
 CURRENT_STEP="runtime environment creation"
 export CINEMATACMS_APP_PORTAL_NAME="$PORTAL_NAME"
 export CINEMATACMS_APP_FRONTEND_HOST="$FRONTEND_DOMAIN"
-# Management commands below run with the same settings and keys as the services.
 # apply-release-config.sh later sets OTEL_ENABLED from the observability mode.
-python3 deploy/render-app-env.py --output /etc/cinematacms/app.env --domain "$FRONTEND_DOMAIN" --otel-enabled false
-set -a
-# shellcheck source=/dev/null
-. /etc/cinematacms/app.env
-set +a
-require_broker_database_apart_from_cache /etc/cinematacms/app.env
+render_and_load_app_env /etc/cinematacms/app.env
+give_broker_a_database_of_its_own /etc/cinematacms/app.env
 
+# The application opens its log file when it starts, so the directory comes before the first management command.
 mkdir -p logs
 mkdir -p pids
+require_broker_database_apart_from_cache /etc/cinematacms/app.env
 
 # Build frontend if Node.js is available
 CURRENT_STEP="frontend build"

@@ -7,7 +7,7 @@ from django.core.checks import Warning as CheckWarning
 from django.core.checks import register
 from prometheus_client import multiprocess
 
-from cms.broker_database import redis_database
+from cms.broker_database import broker_database, cache_databases
 from cms.error_tracking import configure_error_tracking
 from cms.observability import configure_celery_worker_process
 
@@ -35,32 +35,24 @@ def broker_urls() -> set[str]:
     return urls
 
 
-def cache_urls() -> set[str]:
-    urls = set()
-    for cache in settings.CACHES.values():
-        location = cache.get("LOCATION") or ()
-        urls.update([location] if isinstance(location, str) else location)
-    return urls
-
-
 @register(BROKER_DATABASE_CHECK_TAG)
 def broker_database_is_not_a_cache_database(app_configs, **kwargs):
     """Warn when a cache clear, which flushes the cache's whole Redis database, would delete the queued tasks."""
     if app.conf.task_always_eager:
         return []
-    cache_databases = {redis_database(url) for url in cache_urls()} - {None}
-    shared = sorted({redis_database(url) for url in broker_urls()} & cache_databases)
+    broker_databases = {broker_database(url) for url in broker_urls()}
     return [
         CheckWarning(
             f"The Celery broker and the cache share Redis database {database.number} of {database.server}, "
             "so a cache clear deletes the queued tasks.",
             hint=(
                 "Give the broker a Redis database of its own with CELERY_BROKER_URL. On a server that already "
-                'queues tasks, follow "Celery broker database" in deploy/README.md, which moves the queued tasks.'
+                'queues tasks, follow "Celery broker database" in deploy/README.md, which lets the queued tasks '
+                "run before the broker changes."
             ),
             id="cms.W001",
         )
-        for database in shared
+        for database in sorted(broker_databases & cache_databases(settings.CACHES))
     ]
 
 
