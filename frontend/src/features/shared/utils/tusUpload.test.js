@@ -179,6 +179,21 @@ describe('createTusUploader', () => {
 		expect([...uploadIds][0]).toBe(uploader.getUuid(0));
 	});
 
+	it('names the page account, percent-encoded, on every request', async () => {
+		const { server, uploader, fetchImpl, settled } = setup({ account: 'zoë' });
+
+		uploader.addFiles([makeFile()]);
+		await settled(UPLOAD_STATUS.COMPLETE);
+
+		expect(server.requests.map((request) => request.headers['X-Upload-Account'])).toEqual([
+			'zo%C3%AB',
+			'zo%C3%AB',
+			'zo%C3%AB',
+			'zo%C3%AB',
+		]);
+		expect(fetchImpl.mock.calls[0][1].headers['X-Upload-Account']).toBe('zo%C3%AB');
+	});
+
 	describe('upload id header', () => {
 		const SERVER_ID = '11111111-2222-4333-8444-555555555555';
 		const idsOf = (requests) => requests.map((request) => request.headers['X-Upload-Id']);
@@ -436,6 +451,60 @@ describe('createTusUploader', () => {
 			expect(server.uploads.size).toBe(1);
 		});
 
+		it('waits for the page account while another account is signed in, then continues the same upload', async () => {
+			const OTHER_ACCOUNT_MESSAGE =
+				'You are signed in to another account. Sign in again as owner in another tab, then continue this upload.';
+			const { server, uploader, events, statuses, settled, storedText } = setup({ account: 'owner' });
+			let signedInAs = 'owner';
+			let switched = false;
+			server.intercept = (request) => {
+				if (!switched && request.method === 'PATCH' && request.headers['Upload-Offset'] === '10') {
+					switched = true;
+					signedInAs = 'other';
+				}
+				return signedInAs === 'owner'
+					? null
+					: { status: 401, headers: { 'X-Upload-Sign-In': 'other-account' } };
+			};
+
+			uploader.addFiles([makeFile()]);
+			await settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+			expect(statuses.at(-1)).toEqual([0, UPLOAD_STATUS.AWAITING_SIGN_IN, OTHER_ACCOUNT_MESSAGE]);
+
+			statuses.length = 0;
+			expect(uploader.continueUpload(0)).toBe(true);
+			await settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+			expect(statuses.at(-1)).toEqual([0, UPLOAD_STATUS.AWAITING_SIGN_IN, OTHER_ACCOUNT_MESSAGE]);
+
+			signedInAs = 'owner';
+			statuses.length = 0;
+			expect(uploader.continueUpload(0)).toBe(true);
+			await settled(UPLOAD_STATUS.COMPLETE);
+
+			expect(storedText()).toEqual([CONTENT]);
+			expect(server.requests.filter((request) => request.method === 'POST')).toHaveLength(1);
+			expect(events.filter(([name]) => name === 'error')).toEqual([]);
+		});
+
+		it('shows an upload that expired during the sign-in wait as expired, and starts nothing by itself', async () => {
+			const { server, uploader, statuses, settled } = setup();
+			let signedIn = true;
+			server.intercept = (request) => {
+				if (request.method === 'PATCH' && request.headers['Upload-Offset'] === '10') signedIn = false;
+				return signedIn ? null : { status: 401 };
+			};
+			uploader.addFiles([makeFile()]);
+			await settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+
+			server.intercept = (request) => (request.method === 'HEAD' ? { status: 410 } : null);
+			statuses.length = 0;
+			expect(uploader.continueUpload(0)).toBe(true);
+			await settled(UPLOAD_STATUS.EXPIRED);
+
+			expect(statuses.at(-1)).toEqual([0, UPLOAD_STATUS.EXPIRED, EXPIRED_MESSAGE]);
+			expect(server.requests.filter((request) => request.method === 'POST')).toHaveLength(1);
+		});
+
 		it('never starts a second upload when the server refuses the offset check', async () => {
 			const { server, uploader, statuses, settled } = setup();
 			let gone = false;
@@ -616,6 +685,114 @@ describe('createTusUploader', () => {
 		});
 	});
 
+	describe('a file the browser can no longer read', () => {
+		const FILE_NEEDED_MESSAGE = 'The browser can no longer read this file. Select it again to continue the upload.';
+
+		// Like a file moved or deleted on disk: the page keeps the File, and reading it fails.
+		function loseAccess(file) {
+			const gone = () => Promise.reject(new DOMException('The file is gone.', 'NotFoundError'));
+			file.slice = () => ({ size: 0, arrayBuffer: gone, text: gone });
+			return file;
+		}
+
+		function waitForSignInAfterFirstChunk(context) {
+			let signedIn = true;
+			context.server.intercept = (request) => {
+				if (request.method === 'PATCH' && request.headers['Upload-Offset'] === '10') signedIn = false;
+				return signedIn ? null : { status: 401 };
+			};
+			const file = makeFile();
+			context.uploader.addFiles([file]);
+			return {
+				file,
+				signIn: () => {
+					context.server.intercept = () => null;
+				},
+			};
+		}
+
+		it('asks for the file again when it cannot be read after a sign-in, and keeps the stored part', async () => {
+			const context = setup();
+			const { file, signIn } = waitForSignInAfterFirstChunk(context);
+			await context.settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+			const requestsBefore = context.server.requests.length;
+
+			loseAccess(file);
+			signIn();
+			context.statuses.length = 0;
+			expect(context.uploader.continueUpload(0)).toBe(true);
+			await context.settled(UPLOAD_STATUS.FILE_NEEDED);
+
+			expect(context.statuses.at(-1)).toEqual([0, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE]);
+			expect(context.server.requests).toHaveLength(requestsBefore);
+			expect(context.storedText()).toEqual([CONTENT.slice(0, 10)]);
+			expect(context.events.filter(([name]) => name === 'error')).toEqual([]);
+		});
+
+		async function waitForFileAfterSignIn() {
+			const context = setup();
+			const { file, signIn } = waitForSignInAfterFirstChunk(context);
+			await context.settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+			loseAccess(file);
+			signIn();
+			context.uploader.continueUpload(0);
+			await context.settled(UPLOAD_STATUS.FILE_NEEDED);
+			context.statuses.length = 0;
+			return context;
+		}
+
+		it('continues the same upload from the stored part when the same file is selected again', async () => {
+			const context = await waitForFileAfterSignIn();
+
+			expect(context.uploader.selectFileAgain(0, makeFile())).toBe(true);
+			await context.settled(UPLOAD_STATUS.COMPLETE);
+
+			expect(context.storedText()).toEqual([CONTENT]);
+			expect(context.server.requests.filter((request) => request.method === 'POST')).toHaveLength(1);
+			expect(context.patches().map((request) => request.headers['Upload-Offset'])).toEqual([
+				'0',
+				'10',
+				'10',
+				'20',
+			]);
+			expect(context.events.at(-1)).toEqual(['complete', 0, { media_url: MEDIA_URL }]);
+		});
+
+		it('refuses another file with the same name and size, so its bytes never join the stored part', async () => {
+			const context = await waitForFileAfterSignIn();
+			const requestsBefore = context.server.requests.length;
+
+			expect(context.uploader.selectFileAgain(0, makeFile(CONTENT.toUpperCase()))).toBe(true);
+			await vi.waitFor(() => expect(context.statuses.at(-1)?.[1]).toBe(UPLOAD_STATUS.FILE_NEEDED));
+
+			expect(context.statuses.at(-1)).toEqual([
+				0,
+				UPLOAD_STATUS.FILE_NEEDED,
+				'This is not the file the upload started with. Select clip.mp4 again to continue the upload.',
+			]);
+			expect(context.server.requests).toHaveLength(requestsBefore);
+			expect(context.storedText()).toEqual([CONTENT.slice(0, 10)]);
+		});
+
+		it('asks for the file again when it becomes unreadable during the transfer', async () => {
+			const { server, uploader, statuses, events, settled, storedText } = setup();
+			const file = makeFile();
+			server.intercept = (request) => {
+				// The chunk at 10 is already read; the next one is not.
+				if (request.method === 'PATCH' && request.headers['Upload-Offset'] === '10') loseAccess(file);
+				return null;
+			};
+
+			uploader.addFiles([file]);
+			await settled(UPLOAD_STATUS.FILE_NEEDED);
+
+			expect(statuses.at(-1)).toEqual([0, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE]);
+			expect(statuses.map(([, status]) => status)).not.toContain(UPLOAD_STATUS.FAILED);
+			expect(events.filter(([name]) => name === 'error')).toEqual([]);
+			expect(storedText()).toEqual([CONTENT.slice(0, 20)]);
+		});
+	});
+
 	describe('progress of an upload that stops', () => {
 		it('shows the bytes the server holds when the last chunk is refused for a sign-in', async () => {
 			const { server, uploader, progress, settled, storedText } = setup();
@@ -745,6 +922,26 @@ describe('createTusUploader', () => {
 
 			expect(context.server.requests.map((request) => request.method)).toEqual(['HEAD', 'PATCH', 'PATCH']);
 			expect(context.storedText()).toEqual([CONTENT]);
+		});
+
+		it('waits for the page account when the lookup finds another account signed in', async () => {
+			const context = setup({ account: 'owner' });
+			context.fetchImpl.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				headers: new Headers({ 'X-Upload-Sign-In': 'other-account' }),
+				json: async () => ({}),
+			});
+
+			context.uploader.addFiles([makeFile()]);
+			await context.settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+
+			expect(context.statuses.at(-1)).toEqual([
+				0,
+				UPLOAD_STATUS.AWAITING_SIGN_IN,
+				'You are signed in to another account. Sign in again as owner in another tab, then continue this upload.',
+			]);
+			expect(context.server.requests).toEqual([]);
 		});
 	});
 
