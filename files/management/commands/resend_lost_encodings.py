@@ -1,0 +1,146 @@
+"""Resend the dispatched encodes whose message a deliberate broker purge removed."""
+
+import base64
+import json
+
+from django.core.management.base import BaseCommand, CommandError
+
+from cms import celery_app
+from cms.redis_telemetry import BrokerSnapshotTooLarge, observability_redis
+from files.models import Encoding, encode_priority
+from files.tasks import encode_media
+
+# Every worker is stopped, so the queue holds only what the web processes sent since the purge
+BROKER_MESSAGES_READ = 10000
+WORKER_PING_TIMEOUT_SECONDS = 2
+ENCODING_ID_ARG = 2
+
+
+class Command(BaseCommand):
+    help = (
+        "With every Celery worker stopped after a broker purge, list or resend the dispatched encodes "
+        "that have no message at the broker"
+    )
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--workers-stopped",
+            action="store_true",
+            help=(
+                "Confirm that you stopped every Celery worker on every host. The command pings the workers "
+                "too, but a busy or unreachable worker does not answer, so the ping cannot confirm it."
+            ),
+        )
+        parser.add_argument(
+            "--resend",
+            action="store_true",
+            help="Resend the lost encodes. Without this flag the command is a dry run.",
+        )
+
+    def handle(self, *args, **options):
+        if not options["workers_stopped"]:
+            raise CommandError(
+                "Stop every Celery worker on every host, then pass --workers-stopped to confirm it. "
+                "A running worker makes this command list encodes that are not lost."
+            )
+        # A worker that is busy or cut off from the broker does not answer, so silence proves nothing
+        answering = celery_app.control.ping(timeout=WORKER_PING_TIMEOUT_SECONDS)
+        if answering:
+            names = sorted(name for reply in answering for name in reply)
+            raise CommandError(f"Stop every Celery worker first; these still answer: {', '.join(names)}")
+
+        # Rows are read before the broker: a dispatch records its task id before it publishes,
+        # so a message published after the broker read belongs to a row this command already saw.
+        dispatched = list(
+            Encoding.objects.filter(status="pending", task_dispatched=True)
+            .select_related("media", "profile")
+            .order_by("add_date")
+        )
+        queued_task_ids, queued_encoding_ids = _queued_encode_messages()
+        # A row dispatched before dispatch recorded task ids can only be matched by the row id its message carries
+        lost = [
+            encoding
+            for encoding in dispatched
+            if (encoding.task_id not in queued_task_ids if encoding.task_id else encoding.id not in queued_encoding_ids)
+        ]
+        # A resent encode runs with force, which deletes the other rows of its profile, so a lost encode
+        # whose profile already plays is dropped instead of sent
+        profiles_that_play = set(
+            Encoding.objects.filter(
+                status="success", chunk=False, media_id__in={encoding.media_id for encoding in lost}
+            ).values_list("media_id", "profile_id")
+        )
+        superseded = [
+            encoding
+            for encoding in lost
+            if not encoding.chunk and (encoding.media_id, encoding.profile_id) in profiles_that_play
+        ]
+        to_resend = [encoding for encoding in lost if encoding not in superseded]
+
+        if not options["resend"]:
+            for encoding in superseded:
+                self.stdout.write(
+                    f"encoding={encoding.id} media={encoding.media.friendly_token} action=would_drop "
+                    "reason=rendition_plays result=dry_run"
+                )
+            for encoding in to_resend:
+                self.stdout.write(
+                    f"encoding={encoding.id} media={encoding.media.friendly_token} action=would_resend result=dry_run"
+                )
+            self.stdout.write(f"lost={len(lost)} dropped=0 resent=0 deferred=0 mode=dry_run")
+            return
+
+        dropped = 0
+        for encoding in superseded:
+            deleted, _ = Encoding.objects.filter(
+                id=encoding.id, status="pending", task_dispatched=True, task_id=encoding.task_id
+            ).delete()
+            dropped += bool(deleted)
+            self.stdout.write(
+                f"encoding={encoding.id} media={encoding.media.friendly_token} action=drop reason=rendition_plays "
+                f"result={'dropped' if deleted else 'skipped'}"
+            )
+
+        # Lost rows still count toward the rate limits, so every one is released before any is sent
+        released = [
+            encoding
+            for encoding in to_resend
+            if Encoding.objects.filter(
+                id=encoding.id, status="pending", task_dispatched=True, task_id=encoding.task_id
+            ).update(task_dispatched=False, task_id="")
+        ]
+        resent = 0
+        for encoding in released:
+            chunk_kwargs = (
+                {"chunk": True, "chunk_file_path": encoding.chunk_file_path}
+                if encoding.chunk and encoding.chunk_file_path
+                else {}
+            )
+            sent = encoding.media._dispatch_encoding(
+                encoding, encoding.profile, force=True, priority=encode_priority(encoding.profile), **chunk_kwargs
+            )
+            resent += sent
+            result = "resent" if sent else "deferred"
+            self.stdout.write(
+                f"encoding={encoding.id} media={encoding.media.friendly_token} action=resend result={result}"
+            )
+        self.stdout.write(
+            f"lost={len(lost)} dropped={dropped} resent={resent} deferred={len(released) - resent} mode=resend"
+        )
+
+
+def _queued_encode_messages():
+    """Return the task ids and encoding ids of the encode_media messages queued or delivered but unacknowledged."""
+    try:
+        payloads = observability_redis.unacknowledged_messages(encode_media.queue, BROKER_MESSAGES_READ)
+    except BrokerSnapshotTooLarge as error:
+        raise CommandError(str(error)) from error
+    task_ids = set()
+    encoding_ids = set()
+    for payload in payloads:
+        if payload["headers"].get("task") != encode_media.name:
+            continue
+        task_ids.add(payload["headers"]["id"])
+        encode_args = json.loads(base64.b64decode(payload["body"]))[0]
+        encoding_ids.add(encode_args[ENCODING_ID_ARG])
+    return task_ids, encoding_ids

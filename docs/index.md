@@ -42,6 +42,7 @@ rules. The wiki helps contributors find those sources.
 - [📊 User Roles Permission Matrix](admin-guides/cinematacms-roles-permission-matrix.md)
 - [🗣️ Language Setup and Configuration](admin-guides/languages.md)
 - [Encoding chunk cleanup](admin-guides/encoding-chunk-cleanup.md)
+- [Resend lost encodes after a broker purge](admin-guides/lost-encode-resend.md)
 - [🚩 Feature Flags Management](features/feature_flags.md)
 
 ## 🎨 Customization

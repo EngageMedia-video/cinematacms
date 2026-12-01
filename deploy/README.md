@@ -279,6 +279,151 @@ the `sudo` `PATH` holds an old Node.js. Remove that install before you deploy.
 The deploy runs `npm ci`, which installs from the lockfile and does not rewrite
 it, so the npm that the new Node.js bundles is enough.
 
+### Make the Celery broker durable on an existing server
+
+Celery keeps its queues in the same Redis as the cache. A worker acknowledges an
+encode only after the encode ends, so the message stays in Redis until then.
+When a worker dies during an encode, Redis delivers the message again, at once
+for a dead worker process and after the one-day visibility timeout for a dead
+host. That second delivery does not start the encode: its row is still
+`running`, and no worker can prove that the first one is dead.
+`check_running_states` re-encodes the row once it has been silent for
+`RUNNING_STATE_STALE`. A message that waits in the queue depends on Redis
+keeping it. `install.sh` configures Redis to write every change
+to an append-only file (`appendonly yes`, `appendfsync everysec`) and to refuse
+writes at a memory limit instead of evicting keys (`maxmemory-policy
+noeviction`). A server installed before this change runs the stock Ubuntu Redis,
+which loses up to its last snapshot interval of queued tasks on a restart.
+
+Run these steps on each existing server. They are safe to run again: each
+command sets a value, and the include line is added only once. Turn on the
+append-only file while Redis runs, before you change the configuration file and
+before any restart. When Redis starts with `appendonly yes` and no append-only
+file, it ignores its snapshot, starts empty, and the queued tasks are gone.
+
+```bash
+redis-cli CONFIG GET maxmemory
+redis-cli CONFIG SET appendonly yes
+redis-cli INFO persistence |
+  grep -E '^(aof_enabled|aof_rewrite_in_progress|aof_rewrite_scheduled|aof_last_bgrewrite_status):'
+```
+
+`CONFIG SET` must answer `OK`. Repeat the last command until it shows all four
+of `aof_enabled:1`, `aof_rewrite_in_progress:0`, `aof_rewrite_scheduled:0` and
+`aof_last_bgrewrite_status:ok`. Do not continue before that. While a snapshot
+save runs, Redis only schedules the rewrite, and `aof_rewrite_in_progress`
+shows `0` before the file holds the queue. If the status is `err`, read the
+Redis log, fix the cause, and run `CONFIG SET appendonly yes` again.
+
+A `maxmemory` of `0` means no limit, and the stock Ubuntu Redis sets none. With
+a limit set, `noeviction` makes Redis reject cache and queue writes once it
+reaches the limit, where the earlier policy evicted keys instead. Raise or
+remove the limit if the server runs near it. Then set the remaining options and
+keep all three in the configuration file:
+
+```bash
+redis-cli CONFIG SET appendfsync everysec
+redis-cli CONFIG SET maxmemory-policy noeviction
+printf '%s\n' "appendonly yes" "appendfsync everysec" "maxmemory-policy noeviction" |
+  sudo tee /etc/redis/cinematacms-durability.conf
+sudo grep -qxF 'include /etc/redis/cinematacms-durability.conf' /etc/redis/redis.conf
+echo "include line: $?"
+```
+
+The last command prints the result of the search. `0` means the include line
+is already there. `1` means it is missing, so add it:
+
+```bash
+echo 'include /etc/redis/cinematacms-durability.conf' | sudo tee -a /etc/redis/redis.conf
+```
+
+Any other number means `grep` could not read the file. Stop and fix that first,
+because a line added now could be a second copy. Then restart Redis:
+
+```bash
+sudo systemctl restart redis-server
+redis-cli CONFIG GET appendonly
+redis-cli CONFIG GET maxmemory-policy
+```
+
+The restart loads the append-only file, so the queued tasks remain. A running
+encode keeps running while its worker reconnects. Add the
+connection options of the server's `REDIS_LOCATION` to `redis-cli` when Redis
+does not listen on its default local port.
+
+### Stop the old workers before the new ones start
+
+Run this once, on the deploy that brings in the durable broker. A worker of the
+earlier release acknowledges an encode when it starts it, and it does not check
+which delivery owns the row. While such a worker and a new worker read the same
+queue, the two can run one encode twice. Stop every worker of the earlier
+release, on every host, and let it finish or give up its task before a worker
+of the new release starts:
+
+```bash
+sudo systemctl stop celery_long celery_short celery_whisper celery_email
+```
+
+Then count the deliveries that no worker acknowledged, with the settings and the
+Python of the deployed application:
+
+```bash
+sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
+cd /home/cinemata/cinematacms
+runuser -u www-data -- /home/cinemata/venv/bin/python manage.py shell -v 0 -c "
+from cms import celery_app
+with celery_app.connection_for_write() as connection:
+    channel = connection.default_channel
+    print(channel.client.hlen(channel.unacked_key))
+"'
+```
+
+Deploy the release when the count is `0`, and let the deploy start the workers.
+The queued messages stay in Redis and the new workers take them. A count above
+`0` with every worker stopped means a worker crashed while it held messages.
+[Return the deliveries of a crashed worker](#return-the-deliveries-of-a-crashed-worker),
+then count again.
+
+### Return the deliveries of a crashed worker
+
+Redis keeps each message that a worker took and did not acknowledge in the
+`unacked` hash of the broker database. A worker that stops cleanly puts its
+messages back on their queues. A worker that crashed leaves them in the hash,
+and a running worker puts them back only after the one-day visibility timeout.
+With every worker stopped, nothing puts them back.
+
+The hash holds the deliveries of every queue, not only the encodes on
+`long_tasks`. A count above `0` can therefore come from an email, a
+transcription or a short task.
+
+Run this only while every worker on every host is stopped. A running worker
+still owns its deliveries, and a second worker would run the same task again.
+The command puts every delivery in the hash back on its queue:
+
+```bash
+sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
+cd /home/cinemata/cinematacms
+runuser -u www-data -- /home/cinemata/venv/bin/python manage.py shell -v 0 -c "
+from cms import celery_app
+with celery_app.connection_for_write() as connection:
+    channel = connection.default_channel
+    for tag in channel.client.hkeys(channel.unacked_key):
+        channel.qos.restore_by_tag(tag)
+"'
+```
+
+An encode that a crashed worker had started has a `running` row. Its returned
+message does not start the encode again, and `check_running_states` re-encodes
+the row once it has been silent for `RUNNING_STATE_STALE`.
+
+### Resend encodes after a broker purge
+
+A purge of the Celery queues removes the messages of encodes that were waiting.
+Their rows stay pending and dispatched, so nothing sends them again. Follow
+[Resend lost encodes after a broker purge](../docs/admin-guides/lost-encode-resend.md)
+after every deliberate purge, and after a power loss or a killed Redis, which
+can drop the messages of its last second.
+
 ## Upgrade a server from Ubuntu 22.04 to 24.04
 
 This procedure moves an existing server to Ubuntu 24.04 with

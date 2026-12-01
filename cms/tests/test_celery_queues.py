@@ -36,3 +36,7 @@ class CeleryQueueContractTests(SimpleTestCase):
             if declared:
                 with self.subTest(task=name):
                     self.assertIn(declared, consumed_queues())
+
+    def test_broker_keeps_the_key_names_the_queue_reader_assumes(self):
+        renaming_options = {"global_keyprefix", "unacked_key", "sep", "priority_steps"}
+        self.assertEqual(renaming_options & set(app.conf.broker_transport_options), set())

@@ -288,20 +288,133 @@ def chunkize_media(self, friendly_token, profiles, force=True):
     return True
 
 
+def _claim_encoding(encoding_id, task_id, retries):
+    """Mark the row running for this delivery and return it, or None when the row is gone or another delivery owns it.
+
+    Each dispatch records the id of the task it sends, so only that message starts the row. Once the
+    row runs, the same id carries on only as the task's own retry, which counts more retries than the
+    row records and is sent after the FFmpeg of the earlier attempt stopped. Every other copy of the
+    message leaves the row alone, a broker redelivery included: nothing outside the first worker can
+    prove that it is dead, so the row of a dead worker stays running until check_running_states
+    replaces it. A dispatched pending row with no task id was sent before dispatch recorded ids.
+
+    A queue wait can outlast RUNNING_STATE_STALE, so the claim restarts the heartbeat that
+    check_running_states reads. A rate-limited dispatch can mark a row deferred after the
+    drain sent it, so the claim also makes the running row count toward the rate limits.
+    """
+    claimable = Q(status="pending", task_dispatched=True, task_id="")
+    if task_id:
+        claimable |= Q(status="pending", task_id=task_id)
+        claimable |= Q(status="running", task_id=task_id, retries__lt=retries)
+    owner = {"task_id": task_id or "", "retries": retries}
+    claimed = Encoding.objects.filter(claimable, id=encoding_id).update(
+        status="running", task_dispatched=True, worker="localhost", update_date=timezone.now(), **owner
+    )
+    if not claimed:
+        return None
+    try:
+        return Encoding.objects.get(id=encoding_id, status="running", **owner)
+    except Encoding.DoesNotExist:
+        return None
+
+
+def _write_if_owned(encoding, *fields, held_status="running"):
+    """Write these fields of the row if the delivery that claimed it still owns it, and return whether it did.
+
+    The delivery owns the row while the row records the task id and the retry count of its claim in
+    the status the delivery last wrote. The write restarts the heartbeat that check_running_states
+    reads. It sends no post_save signal.
+    """
+    values = {field: getattr(encoding, field) for field in fields}
+    return bool(
+        Encoding.objects.filter(
+            id=encoding.id, status=held_status, task_id=encoding.task_id, retries=encoding.retries
+        ).update(update_date=timezone.now(), **values)
+    )
+
+
+def _heartbeat_if_owned(encoding, *fields):
+    """Write the heartbeat and return whether this delivery still owns the row.
+
+    A write that fails says nothing about the owner, so the encode carries on.
+    """
+    try:
+        return _write_if_owned(encoding, *fields)
+    except django.db.Error:
+        logger.warning("Failed to save the heartbeat of encoding %s", encoding.id, exc_info=True)
+        return True
+
+
+def _finish_if_owned(encoding, *fields, held_status="running"):
+    """Write the final state of the row if this delivery still owns it, and return whether it did.
+
+    The conditional write ends the ownership, and nothing claims a finished row. The save that
+    follows repeats the write for the post_save receivers, and cannot insert a row deleted in between.
+    """
+    if not _write_if_owned(encoding, *fields, held_status=held_status):
+        _log_lost_ownership(encoding)
+        return False
+    encoding.save(update_fields=list(fields))
+    return True
+
+
+def _publish_output_if_owned(encoding, output, name, *fields):
+    """Store the verified output as the rendition of the profile if this delivery still owns the row.
+
+    Output that is not published is removed, because no row points at it.
+    """
+    encoding.media_file.save(content=output, name=name, save=False)
+    encoding.status = "success"
+    published = False
+    try:
+        published = _write_if_owned(encoding, "status", "media_file", *fields)
+    finally:
+        if not published:
+            encoding.media_file.delete(save=False)
+            encoding.media_file = ""
+            encoding.status = "running"
+    if not published:
+        _log_lost_ownership(encoding)
+        return False
+    encoding.save(update_fields=["status", "media_file", "filename", "size", *fields])
+    return True
+
+
+def _log_lost_ownership(encoding):
+    logger.info(
+        "encoding=%s task=%s retries=%s operation=write result=skipped reason=row_not_owned",
+        encoding.id,
+        encoding.task_id,
+        encoding.retries,
+    )
+
+
 class EncodingTask(Task):
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         # mainly used to run some post failure steps
         # we get here if a task is revoked
         try:
             if hasattr(self, "encoding"):
-                self.encoding.status = "fail"
-                self.encoding.save(update_fields=["status"])
-                kill_ffmpeg_process(self.encoding.temp_file)
-                if hasattr(self.encoding, "media"):
-                    self.encoding.media.post_encode_actions()
+                self._fail_encoding(self.encoding)
         except Exception as e:
             logger.error(f"Error in EncodingTask.on_failure for task {task_id}: {e}")
         return False
+
+    @staticmethod
+    def _fail_encoding(encoding):
+        kill_ffmpeg_process(encoding.temp_file)
+        # The instance holds what the task meant to write, so the stored row says whether it published
+        published = Encoding.objects.filter(
+            id=encoding.id, status="success", task_id=encoding.task_id, retries=encoding.retries
+        ).exists()
+        if published and not encoding.chunk:
+            # The rendition is stored, so it stays; only the steps after its save failed
+            encoding.media.post_encode_actions()
+            return
+        # A published chunk fails here when its merge failed, which fails the group
+        encoding.status = "fail"
+        if _finish_if_owned(encoding, "status", held_status="success" if published else "running"):
+            encoding.media.post_encode_actions()
 
 
 @task(
@@ -310,6 +423,8 @@ class EncodingTask(Task):
     bind=True,
     queue="long_tasks",
     soft_time_limit=settings.CELERY_SOFT_TIME_LIMIT,
+    acks_late=True,
+    reject_on_worker_lost=True,
 )
 def encode_media(
     self,
@@ -322,6 +437,8 @@ def encode_media(
     chunk_file_path="",
 ):
     logger.info(f"Encode Media started, friendly token {friendly_token}, profile id {profile_id}, force {force}")
+    # Celery reuses the task object, and on_failure fails the row it still holds from an earlier encode
+    vars(self).pop("encoding", None)
 
     # Track queue wait time for monitoring
     enqueued_at = (self.request.headers or {}).get("enqueued_at")
@@ -344,6 +461,7 @@ def encode_media(
 
     # TODO: if called as function, not as task, what is the value for this?
     task_id = self.request.id or None
+    redelivered = bool((self.request.delivery_info or {}).get("redelivered"))
     try:
         media = Media.objects.get(friendly_token=friendly_token)
         profile = EncodeProfile.objects.get(id=profile_id)
@@ -364,6 +482,20 @@ def encode_media(
         logger.error(f"Encoding {encoding_id} failed: {reason}")
         record_encoding_outcome(False)
 
+    # Only the delivery that owns the row may change it or its siblings
+    encoding = _claim_encoding(encoding_id, task_id, self.request.retries)
+    if encoding is None:
+        logger.info(
+            "encoding=%s task=%s retries=%s redelivered=%s operation=claim result=skipped reason=gone_or_not_owned",
+            encoding_id,
+            task_id,
+            self.request.retries,
+            redelivered,
+        )
+        return False
+    # on_failure fails the claimed row when anything below raises
+    self.encoding = encoding
+
     # break logic with chunk True/False
     if chunk:
         # TODO: in case a video is chunkized and this enters here many times
@@ -376,37 +508,18 @@ def encode_media(
             Encoding.objects.filter(id=encoding_id).delete()
             record_encoding_failure("duplicate chunk encoding")
             return False
-        else:
-            try:
-                encoding = Encoding.objects.get(id=encoding_id)
-                encoding.status = "running"
-                Encoding.objects.filter(
-                    media=media,
-                    profile=profile,
-                    chunk=True,
-                    chunk_file_path=chunk_file_path,
-                ).exclude(id=encoding_id).delete()
-            except Encoding.DoesNotExist:
-                logger.info("Chunk encoding %s no longer exists; skipping task", encoding_id)
-                return False
+        Encoding.objects.filter(
+            media=media,
+            profile=profile,
+            chunk=True,
+            chunk_file_path=chunk_file_path,
+        ).exclude(id=encoding_id).delete()
     else:
         if Encoding.objects.filter(media=media, profile=profile).count() > 1 and force is False:
             Encoding.objects.filter(id=encoding_id).delete()
             record_encoding_failure("duplicate encoding")
             return False
-        else:
-            try:
-                encoding = Encoding.objects.get(id=encoding_id)
-                encoding.status = "running"
-                Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id).delete()
-            except Encoding.DoesNotExist:
-                encoding = Encoding(media=media, profile=profile, status="running")
-
-    if task_id:
-        encoding.task_id = task_id
-    encoding.worker = "localhost"
-    encoding.retries = self.request.retries
-    encoding.save()
+        Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id).delete()
 
     if profile.extension == "gif":
         tf = create_temp_file(suffix=".gif")
@@ -435,25 +548,26 @@ def encode_media(
             rm_file(tf)
             raise self.retry(countdown=5, max_retries=1)
         if ret["returncode"] == 0 and os.path.exists(tf) and get_file_type(tf) == "image":
-            with open(tf, "rb") as f:
-                myfile = File(f)
-                encoding.status = "success"
-                encoding.media_file.save(content=myfile, name=tf)
+            try:
+                with open(tf, "rb") as f:
+                    published = _publish_output_if_owned(encoding, File(f), tf)
+            finally:
                 rm_file(tf)
+            if published:
                 record_encoding_outcome(True)
-                return True
+            return published
         rm_file(tf)
         encoding.logs = ret.get("error", "")
         encoding.status = "fail"
-        encoding.save(update_fields=["status", "logs"])
-        record_encoding_failure("preview did not produce an image")
+        if _finish_if_owned(encoding, "status", "logs"):
+            record_encoding_failure("preview did not produce an image")
         return False
     original_media_path = chunk_file_path if chunk else media.media_file.path
 
     if not media.duration:
         encoding.status = "fail"
-        encoding.save(update_fields=["status"])
-        record_encoding_failure("media has no duration")
+        if _finish_if_owned(encoding, "status"):
+            record_encoding_failure("media has no duration")
         return False
 
     with tempfile.TemporaryDirectory(dir=settings.TEMP_DIRECTORY) as temp_dir:
@@ -470,18 +584,16 @@ def encode_media(
         )
         if not ffmpeg_commands:
             encoding.status = "fail"
-            encoding.save(update_fields=["status"])
-            record_encoding_failure("no FFmpeg commands for this profile")
+            if _finish_if_owned(encoding, "status"):
+                record_encoding_failure("no FFmpeg commands for this profile")
             return False
 
         encoding.temp_file = tf
         encoding.commands = str(ffmpeg_commands)
+        if not _write_if_owned(encoding, "temp_file", "commands"):
+            _log_lost_ownership(encoding)
+            return False
 
-        encoding.save(update_fields=["temp_file", "commands", "task_id"])
-
-        # binding these, so they are available on on_failure
-        self.encoding = encoding
-        self.media = media
         # can be one-pass or two-pass
         for ffmpeg_command in ffmpeg_commands:
             ffmpeg_command = [str(s) for s in ffmpeg_command]
@@ -532,11 +644,11 @@ def encode_media(
                                             record_encoding_failure("media deleted during encoding")
                                             return False
                                         encoding.progress = percent
-                                        try:
-                                            encoding.save(update_fields=["progress", "update_date"])
-                                            logger.info(f"Saved {round(percent, 2)}% (iteration {n_times})")
-                                        except Exception as e:
-                                            logger.warning(f"Failed to save encoding progress: {e}")
+                                        if not _heartbeat_if_owned(encoding, "progress"):
+                                            encoding_backend.terminate_process()
+                                            _log_lost_ownership(encoding)
+                                            return False
+                                        logger.info(f"Saved {round(percent, 2)}% (iteration {n_times})")
                             except ValueError, TypeError:
                                 # Could not parse duration, treat as no progress
                                 pass
@@ -547,15 +659,15 @@ def encode_media(
                                     encoding_backend.terminate_process()
                                     record_encoding_failure("media deleted during encoding")
                                     return False
-                                try:
-                                    encoding.save(update_fields=["update_date"])
-                                    logger.info(
-                                        "Processing iteration {}, no duration parsed. Output sample: {}".format(
-                                            n_times, output[:100] if output else "No output"
-                                        )
+                                if not _heartbeat_if_owned(encoding):
+                                    encoding_backend.terminate_process()
+                                    _log_lost_ownership(encoding)
+                                    return False
+                                logger.info(
+                                    "Processing iteration {}, no duration parsed. Output sample: {}".format(
+                                        n_times, output[:100] if output else "No output"
                                     )
-                                except Exception as e:
-                                    logger.warning(f"Failed to save encoding heartbeat: {e}")
+                                )
 
                         # Safety nets
                         if n_times > iteration_limit:
@@ -576,6 +688,8 @@ def encode_media(
                         # ffmpeg error, or ffmpeg was killed
                         raise
             except Exception as e:
+                # A retry claims the row, so the FFmpeg of this attempt must not outlive it
+                encoding_backend.terminate_process()
                 try:
                     # output is empty, fail message is on the exception
                     output = e.message
@@ -592,8 +706,8 @@ def encode_media(
                     if self.request.retries < 1:
                         raise self.retry(exc=e, countdown=5, max_retries=1)
                     encoding.status = "fail"
-                    encoding.save(update_fields=["status", "logs"])
-                    record_encoding_failure("FFmpeg did not finish after its retry")
+                    if _finish_if_owned(encoding, "status", "logs"):
+                        record_encoding_failure("FFmpeg did not finish after its retry")
                     raise self.retry(exc=e, countdown=5, max_retries=1)
 
         encoding.logs = output
@@ -604,29 +718,20 @@ def encode_media(
             record_encoding_failure("media deleted during encoding")
             return False
 
-        success = False
-        encoding.status = "fail"
-        if os.path.exists(tf) and os.path.getsize(tf) != 0:
-            ret = media_file_info(tf)
-            if ret.get("is_video") or ret.get("is_audio"):
-                encoding.status = "success"
-                success = True
+        output_info = media_file_info(tf) if os.path.exists(tf) and os.path.getsize(tf) != 0 else {}
+        if not (output_info.get("is_video") or output_info.get("is_audio")):
+            encoding.status = "fail"
+            if _finish_if_owned(encoding, "status", "logs", "progress"):
+                record_encoding_outcome(False)
+            return False
 
-                with open(tf, "rb") as f:
-                    myfile = File(f)
-                    output_name = f"{get_file_name(original_media_path)}.{profile.extension}"
-                    encoding.media_file.save(content=myfile, name=output_name)
-                encoding.total_run_time = (encoding.update_date - encoding.add_date).seconds
-
-        try:
-            encoding.save(update_fields=["status", "logs", "progress", "total_run_time"])
-        except (Encoding.DoesNotExist, django.db.DatabaseError) as e:
-            logger.warning(
-                f"Failed to save final encoding state for encoding {encoding.id}: {e}. Media may have been deleted."
-            )
-
-        record_encoding_outcome(success)
-        return success
+        encoding.total_run_time = (timezone.now() - encoding.add_date).seconds
+        with open(tf, "rb") as f:
+            output_name = f"{get_file_name(original_media_path)}.{profile.extension}"
+            published = _publish_output_if_owned(encoding, File(f), output_name, "logs", "progress", "total_run_time")
+        if published:
+            record_encoding_outcome(True)
+        return published
 
 
 WHISPER_SKIPPED_MEDIA_GONE = {"outcome": "skipped", "reason_code": "media_not_found"}
@@ -1098,9 +1203,10 @@ def check_running_states():
     """Re-encode profiles whose worker died mid-encode.
 
     A running encode saves update_date as a heartbeat, so a row silent for
-    RUNNING_STATE_STALE belongs to a dead worker. Celery acks early and does not
-    redeliver the task, so without this the row stays 'running' and holds one of
-    its owner's MAX_USER_CONCURRENT_ENCODES slots for good.
+    RUNNING_STATE_STALE belongs to a dead worker. When a whole worker dies, the
+    broker redelivers its message only after the visibility timeout, so without
+    this the row stays 'running' for a day and holds one of its owner's
+    MAX_USER_CONCURRENT_ENCODES slots.
     """
     stale_cutoff = timezone.now() - timedelta(seconds=settings.RUNNING_STATE_STALE)
     stale_pairs = (
@@ -2131,7 +2237,10 @@ def _dispatch_deferred_encodings_inner():
             continue
 
         # Atomically claim the row before dispatching to prevent duplicate dispatch
-        claimed = Encoding.objects.filter(id=encoding.id, task_dispatched=False).update(task_dispatched=True)
+        task_id = str(uuid.uuid4())
+        claimed = Encoding.objects.filter(id=encoding.id, task_dispatched=False).update(
+            task_dispatched=True, task_id=task_id, update_date=timezone.now()
+        )
         if not claimed:
             continue
 
@@ -2144,6 +2253,7 @@ def _dispatch_deferred_encodings_inner():
             encode_media.apply_async(
                 args=[encoding.media.friendly_token, encoding.profile.id, encoding.id, enc_url],
                 kwargs=task_kwargs,
+                task_id=task_id,
                 priority=encode_priority(encoding.profile),
                 headers=inject_trace_headers({"enqueued_at": time.time()}),
             )
@@ -2154,7 +2264,10 @@ def _dispatch_deferred_encodings_inner():
                 encoding.media.friendly_token,
             )
             capture_unexpected_exception(error)
-            Encoding.objects.filter(id=encoding.id).update(task_dispatched=False)
+            # The send can raise after the message left, so only a row this dispatch still owns goes back
+            Encoding.objects.filter(id=encoding.id, status="pending", task_id=task_id).update(
+                task_dispatched=False, task_id=""
+            )
             continue
         dispatched_count += 1
 

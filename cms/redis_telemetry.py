@@ -7,6 +7,7 @@ keeps those keys and values out of metrics, logs, and spans.
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from typing import Any
@@ -208,6 +209,27 @@ class ObservabilityRedisAdapter:
     def queue_depth(self, queue: str) -> int:
         broker = self._broker()
         return sum(int(broker.llen(name)) for name in _priority_list_names(queue))
+
+    def unacknowledged_messages(self, queue: str, limit: int) -> list[dict]:
+        """Return the messages waiting in a queue and those delivered to a worker but not yet acknowledged.
+
+        A delivery moves a message from a queue list to the transport's unacked hash and a restore
+        moves it back, so one transaction reads both. The hash holds the deliveries of every queue.
+        Raises BrokerSnapshotTooLarge when a list or the hash holds more than limit messages.
+        """
+        transaction = self._broker().pipeline(transaction=True)
+        for name in _priority_list_names(queue):
+            transaction.lrange(name, 0, limit)
+        transaction.hvals(RedisChannel.unacked_key)
+        *waiting_by_priority, delivered = transaction.execute()
+        if any(len(messages) > limit for messages in (*waiting_by_priority, delivered)):
+            raise BrokerSnapshotTooLarge(f"{queue} or the unacked hash holds more than {limit} messages")
+        waiting = [json.loads(message) for messages in waiting_by_priority for message in messages]
+        return waiting + [json.loads(delivery)[0] for delivery in delivered]
+
+
+class BrokerSnapshotTooLarge(Exception):
+    pass
 
 
 def _priority_list_names(queue: str) -> list[str]:

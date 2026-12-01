@@ -98,8 +98,8 @@ ENCODE_PRIORITY_LATER = 6
 
 
 def encode_priority(profile):
-    """Queue the resolutions every media needs before the larger ones."""
-    if profile.resolution in settings.MINIMUM_RESOLUTIONS_TO_ENCODE:
+    """Queue the preview and the resolutions every media needs before the larger ones."""
+    if profile.extension == "gif" or profile.resolution in settings.MINIMUM_RESOLUTIONS_TO_ENCODE:
         return ENCODE_PRIORITY_FIRST
     return ENCODE_PRIORITY_LATER
 
@@ -1354,15 +1354,14 @@ class Media(models.Model):
         from . import tasks
 
         if self._is_encoding_rate_limited():
-            encoding.task_dispatched = False
-            encoding.save(update_fields=["task_dispatched"])
             return False
 
         # Atomically claim the row before dispatching
+        task_id = str(uuid.uuid4())
         claimed = Encoding.objects.filter(
             id=encoding.id,
             task_dispatched=False,
-        ).update(task_dispatched=True)
+        ).update(task_dispatched=True, task_id=task_id, update_date=timezone.now())
         if not claimed:
             # Already claimed by another concurrent dispatch
             return False
@@ -1374,6 +1373,7 @@ class Media(models.Model):
             tasks.encode_media.apply_async(
                 args=[self.friendly_token, profile.id, encoding.id, enc_url],
                 kwargs=task_kwargs,
+                task_id=task_id,
                 priority=priority,
                 headers=inject_trace_headers({"enqueued_at": time.time()}),
             )
@@ -1384,7 +1384,10 @@ class Media(models.Model):
                 encoding.id,
             )
             capture_unexpected_exception(error)
-            Encoding.objects.filter(id=encoding.id).update(task_dispatched=False)
+            # The send can raise after the message left, so only a row this dispatch still owns goes back
+            Encoding.objects.filter(id=encoding.id, status="pending", task_id=task_id).update(
+                task_dispatched=False, task_id=""
+            )
             return False
         return True
 
@@ -1401,7 +1404,7 @@ class Media(models.Model):
                 if profile.extension == "gif":
                     encoding = Encoding(media=self, profile=profile, task_dispatched=False)
                     encoding.save()
-                    self._dispatch_encoding(encoding, profile, force, priority=ENCODE_PRIORITY_FIRST)
+                    self._dispatch_encoding(encoding, profile, force, priority=encode_priority(profile))
             chunked_profile_ids = [p.id for p in profiles if p.extension != "gif"]
             if chunked_profile_ids:
                 tasks.chunkize_media.delay(self.friendly_token, chunked_profile_ids, force=force)
@@ -2835,35 +2838,25 @@ def media_storage_usage_save(sender, instance, created, update_fields=None, **kw
     _schedule_storage_usage_refresh_for_media(instance.id)
 
 
-def _revoke_encoding_tasks(media_instance):
-    """Revoke all pending/running Celery encoding tasks for a media instance.
+def _revoke_encoding_tasks(friendly_token, encodings):
+    """Revoke the queued and running Celery encoding tasks of a deleted media.
 
-    Must be called BEFORE the Media is deleted, since CASCADE will
-    remove the Encoding records (and their task_ids) from the database.
+    encodings holds the (task_id, temp_file) of each, read before CASCADE removed the rows.
 
-    Also kills ffmpeg subprocesses directly, because CASCADE may delete
-    Encoding records before the revoke signal reaches the worker, leaving
-    the task_revoked_handler unable to find the temp_file for cleanup.
+    Also kills ffmpeg subprocesses directly, because the Encoding records are
+    gone before the revoke signal reaches the worker, leaving the
+    task_revoked_handler unable to find the temp_file for cleanup.
     """
     from cms import celery_app
 
     from .tasks import kill_ffmpeg_process
 
-    encodings = list(
-        media_instance.encodings.filter(
-            status__in=["pending", "running"],
-            task_id__gt="",
-        ).values_list("task_id", "temp_file")
-    )
-    if not encodings:
-        return
-
     for task_id, temp_file in encodings:
         try:
             celery_app.control.revoke(task_id, terminate=True)
-            logger.info(f"Revoked encoding task {task_id} for media {media_instance.friendly_token}")
+            logger.info(f"Revoked encoding task {task_id} for media {friendly_token}")
         except Exception as e:
-            logger.error(f"Failed to revoke encoding task {task_id} for media {media_instance.friendly_token}: {e}")
+            logger.error(f"Failed to revoke encoding task {task_id} for media {friendly_token}: {e}")
 
         # Kill ffmpeg subprocess directly — don't rely on task_revoked_handler
         # since CASCADE may delete the Encoding before the signal fires
@@ -2882,8 +2875,14 @@ def media_file_pre_delete(sender, instance, **kwargs):
     invalidate_func = get_invalidate_media_path_cache()
     invalidate_func(instance.id)
 
-    # Revoke any active encoding tasks before CASCADE deletes Encoding records
-    _revoke_encoding_tasks(instance)
+    # CASCADE removes the Encoding rows, so their tasks are read now. A delete that rolls back keeps its encodes.
+    active_encodings = list(
+        instance.encodings.filter(status__in=["pending", "running"], task_id__gt="").values_list("task_id", "temp_file")
+    )
+    if active_encodings:
+        transaction.on_commit(
+            partial(_revoke_encoding_tasks, instance.friendly_token, active_encodings), using=kwargs.get("using")
+        )
     instance._chunk_file_paths = list(
         instance.encodings.filter(chunk=True).exclude(chunk_file_path="").values_list("chunk_file_path", flat=True)
     )
