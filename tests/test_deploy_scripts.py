@@ -1836,7 +1836,11 @@ class ApplyReleaseConfigTests(unittest.TestCase):
     def test_a_running_server_keeps_the_broker_its_workers_read(self):
         cases = {
             "no setting anywhere": ("", None, "redis://127.0.0.1:6379/1"),
-            "the cache in app.env": ("REDIS_LOCATION=redis://cache.example:6379/4\n", None, "redis://cache.example:6379/4"),
+            "the cache in app.env": (
+                "REDIS_LOCATION=redis://cache.example:6379/4\n",
+                None,
+                "redis://cache.example:6379/4",
+            ),
             "the broker in app.env": (
                 "REDIS_LOCATION=redis://127.0.0.1:6379/1\nCELERY_BROKER_URL=redis://127.0.0.1:6379/2\n",
                 "CELERY_BROKER_URL=redis://127.0.0.1:6379/9\n",
@@ -1902,7 +1906,9 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertEqual(self.rendered_setting(same_env, "CELERY_BROKER_URL"), "redis://127.0.0.1:6379/2")
 
     def test_the_release_that_follows_an_install_keeps_the_broker_of_the_install(self):
-        _, installed = self.render_app_env(None, mode="install", environment={"REDIS_LOCATION": "redis://127.0.0.1:6379/2"})
+        _, installed = self.render_app_env(
+            None, mode="install", environment={"REDIS_LOCATION": "redis://127.0.0.1:6379/2"}
+        )
 
         result, app_env = self.render_app_env(installed)
 
