@@ -285,25 +285,31 @@ Celery keeps its queues in the same Redis as the cache. A worker acknowledges
 an encode when the encode starts, and Redis deletes the message at that moment.
 What a stop or a crash does to an encode depends on where the encode is:
 
-| The encode | The worker stops cleanly | The worker is killed |
-| --- | --- | --- |
-| Waits in the queue | It stays in the queue | It stays in the queue |
-| Was taken by the worker and has not started | The worker returns it to the queue | It stays in the `unacked` hash, and a running worker returns it to the queue after one day |
-| Runs | The worker stops FFmpeg and the encode retries | Its row stays `running`, and `check_running_states` encodes it again after `RUNNING_STATE_STALE`, two hours by default |
+| The encode | The worker stops cleanly | One process of the worker is killed | The whole worker is killed | Redis restarts |
+| --- | --- | --- | --- | --- |
+| Waits in the queue | It stays in the queue | It stays in the queue | It stays in the queue | It stays in the queue |
+| Was taken by the worker and has not started | The worker returns it to the queue | It runs on the process that replaces the killed one | It stays in the `unacked` hash for one day | It stays in the `unacked` hash for one day |
+| Runs | The worker stops FFmpeg and the encode retries | Its row stays `running` until `check_running_states` encodes it again | Its row stays `running` until `check_running_states` encodes it again | It keeps running and ends as usual |
 
 - A clean stop is `systemctl stop` or `systemctl restart`. The worker waits for
   its running tasks first and then returns the messages it took. A stop that
-  outlasts the stop timeout of systemd ends in a kill.
-- A kill is `SIGKILL`, the out-of-memory killer of the kernel, or a host that
-  loses power.
+  outlasts the stop timeout of systemd ends in a kill of the whole worker.
+- The out-of-memory killer of the kernel usually kills one process of the
+  worker, or FFmpeg. A `SIGKILL` of the service or a host that loses power
+  kills the whole worker.
+- `check_running_states` encodes a `running` row again once it has been silent
+  for `RUNNING_STATE_STALE`, two hours by default.
 - A worker takes one message ahead for each of its processes
   (`--prefetch-multiplier=1`). `celery_long` with four processes therefore
   holds up to four encodes that have not started.
-- The one day is the `visibility_timeout` in `cms/celery.py`. Redis returns
-  every delivery older than that to the queue, including one that a live
-  worker still holds, and the task then runs twice. Do not lower it to get the
-  encodes of a killed worker back sooner. Their rows stay `pending` for that
-  day, and `resend_lost_encodings` counts them as queued.
+- When Redis restarts, the worker reconnects and forgets the messages it took
+  and had not started. Redis still holds them in the `unacked` hash.
+- A running worker returns a message in the `unacked` hash to its queue after
+  one day. The one day is the `visibility_timeout` in `cms/celery.py`. Redis
+  returns every delivery older than that to the queue, including one that a
+  live worker still holds, and the task then runs twice. Do not lower it to
+  get these encodes back sooner. Their rows stay `pending` for that day, and
+  `resend_lost_encodings` counts them as queued.
 
 A message that waits in the queue depends on Redis keeping it. `install.sh`
 configures Redis to write every change
@@ -364,7 +370,8 @@ redis-cli CONFIG GET maxmemory-policy
 ```
 
 The restart loads the append-only file, so the queued tasks remain. A running
-encode keeps running while its worker reconnects. Add the
+encode keeps running while its worker reconnects. An encode that a worker had
+taken and not started waits one day, as the table above shows. Add the
 connection options of the server's `REDIS_LOCATION` to `redis-cli` when Redis
 does not listen on its default local port.
 

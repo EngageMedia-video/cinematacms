@@ -23,11 +23,11 @@ The command leaves two other cases to their own recovery:
   acknowledges an encode when it starts, so its message is gone. The
   `check_running_states` task encodes the row again once it has been silent
   for `RUNNING_STATE_STALE`, two hours by default.
-- An encode that a killed worker had taken and not started keeps its message
-  in the `unacked` hash of Redis. A running worker returns it to the queue
-  after the visibility timeout of one day. The command counts that encode as
-  queued and does not resend it, because the resent message and the returned
-  one would both run.
+- An encode that a worker had taken and not started when the worker was
+  killed, or when Redis restarted, keeps its message in the `unacked` hash of
+  Redis. A running worker returns it to the queue after the visibility timeout
+  of one day. The command counts that encode as queued and does not resend it,
+  because the resent message and the returned one would both run.
 
 An empty report from the command therefore shows that no waiting encode was
 lost. It does not show that every encode recovered: check for `running` rows
@@ -134,5 +134,6 @@ dispatch, so the command cannot repeat them. It works both out again:
 The command fails without changing anything when it cannot read the broker, or
 when the encode queue or the `unacked` hash holds more messages than it reads in
 one run. The hash holds the deliveries of every queue. With every worker
-stopped it holds only the messages that killed workers had taken, a few for
-each worker, so a larger count means that a worker still runs.
+stopped it holds only the messages that workers had taken when they were
+killed or when Redis restarted, a few for each worker, so a larger count means
+that a worker still runs.
