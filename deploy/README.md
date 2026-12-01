@@ -681,12 +681,14 @@ for every running task, encodes included, to end.
 
    A worker that crashed leaves its tasks in `unacked`, and the workers return
    them to their queue only after the visibility timeout of `cms/celery.py`,
-   one day. When the queues are empty and `unacked` stays above `0` while this
-   command lists no active task, the rest are such leftovers. Go on with step 5,
-   and step 7 runs them.
+   one day. A task that a worker runs, has reserved, or holds for a later
+   retry also counts in `unacked`. When the queues are empty and `unacked`
+   stays above `0` while this command lists no task under any of the three,
+   the rest are leftovers. Go on with step 5, and step 7 runs them.
 
    ```bash
-   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a; /home/cinemata/venv/bin/celery -A cms inspect active'
+   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
+     for view in active reserved scheduled; do /home/cinemata/venv/bin/celery -A cms inspect "$view"; done'
    ```
 
 5. Set the new database in `/etc/cinematacms/app.env`, then restart every
