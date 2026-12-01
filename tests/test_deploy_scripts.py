@@ -1456,7 +1456,7 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         # An existing install whose virtualenv is the home directory itself.
         legacy_python = self.deploy_root / "home/cinemata/bin/python"
         legacy_python.parent.mkdir(parents=True)
-        legacy_python.write_text("#!/bin/sh\n")
+        legacy_python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
         legacy_python.chmod(0o755)
         self._write_fake_command("systemctl")
         self._write_fake_command("chgrp")
@@ -1802,6 +1802,12 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), "redis://queues.example:6379/5")
 
+    def test_a_new_server_whose_installer_gives_an_empty_broker_gets_the_database_after_the_cache(self):
+        result, app_env = self.render_app_env(None, mode="install", environment={"CELERY_BROKER_URL": ""})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), "redis://127.0.0.1:6379/2")
+
     def test_a_new_server_whose_cache_database_cannot_be_read_must_name_its_broker(self):
         result, app_env = self.render_app_env(
             None, mode="install", environment={"REDIS_LOCATION": "unix:///run/redis/redis.sock?db=1"}
@@ -1875,14 +1881,66 @@ class ApplyReleaseConfigTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), broker_url)
 
+    def test_a_running_server_keeps_the_broker_that_python_dotenv_loads_from_the_checkout_env_file(self):
+        existing = "REDIS_LOCATION=redis://127.0.0.1:6379/1\n"
+        cases = {
+            "export\tCELERY_BROKER_URL=redis://127.0.0.1:6379/4\n": "redis://127.0.0.1:6379/4",
+            "'CELERY_BROKER_URL'=redis://127.0.0.1:6379/4\n": "redis://127.0.0.1:6379/4",
+            "CELERY_BROKER_URL=redis://127.0.0.1:6379/4 # queues\n": "redis://127.0.0.1:6379/4",
+            'NOTE="first line\nCELERY_BROKER_URL=redis://127.0.0.1:6379/9\n"\n': "redis://127.0.0.1:6379/1",
+        }
+        for app_dotenv, broker_url in cases.items():
+            with self.subTest(app_dotenv=app_dotenv):
+                result, app_env = self.render_app_env(existing, app_dotenv=app_dotenv)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), broker_url)
+
+    def test_a_running_server_keeps_the_broker_that_systemd_reads_from_app_env(self):
+        result, app_env = self.render_app_env(
+            "REDIS_LOCATION=redis://127.0.0.1:6379/1\n  CELERY_BROKER_URL=redis://127.0.0.1:6379/5\n"
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.rendered_setting(app_env, "CELERY_BROKER_URL"), "redis://127.0.0.1:6379/5")
+        self.assertNotIn("  CELERY_BROKER_URL", app_env)
+
+    def test_a_running_server_whose_app_env_systemd_and_a_shell_read_differently_is_left_unchanged(self):
+        for line in (
+            "export CELERY_BROKER_URL=redis://127.0.0.1:6379/5",
+            "CELERY_BROKER_URL =redis://127.0.0.1:6379/5",
+            "CELERY_BROKER_URL= redis://127.0.0.1:6379/5",
+            "CELERY_BROKER_URL=redis://127.0.0.1:6379/5 # queues",
+            'CELERY_BROKER_URL="redis://127.0.0.1:6379/$DB"',
+            "SENTRY_DSN='first line\nCELERY_BROKER_URL=redis://127.0.0.1:6379/5'",
+            "CELERY_BROKER_URL=redis://127.0.0.1:6379/\\\n5",
+        ):
+            with self.subTest(line=line):
+                existing = f"REDIS_LOCATION=redis://127.0.0.1:6379/1\n{line}\n"
+
+                result, app_env = self.render_app_env(existing)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("app.env", result.stderr)
+                self.assertEqual(app_env, existing)
+
+    def test_a_running_server_whose_env_file_cannot_be_read_without_python_dotenv_is_left_unchanged(self):
+        existing = "REDIS_LOCATION=redis://127.0.0.1:6379/1\n"
+
+        result, app_env = self.render_app_env(
+            existing, app_dotenv="CELERY_BROKER_URL=redis://127.0.0.1:6379/4\n", python=(sys.executable, "-I", "-S")
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("python-dotenv", result.stderr)
+        self.assertEqual(app_env, existing)
+
     def test_a_running_server_whose_env_file_broker_cannot_be_read_must_name_its_broker(self):
         existing = "REDIS_LOCATION=redis://127.0.0.1:6379/1\n"
         for line in (
             "CELERY_BROKER_URL=${REDIS_HOST}/4",
-            "CELERY_BROKER_URL=redis://127.0.0.1:6379/4 # queues",
             'CELERY_BROKER_URL="redis://127.0.0.1:6379/4',
             "CELERY_BROKER_URL=",
-            'REDIS_LOCATION="redis://127.0.0.1:6379/\\4"',
         ):
             with self.subTest(line=line):
                 result, app_env = self.render_app_env(
@@ -1919,7 +1977,9 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         app_env_path = self.deploy_root / "etc/cinematacms/app.env"
         app_env_path.parent.mkdir(parents=True)
         app_env_path.write_text("REDIS_LOCATION=redis://127.0.0.1:6379/1\n")
-        self.app_dotenv.write_text("CELERY_BROKER_URL=redis://127.0.0.1:6379/4\n")
+        self.app_dotenv.write_text("export\tCELERY_BROKER_URL=redis://127.0.0.1:6379/4\n")
+        # The system Python of a server has no python-dotenv; the application's virtualenv has it.
+        self._write_fake_command("python3", f'exec "{sys.executable}" -I -S "$@"')
 
         result = self.run_updater(
             "--domain", "video.example.org", "--proxy", "cloudflare", "--observability", "none", "--no-restart"
@@ -2136,6 +2196,7 @@ class ApplyReleaseConfigTests(unittest.TestCase):
     def test_apply_keeps_the_virtualenv_that_the_link_names(self):
         venv = self.deploy_root / "home/cinemata/venvs/py3.14"
         (venv / "bin").mkdir(parents=True)
+        (venv / "bin/python").symlink_to(self.deploy_root / "home/cinemata/bin/python")
         link = self.deploy_root / "home/cinemata/venv"
         link.symlink_to(venv)
 

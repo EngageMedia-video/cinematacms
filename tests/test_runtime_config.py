@@ -124,45 +124,6 @@ class RuntimeConfigTests(unittest.TestCase):
             self.assertTrue(env_bool("EMAIL_USE_TLS", True))
             self.assertFalse(env_bool("EMAIL_USE_TLS", False))
 
-    def test_the_renderer_reads_a_checkout_env_setting_as_the_application_does_or_refuses_it(self):
-        from dotenv import dotenv_values
-
-        read_setting = runpy.run_path(ROOT / "deploy/render-app-env.py")["checkout_env_setting"]
-        lines = [
-            "CELERY_BROKER_URL=redis://127.0.0.1:6379/4",
-            "CELERY_BROKER_URL = redis://127.0.0.1:6379/4",
-            "export CELERY_BROKER_URL=redis://127.0.0.1:6379/4",
-            "CELERY_BROKER_URL='redis://127.0.0.1:6379/4'",
-            'CELERY_BROKER_URL="redis://127.0.0.1:6379/4"',
-            'CELERY_BROKER_URL="rediss://:p@ss@cache.example:6380/4?timeout=5"',
-            "CELERY_BROKER_URL=redis://127.0.0.1:6379/4 # queues",
-            "CELERY_BROKER_URL=${REDIS_HOST}/4",
-            "CELERY_BROKER_URL=$REDIS_HOST/4",
-            'CELERY_BROKER_URL="redis://127.0.0.1:6379/\\4"',
-            'CELERY_BROKER_URL="redis://127.0.0.1:6379/4',
-            "CELERY_BROKER_URL=",
-            "CELERY_BROKER_URL",
-            "CELERY_BROKER_URL=redis://127.0.0.1:6379/4\nCELERY_BROKER_URL=redis://127.0.0.1:6379/5",
-            "# CELERY_BROKER_URL=redis://127.0.0.1:6379/4",
-            "OTHER=redis://127.0.0.1:6379/4",
-        ]
-        with tempfile.TemporaryDirectory() as directory:
-            checkout_env = Path(directory) / ".env"
-            for text in lines:
-                with self.subTest(text=text):
-                    checkout_env.write_text(f"{text}\n")
-                    try:
-                        value = read_setting(checkout_env, "CELERY_BROKER_URL")
-                    except RuntimeError as error:
-                        self.assertIn("CELERY_BROKER_URL", str(error))
-                        continue
-
-                    self.assertEqual(value, dotenv_values(checkout_env).get("CELERY_BROKER_URL"))
-
-            checkout_env.write_text("CELERY_BROKER_URL=redis://127.0.0.1:6379/4\n")
-            self.assertEqual(read_setting(checkout_env, "CELERY_BROKER_URL"), "redis://127.0.0.1:6379/4")
-            self.assertIsNone(read_setting(Path(directory) / "missing.env", "CELERY_BROKER_URL"))
-
     def test_optional_boolean_distinguishes_unset_from_false(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(env_optional_bool("OPTIONAL_VALUE"))

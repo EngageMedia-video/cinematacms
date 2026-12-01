@@ -124,80 +124,106 @@ DEFAULT_CACHE_URL = "redis://127.0.0.1:6379/1"
 INSTALL = "install"
 UPGRADE = "upgrade"
 UPDATER = "deploy/apply-release-config.sh"
-# python-dotenv expands, unescapes, and strips comments from these; this reader refuses them instead.
-DOTENV_SYNTAX = re.compile(r"[$\\#`]")
+ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Inside double quotes bash expands or unescapes these, and systemd does not.
+SHELL_EXPANSION = re.compile(r'[$`\\"]')
 broker_url_beside_cache = runpy.run_path(str(Path(__file__).resolve().parents[1] / "cms" / "redis_broker.py"))[
     "broker_url_beside_cache"
 ]
 
 
 def parse_env(path):
+    """Return each NAME=value line of a systemd EnvironmentFile, with the value as written.
+
+    The units read the file through systemd and the deploy scripts `source` it in bash. Raises RuntimeError for a line
+    that the two read differently or that continues on the next line, so that nothing is rewritten from a misreading.
+    """
     values = {}
     if not path.is_file():
         return values
-    for line in path.read_text().splitlines():
-        if line and not line.lstrip().startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            values[key] = value
+    for number, line in enumerate(path.read_text().splitlines(), start=1):
+        declaration = line.strip()
+        if not declaration or declaration[0] in "#;":
+            continue
+        key, separator, raw = declaration.partition("=")
+        named = bool(separator) and ENVIRONMENT_NAME.fullmatch(key) is not None
+        if not named or raw[:1].isspace() or not is_one_shell_word(raw):
+            # Text outside a well-formed name can be part of a secret, so only a name is printed.
+            subject = f"{key}, line {number}" if named else f"line {number}"
+            raise RuntimeError(f"{path} sets {subject} in a form that systemd and bash do not read alike")
+        values[key] = raw
     return values
 
 
-def checkout_env_setting(path, name):
-    """Return the value python-dotenv loads for `name` from the checkout's .env file, or None when it sets none.
+def is_one_shell_word(raw):
+    try:
+        return len(shlex.split(raw)) <= 1
+    except ValueError:
+        return False
 
-    Raises RuntimeError for a value whose python-dotenv reading this parser does not reproduce.
+
+def environment_file_value(path, values, name):
+    """Return the value of `name` that systemd and bash both read from the file, which only a plain form guarantees."""
+    raw = values[name]
+    (value,) = shlex.split(raw) or ("",)
+    plain_double_quoted = raw == f'"{value}"' and not SHELL_EXPANSION.search(value)
+    if not value or (shlex.quote(value) != raw and not plain_double_quoted):
+        raise RuntimeError(f"{path} sets {name} in a form whose systemd and bash readings can differ")
+    return value
+
+
+def checkout_env_settings(path, names):
+    """Return the values of `names` that the application loads from the checkout's .env file, when it sets them.
+
+    The application reads the file with python-dotenv, so this does too. Raises RuntimeError when that reading depends
+    on the environment of the process, which differs between this script and the units, or cannot be made.
     """
     if not path.is_file():
-        return None
-    value = None
-    for line in path.read_text().splitlines():
-        declaration = line.strip()
-        if declaration.startswith("export "):
-            declaration = declaration[len("export ") :].lstrip()
-        key, separator, raw = declaration.partition("=")
-        if key.rstrip() != name or not separator:
+        return {}
+    try:
+        from dotenv import dotenv_values
+        from dotenv.parser import parse_stream
+    except ImportError as error:
+        raise RuntimeError(f"reading {path} needs python-dotenv; run this script with the application's Python") from error
+    with path.open() as stream:
+        unparsed = [binding.original.line for binding in parse_stream(stream) if binding.error]
+    if unparsed:
+        raise RuntimeError(f"python-dotenv skips lines {unparsed} of {path}")
+    literal = dotenv_values(path, interpolate=False)
+    interpolated = dotenv_values(path)
+    settings = {}
+    for name in names:
+        if literal.get(name) is None:
             continue
-        raw = raw.strip()
-        quote = raw[:1]
-        if quote in {"'", '"'}:
-            unquoted = raw[1:-1]
-            readable = len(raw) >= 2 and raw.endswith(quote) and quote not in unquoted
-        else:
-            unquoted = raw
-            readable = not any(character.isspace() for character in raw)
-        if not readable or not unquoted or DOTENV_SYNTAX.search(unquoted):
-            raise RuntimeError(f"{path} sets {name} in a form this script does not read")
-        value = unquoted
-    return value
+        if not literal[name] or literal[name] != interpolated[name]:
+            raise RuntimeError(f"{path} sets {name} to a value that is empty or depends on other variables")
+        settings[name] = literal[name]
+    return settings
 
 
-def shell_value(serialized):
-    (value,) = shlex.split(serialized)
-    return value
-
-
-def running_broker_url(values, app_dotenv):
+def running_broker_url(values, app_env, app_dotenv):
     """Return the broker that the workers of an installed server read today.
 
     The units read app.env, and the application loads the checkout's .env under it. Before the broker had a database
     of its own, an unset CELERY_BROKER_URL meant the cache's Redis database.
     """
-    unreadable = f"set CELERY_BROKER_URL in the app.env file to the broker the workers use, then run {UPDATER} again"
+    unreadable = f"set CELERY_BROKER_URL in {app_env} to the broker the workers use, then run {UPDATER} again"
+    names = ("CELERY_BROKER_URL", "REDIS_LOCATION")
     try:
-        for name in ("CELERY_BROKER_URL", "REDIS_LOCATION"):
+        checkout_settings = checkout_env_settings(app_dotenv, names)
+        for name in names:
             if name in values:
-                return shell_value(values[name])
-            value = checkout_env_setting(app_dotenv, name)
-            if value is not None:
-                return value
-    except (RuntimeError, ValueError) as error:
+                return environment_file_value(app_env, values, name)
+            if name in checkout_settings:
+                return checkout_settings[name]
+    except RuntimeError as error:
         raise RuntimeError(f"{error}; {unreadable}") from error
     return DEFAULT_CACHE_URL
 
 
-def new_server_broker_url(values):
+def new_server_broker_url(values, app_env):
     try:
-        return broker_url_beside_cache(shell_value(values["REDIS_LOCATION"]))
+        return broker_url_beside_cache(environment_file_value(app_env, values, "REDIS_LOCATION"))
     except ValueError as error:
         raise RuntimeError(str(error)) from error
 
@@ -305,7 +331,7 @@ def main():
     # The application takes the release from its checkout. A value kept in this file would name older code.
     values.pop("SENTRY_RELEASE", None)
     if args.mode == UPGRADE:
-        broker_url = running_broker_url(values, args.app_dotenv)
+        broker_url = running_broker_url(values, args.output, args.app_dotenv)
         exported_broker_url = os.environ.get("CELERY_BROKER_URL", broker_url)
         if exported_broker_url != broker_url:
             raise RuntimeError(
@@ -336,8 +362,9 @@ def main():
     values.setdefault("DATABASE_USER", "mediacms")
     values.setdefault("DATABASE_PASSWORD", "mediacms")
     values.setdefault("REDIS_LOCATION", DEFAULT_CACHE_URL)
-    if "CELERY_BROKER_URL" not in values:
-        values["CELERY_BROKER_URL"] = serialize(new_server_broker_url(values))
+    # The settings read an empty broker as unset and derive one; this file names that broker for the other readers.
+    if values.get("CELERY_BROKER_URL", serialize("")) == serialize(""):
+        values["CELERY_BROKER_URL"] = serialize(new_server_broker_url(values, args.output))
     values.setdefault("TELEMETRY_WORKER_ID", str(uuid.uuid4()))
     values.setdefault("TELEMETRY_WORKER_HMAC_KEY", secrets.token_urlsafe(48))
     values.setdefault("EMAIL_RECIPIENT_HMAC_KEY", secrets.token_urlsafe(48))

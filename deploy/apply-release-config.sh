@@ -233,7 +233,8 @@ render_args=(
 if [ -n "$legacy_local_settings" ]; then
     render_args+=(--legacy-local-settings "$legacy_local_settings")
 fi
-python3 "$SCRIPT_DIR/render-app-env.py" "${render_args[@]}"
+# The application's virtualenv has python-dotenv, which reads the checkout's .env as the application does.
+"$(root_path /home/cinemata/venv)/bin/python" "$SCRIPT_DIR/render-app-env.py" "${render_args[@]}"
 if [ -f "$CONFIG_DIR/observability.env" ]; then
     backup_file "$CONFIG_DIR/observability.env"
     rm -f "$CONFIG_DIR/observability.env"

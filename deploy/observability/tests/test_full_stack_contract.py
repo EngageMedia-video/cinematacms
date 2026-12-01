@@ -829,9 +829,12 @@ class FullStackContractTests(unittest.TestCase):
             "redis://:secret@127.0.0.1:6379/2?timeout=5": "db2",
             "redis://127.0.0.1:6379?timeout=5": "db0",
             "redis://127.0.0.1:6379/notanumber": "db0",
+            # redis-py and Kombu decode the path, so the broker of these URLs is database 1 and 15.
+            "redis://127.0.0.1:6379/%31": "db1",
+            "redis://127.0.0.1:6379/%31%35": "db15",
         }.items():
             result = subprocess.run(
-                ["bash", "-c", f'{functions}\nREDIS_URL="$1"; celery_queue_keys', "bash", url],
+                ["bash", "-c", f'{functions}\nSCRIPT_DIR="$2"; REDIS_URL="$1"; celery_queue_keys', "bash", url, OBSERVABILITY],
                 check=True,
                 capture_output=True,
                 text=True,

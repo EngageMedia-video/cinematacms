@@ -81,6 +81,9 @@ class BrokerDatabaseTests(SimpleTestCase):
             "redis://127.0.0.1:6379": "redis://127.0.0.1:6379/1",
             "redis://127.0.0.1:6379/": "redis://127.0.0.1:6379/1",
             "rediss://:secret@cache.example:6380/3?timeout=5": "rediss://:secret@cache.example:6380/4?timeout=5",
+            # redis-py and Kombu decode the path, so they read %31 as database 1.
+            "redis://127.0.0.1:6379/%31": "redis://127.0.0.1:6379/2",
+            "redis://127.0.0.1:6379/%31%35": "redis://127.0.0.1:6379/0",
         }
         for cache_url, broker_url in broker_by_cache.items():
             with self.subTest(cache_url=cache_url):
