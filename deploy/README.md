@@ -294,6 +294,18 @@ encode runs again:
   [Return the deliveries of a crashed worker](#return-the-deliveries-of-a-crashed-worker)
   returns it sooner.
 
+A returned message encodes its row again whatever the state of the row. Two
+cases follow from that:
+
+- An encode that kills its worker process every time it runs, for example a
+  source file that exhausts the memory, goes back to the queue each time and
+  runs again. It stops when its media is deleted.
+- A worker can die after it published a rendition and before it acknowledged
+  the message. The returned message then encodes the published row again. The
+  player does not offer that rendition until the encode ends, and it does not
+  offer it at all when the encode fails. Encode the media again from its page
+  in that case.
+
 `check_running_states` also re-encodes a `running` row once it has been silent
 for `RUNNING_STATE_STALE`, two hours by default. After a killed worker it acts
 first, so the profile plays again within about two hours. The message that
@@ -419,7 +431,11 @@ with celery_app.connection_for_write() as connection:
 "'
 ```
 
-Start the workers again. An encode that a crashed worker had started has a
+Start the workers again, unless you are in the middle of
+[Resend lost encodes after a broker purge](../docs/admin-guides/lost-encode-resend.md).
+That procedure keeps them stopped until its own last step.
+
+An encode that a crashed worker had started has a
 `running` row, and its returned message encodes that row again. Return the
 deliveries within `RUNNING_STATE_STALE` of the crash when you can. After that,
 `check_running_states` has replaced the row, and the returned message of a

@@ -119,7 +119,7 @@ class EncodingRowsMixin:
         self.encode_queue = [boundary.start() for boundary in patches][-1]
 
     def _encoding(self, **fields):
-        """A row as a dispatch before task ids were recorded left it: dispatched, with no task id."""
+        """A row whose message was sent."""
         fields = {"profile": self.profile, "status": "pending", "task_dispatched": True, **fields}
         return Encoding.objects.create(media=self.media, **fields)
 
@@ -784,6 +784,27 @@ class InterruptedEncodeTests(StoredRenditionMixin, TransactionTestCase):
 
         self.assertEqual(self._published().id, left_by_a_dead_worker.id)
 
+    def test_a_message_returned_after_its_encode_published_encodes_the_published_row_again(self):
+        encoding = self._encoding(task_id="original")
+        self.assertTrue(self._encode(encoding).result)
+        status_while_ffmpeg_runs = []
+        FfmpegStandIn.while_running = lambda: status_while_ffmpeg_runs.append(
+            Encoding.objects.get(pk=encoding.pk).status
+        )
+
+        self.assertTrue(self._encode(encoding).result)
+
+        self.assertEqual(status_while_ffmpeg_runs, ["running"])
+        self.assertEqual(self._published().id, encoding.id)
+
+    def test_a_message_returned_after_its_encode_published_fails_the_published_row_when_it_fails(self):
+        encoding = self._encoding(task_id="original")
+        self.assertTrue(self._encode(encoding).result)
+
+        self.assertFalse(self._encode_without_a_playable_output(encoding))
+
+        self.assertEqual(self._rows(), [(encoding.id, "fail")])
+
     def test_a_message_returned_after_the_dead_worker_check_replaced_its_row_leaves_the_profile_playing(self):
         left_by_a_killed_worker = self._encoding(status="running", task_id="original")
         self._age_past_the_dead_worker_threshold(left_by_a_killed_worker)
@@ -797,8 +818,10 @@ class InterruptedEncodeTests(StoredRenditionMixin, TransactionTestCase):
         renditions = Encoding.objects.filter(profile=self.profile).order_by("id")
         self.assertEqual([rendition.status for rendition in renditions], ["success", "success"])
         self.assertEqual(renditions[0].id, replacement.id)
-        for rendition in renditions:
-            self.assertTrue(Path(rendition.media_file.path).is_file())
+        rendition_files = {Path(rendition.media_file.path) for rendition in renditions}
+        self.assertEqual(len(rendition_files), 2)
+        for rendition_file in rendition_files:
+            self.assertTrue(rendition_file.is_file())
 
     def test_a_worker_that_stops_before_it_deletes_its_siblings_leaves_the_rendition_playing(self):
         playing = self._encoding(task_id="earlier")
