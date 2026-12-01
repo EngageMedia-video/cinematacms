@@ -834,7 +834,14 @@ class FullStackContractTests(unittest.TestCase):
             "redis://127.0.0.1:6379/%31%35": "db15",
         }.items():
             result = subprocess.run(
-                ["bash", "-c", f'{functions}\nSCRIPT_DIR="$2"; REDIS_URL="$1"; celery_queue_keys', "bash", url, OBSERVABILITY],
+                [
+                    "bash",
+                    "-c",
+                    f'{functions}\nSCRIPT_DIR="$2"; REDIS_URL="$1"; celery_queue_keys',
+                    "bash",
+                    url,
+                    OBSERVABILITY,
+                ],
                 check=True,
                 capture_output=True,
                 text=True,

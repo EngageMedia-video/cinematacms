@@ -184,7 +184,9 @@ def checkout_env_settings(path, names):
         from dotenv import dotenv_values
         from dotenv.parser import parse_stream
     except ImportError as error:
-        raise RuntimeError(f"reading {path} needs python-dotenv; run this script with the application's Python") from error
+        raise RuntimeError(
+            f"reading {path} needs python-dotenv; run this script with the application's Python"
+        ) from error
     with path.open() as stream:
         unparsed = [binding.original.line for binding in parse_stream(stream) if binding.error]
     if unparsed:
