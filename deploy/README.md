@@ -614,6 +614,124 @@ Requests fail with `502` between the restart of `mediacms` and the reload of
 nginx, usually for a few seconds. Then reverse the migrations that the dry run
 listed, as its warning describes.
 
+## Celery broker database
+
+A cache clear flushes the whole Redis database of the cache. Celery keeps its
+queued tasks, and the `unacked` hash of the tasks that workers hold, in the
+database of `CELERY_BROKER_URL`. That database must differ from the one in
+`REDIS_LOCATION`, or a cache clear deletes queued encodes.
+
+- `install.sh` writes a `CELERY_BROKER_URL` that names the database after the
+  cache's: database 2 for the default cache in database 1, database 0 for a
+  cache in database 15. It stops when it cannot read the cache's database
+  number. Set `CELERY_BROKER_URL` in its environment in that case.
+- `install.sh` refuses a server that already has `/etc/cinematacms/app.env`,
+  `/etc/cinematacms/deployment.env`, or the CinemataCMS systemd units. Update
+  such a server with `deploy/apply-release-config.sh`.
+- `deploy/apply-release-config.sh` never moves the queues. It writes the broker
+  that the workers read today to `app.env`: the `CELERY_BROKER_URL` of
+  `app.env`, else the one of the checkout's `.env`, else the cache's
+  `REDIS_LOCATION`. It stops when the `.env` value uses quoting, comments, or
+  variables that it does not read the way the application does, and when an
+  exported `CELERY_BROKER_URL` names another broker. Set `CELERY_BROKER_URL` in
+  `app.env` by hand in the first case.
+- The application stops at startup when `CELERY_BROKER_URL` is unset and the
+  cache URL names no database number that it can read.
+
+### Move the queues of an existing server
+
+An existing server can keep its queues in the cache database. Move them during
+a maintenance window. The site is down from step 3 to step 5, and step 4 waits
+for every running task, encodes included, to end.
+
+1. Read the two current databases. `app.env` holds `CELERY_BROKER_URL` once
+   `deploy/apply-release-config.sh` of this release has run. In these steps the cache and the queues are
+   in database 1 and the queues move to database 2. Use the numbers of the
+   server, and add the connection options of its Redis to every `redis-cli`
+   command when Redis does not listen on its default local port.
+
+   ```bash
+   sudo grep -E '^(REDIS_LOCATION|CELERY_BROKER_URL|CELERY_RESULT_BACKEND)=' /etc/cinematacms/app.env
+   OLD=1
+   NEW=2
+   ```
+
+2. Check that the new database differs from the cache's and is empty. The
+   command must print `0`:
+
+   ```bash
+   redis-cli -n "$NEW" DBSIZE
+   ```
+
+3. Stop the processes that send tasks. The workers keep running and empty the
+   old database:
+
+   ```bash
+   sudo systemctl stop mediacms celery_beat
+   ```
+
+4. Repeat these commands until the first prints nothing and the second prints
+   `0`. The first lists the queues that still hold tasks, priority queues
+   included. The second counts the tasks that workers hold now.
+
+   ```bash
+   redis-cli -n "$OLD" --scan | grep -aE '^(long|short|whisper|email)_tasks'
+   redis-cli -n "$OLD" HLEN unacked
+   ```
+
+   A worker that crashed leaves its tasks in `unacked`, and the workers return
+   them to their queue only after the visibility timeout of `cms/celery.py`,
+   one day. When the queues are empty and `unacked` stays above `0` while this
+   command lists no active task, the rest are such leftovers. Go on with step 5,
+   and step 7 runs them.
+
+   ```bash
+   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a; /home/cinemata/venv/bin/celery -A cms inspect active'
+   ```
+
+5. Set the new database in `/etc/cinematacms/app.env`, then restart every
+   unit. Change `CELERY_RESULT_BACKEND` too when step 1 printed it.
+
+   ```bash
+   sudo sed -i "s|^CELERY_BROKER_URL=.*|CELERY_BROKER_URL=redis://127.0.0.1:6379/$NEW|" /etc/cinematacms/app.env
+   sudo systemctl restart celery_long celery_short celery_whisper celery_email mediacms celery_beat
+   ```
+
+6. Check the old database again with both commands of step 4. A worker that
+   ended a task between step 4 and step 5 can have sent a follow-up task there.
+   Both commands must print nothing and `0`.
+
+7. When step 6 finds a queue or a nonzero `unacked`, empty the old database.
+   No worker reads it now, so every task left in `unacked` is a leftover. The
+   first command returns those tasks to their queues. The second runs a worker
+   pinned to the old database. Stop it with `Ctrl-C` once both commands of
+   step 4 print nothing and `0`.
+
+   ```bash
+   OLD_URL="redis://127.0.0.1:6379/$OLD"
+   sudo -u www-data /home/cinemata/venv/bin/python - "$OLD_URL" <<'EOF'
+   import sys
+   from kombu import Connection
+
+   # A visibility timeout of 0 makes every held task old enough to return to its queue.
+   with Connection(sys.argv[1], transport_options={"visibility_timeout": 0}) as connection:
+       channel = connection.default_channel
+       while channel.client.hlen(channel.qos.unacked_key):
+           channel.qos.restore_visible(num=100, interval=1)
+   EOF
+   cd /home/cinemata/cinematacms
+   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a; export CELERY_BROKER_URL="$1"
+     exec runuser -u www-data -- /home/cinemata/venv/bin/celery -A cms worker -n drain@%h \
+       --concurrency=1 -Q long_tasks,short_tasks,whisper_tasks,email_tasks' drain "$OLD_URL"
+   ```
+
+8. When the full observability stack is installed, remove `REDIS_URL` from its
+   environment file so that it follows `app.env`, or set it to the new
+   database. Then run `deploy/observability/install.sh` again with that file.
+   Until then the queue panels read the old database and show empty queues.
+
+To roll back, repeat the steps with the two database numbers exchanged.
+
 ## Apply release configuration
 
 The installer saves the selected domain, proxy, and observability modes in
