@@ -19,11 +19,13 @@ from cms import celery_app
 from files.models import Encoding
 
 PUBLISHERS_STOPPED_FLAG = "--web-beat-and-workers-stopped"
+LIST_REENCODE_FLAG = "--list-reencode"
 WORKER_PING_TIMEOUT_SECONDS = 2
+WAITING_ENCODE_STATUSES = ("pending", "running")
 # The command adds this line to the log of every row it marks failed. A later run finds those rows by it.
 FAILED_AS_LOST_LOG = "fail_lost_encodings: the broker lost this encode's message before a worker started it.\n"
 REDIS_GLOB_SPECIAL_CHARACTERS = re.compile(r"([*?\[\]\\])")
-# The broker can share its Redis database with the cache and sessions, so the binding scan walks many keys
+# The broker can share its Redis database with the cache and sessions, so each key scan walks many keys
 SCAN_BATCH_SIZE = 1000
 
 
@@ -32,11 +34,11 @@ class Command(BaseCommand):
         "In a maintenance window, once the workers emptied every Celery queue and the web application, Celery "
         "beat and every Celery worker are stopped, list or mark failed the encodes that are pending and "
         "dispatched. With the broker empty, none of them has a message. The command refuses while any queue "
-        "that Celery could use, at any priority, or the unacked hash holds a message on the read or the write "
-        "broker, and when it cannot check a broker. A failed encode frees its rate-limit slot, so an editor can "
-        "encode the media again from its page. The command lists the profiles to encode again for every row it "
-        "marked failed, in this run or an earlier one, until an encode of that profile replaces the row. It "
-        "sends no task and deletes no row or file."
+        "that Celery could use, at any priority, any other Redis list, or the unacked hash holds a message on "
+        "the read or the write broker, and when it cannot check a broker. A failed encode frees its rate-limit "
+        "slot, so an editor can encode the media again from its page. After the restart, once the workers have "
+        f"run and the queues are idle, {LIST_REENCODE_FLAG} lists the profiles to encode again. It sends no task "
+        "and deletes no row or file."
     )
 
     def add_arguments(self, parser):
@@ -55,8 +57,24 @@ class Command(BaseCommand):
             action="store_true",
             help="Mark the lost encodes failed. Without this flag the command is a dry run.",
         )
+        parser.add_argument(
+            LIST_REENCODE_FLAG,
+            action="store_true",
+            dest="list_reencode",
+            help=(
+                "Only list the profiles that this command failed and that still have no playable rendition and "
+                "no pending or running encode. It reads the database and the rendition files, so it runs while "
+                "the services run. Run it right before you encode again, once the workers have run and the queues "
+                "are idle."
+            ),
+        )
 
     def handle(self, *args, **options):
+        if options["list_reencode"]:
+            if options["apply"]:
+                raise CommandError(f"{LIST_REENCODE_FLAG} only reads. Run it without --apply.")
+            self._list_profiles_to_encode_again()
+            return
         if not options["publishers_stopped"]:
             raise CommandError(
                 "Stop the web application, Celery beat and every Celery worker on every host, then pass "
@@ -78,10 +96,9 @@ class Command(BaseCommand):
         )
         held = _messages_at_the_broker()
         if held:
-            counts = ", ".join(f"{key}={count}" for key, count in held.items())
             raise CommandError(
-                f"The broker still holds messages ({counts}). Let the workers empty every queue before you stop "
-                "them, then run this command again."
+                f"The broker still holds messages ({', '.join(held)}). Let the workers empty every queue before "
+                "you stop them, then run this command again."
             )
 
         apply = options["apply"]
@@ -106,6 +123,30 @@ class Command(BaseCommand):
             f"failed_earlier={len(failed_earlier)} mode={'apply' if apply else 'dry_run'}"
         )
         self._report_profiles_to_encode_again(failed_as_lost if apply else failed_as_lost + lost)
+        self.stdout.write(
+            f"Do not encode again from this output. Once the workers have run and the queues are idle, run "
+            f"{LIST_REENCODE_FLAG} and encode again only the profiles it lists."
+        )
+
+    def _list_profiles_to_encode_again(self):
+        """Report the failed rows' profiles, setting aside each one that an encode will still replace."""
+        failed_as_lost = list(_failed_as_lost())
+        awaited = set(
+            Encoding.objects.filter(
+                media_id__in={encoding.media_id for encoding in failed_as_lost}, status__in=WAITING_ENCODE_STATUSES
+            ).values_list("media_id", "profile_id")
+        )
+        settled, waiting = [], set()
+        for encoding in failed_as_lost:
+            if (encoding.media_id, encoding.profile_id) in awaited:
+                waiting.add(f"media={encoding.media.friendly_token} encoding_profile={encoding.profile_id}")
+            else:
+                settled.append(encoding)
+        self._report_profiles_to_encode_again(settled)
+        if waiting:
+            self.stdout.write("An encode of these profiles is pending or running. Let it end, then list again:")
+            for line in sorted(waiting):
+                self.stdout.write(f"{line} encode=pending_or_running")
 
     def _report_profiles_to_encode_again(self, encodings):
         profiles_by_media = {}
@@ -130,7 +171,7 @@ class Command(BaseCommand):
                 )
 
         sections = (
-            ("Encode these media again through the media API, as an editor or manager:", encode_again),
+            ("These profiles have no playable rendition:", encode_again),
             (
                 "These profiles already play from an earlier encode. A re-encode can delete that rendition "
                 "before the new encode succeeds, so encode them again only if you decide to replace it:",
@@ -229,18 +270,19 @@ def _rendition_state(media, profile_id):
 
 
 def _messages_at_the_broker():
-    """Count the messages in every queue Celery could use and in the unacked hash, on the read and write brokers.
+    """Name what holds messages on the read and write brokers: a queue, the unacked hash, or another list.
 
     Each count goes through the channel the Celery app opens, so the key names follow the effective
     transport options: the global key prefix, the priority separator and steps, and the unacked key.
     """
     configured_queues = _configured_queues()
-    held = {}
+    held = []
     connections = {"read": celery_app.connection_for_read(), "write": celery_app.connection_for_write()}
     for role, connection in connections.items():
         with connection:
-            counts = _messages_on(role, connection, configured_queues)
-            held.update((f"{role}:{key}", count) for key, count in counts.items() if count)
+            held.extend(
+                f"{role} {holder}={count}" for holder, count in _messages_on(role, connection, configured_queues)
+            )
     return held
 
 
@@ -273,12 +315,21 @@ def _messages_on(role, connection, configured_queues):
         if not isinstance(channel, RedisChannel):
             raise CommandError(f"The command cannot check the {role} broker; it reads Redis brokers only.")
         queues = configured_queues | _bound_queues(role, channel)
-        counts = {
-            queue: sum(int(channel.client.llen(channel._q_for_pri(queue, step))) for step in channel.priority_steps)
-            for queue in sorted(queues)
-        }
-        counts["unacked"] = int(channel.client.hlen(channel.unacked_key))
-        return counts
+        queue_lists = {channel._q_for_pri(queue, step) for queue in queues for step in channel.priority_steps}
+        held = []
+        for queue in sorted(queues):
+            count = sum(int(channel.client.llen(channel._q_for_pri(queue, step))) for step in channel.priority_steps)
+            if count:
+                held.append((f"queue {queue}", count))
+        unacked = int(channel.client.hlen(channel.unacked_key))
+        if unacked:
+            held.append(("unacked hash", unacked))
+        # Redis deletes an empty list, so each list found here holds a message
+        held.extend(
+            (f"unchecked list {name!r}", int(channel.client.llen(name)))
+            for name in sorted(_lists(channel) - queue_lists)
+        )
+        return held
     except (*connection.connection_errors, *connection.channel_errors) as error:
         raise CommandError(f"The command cannot check the {role} broker: {error}") from error
     finally:
@@ -291,12 +342,8 @@ def _bound_queues(role, channel):
     Declaring a queue adds it to the `_kombu.binding.<exchange>` set, which also covers a queue that a
     worker or a sender named outside the settings.
     """
-    prefix = channel.global_keyprefix
-    pattern = REDIS_GLOB_SPECIAL_CHARACTERS.sub(r"\\\1", prefix) + channel.keyprefix_queue % "*"
     queues = set()
-    for key in channel.client.scan_iter(match=pattern, count=SCAN_BATCH_SIZE):
-        # SCAN returns the full key, but the client adds the prefix to SMEMBERS itself
-        bindings_key = bytes_to_str(key)[len(prefix) :]
+    for bindings_key in _keys(channel, channel.keyprefix_queue % "*"):
         for binding in channel.client.smembers(bindings_key):
             fields = bytes_to_str(binding).split(channel.sep)
             if len(fields) != 3:
@@ -306,3 +353,25 @@ def _bound_queues(role, channel):
             if fields[2]:
                 queues.add(fields[2])
     return queues
+
+
+def _lists(channel):
+    """Name every list on this broker under the key prefix.
+
+    A Redis that evicts keys can drop a queue's binding set and keep its messages, so the queues come from the
+    data too.
+    """
+    return _keys(channel, "*", key_type="list")
+
+
+def _keys(channel, pattern, key_type=None):
+    """Name the keys under the key prefix that match a glob pattern, without the prefix.
+
+    SCAN returns the full key, but the client adds the prefix to the commands that read a key itself.
+    """
+    prefix = channel.global_keyprefix
+    match = REDIS_GLOB_SPECIAL_CHARACTERS.sub(r"\\\1", prefix) + pattern
+    return {
+        bytes_to_str(key)[len(prefix) :]
+        for key in channel.client.scan_iter(match=match, count=SCAN_BATCH_SIZE, _type=key_type)
+    }

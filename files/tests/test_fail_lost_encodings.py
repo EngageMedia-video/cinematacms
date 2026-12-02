@@ -82,7 +82,7 @@ class FailLostEncodingsCommandTests(TestCase):
         with celery_app.connection_for_write() as connection:
             connection.Producer().publish({"task": "left_behind"}, routing_key=queue, priority=priority)
 
-    def _send_encode(self, queue_name):
+    def _send_encode(self, queue_name, priority=0):
         """Send an encode task through the effective write connection, as another process does.
 
         The queue is the one Celery creates for a name missing from its settings. Passing the name itself would
@@ -94,6 +94,7 @@ class FailLostEncodingsCommandTests(TestCase):
                 args=[self.media.friendly_token, self.profile.id],
                 queue=Queue(queue_name, Exchange(queue_name), routing_key=queue_name),
                 producer=connection.Producer(),
+                priority=priority,
                 ignore_result=True,
             )
 
@@ -125,6 +126,11 @@ class FailLostEncodingsCommandTests(TestCase):
     def _run(self, *args, publishers_confirmed_stopped=(PUBLISHERS_STOPPED,)):
         out = StringIO()
         call_command("fail_lost_encodings", *publishers_confirmed_stopped, *args, stdout=out)
+        return out.getvalue()
+
+    def _list_reencode(self):
+        out = StringIO()
+        call_command("fail_lost_encodings", "--list-reencode", stdout=out)
         return out.getvalue()
 
     def _rows(self):
@@ -190,6 +196,55 @@ class FailLostEncodingsCommandTests(TestCase):
         output = self._run()
 
         self.assertIn(f"media={self.media.friendly_token} encoding_profiles=[{self.profile.id}]", output)
+
+    def test_the_fresh_list_leaves_out_a_profile_that_plays_again_after_the_apply(self, ping):
+        root = self._media_root()
+        (root / "encoded").mkdir()
+        self._lost_encoding()
+        saved_list = self._run("--apply")
+        self.assertIn(f"encoding_profiles=[{self.profile.id}]", saved_list)
+
+        # After the restart a deferred encode of the profile finished and wrote a playable file
+        (root / "encoded/720.mp4").write_bytes(b"data")
+        self._finished_rendition(self.profile, "encoded/720.mp4")
+
+        fresh_list = self._list_reencode()
+
+        self.assertNotIn("encoding_profiles=", fresh_list)
+        self.assertIn(f"encoding_profile={self.profile.id} rendition=plays", fresh_list)
+
+    def test_the_fresh_list_leaves_out_a_profile_with_a_pending_or_running_encode(self, ping):
+        deferred_profile, running_profile = self._profile(480), self._profile(360)
+        for profile in (self.profile, deferred_profile, running_profile):
+            self._lost_encoding(profile=profile)
+        self._run("--apply")
+        self._lost_encoding(profile=deferred_profile, task_dispatched=False)
+        self._lost_encoding(profile=running_profile, status="running")
+
+        fresh_list = self._list_reencode()
+
+        token = self.media.friendly_token
+        self.assertIn(f"media={token} encoding_profiles=[{self.profile.id}]", fresh_list)
+        for profile in (deferred_profile, running_profile):
+            self.assertIn(f"media={token} encoding_profile={profile.id} encode=pending_or_running", fresh_list)
+
+    def test_listing_runs_beside_the_workers_without_the_broker_check_and_changes_nothing(self, ping):
+        self._lost_encoding()
+        self._run("--apply")
+        ping.reset_mock()
+        ping.return_value = [{"long@host": {"ok": "pong"}}]
+        self._leave_message("long_tasks")
+        rows_before = self._rows()
+
+        with patch(f"{COMMAND_MODULE}._messages_at_the_broker") as broker_check:
+            fresh_list = self._list_reencode()
+
+        self.assertIn(f"encoding_profiles=[{self.profile.id}]", fresh_list)
+        self.assertEqual(self._rows(), rows_before)
+        ping.assert_not_called()
+        broker_check.assert_not_called()
+        with self.assertRaisesMessage(CommandError, "--list-reencode"):
+            call_command("fail_lost_encodings", "--list-reencode", "--apply", stdout=StringIO())
 
     def test_a_run_stopped_after_a_row_update_leaves_each_media_as_it_was(self, ping):
         other_media = create_test_media(
@@ -355,6 +410,18 @@ class FailLostEncodingsCommandTests(TestCase):
     def test_refuses_while_a_queue_missing_from_the_settings_holds_an_encode(self, ping):
         self._send_encode("extra_encodes")
         self._assert_refuses("extra_encodes")
+
+    def test_refuses_while_a_queue_named_unacked_holds_an_encode(self, ping):
+        self._send_encode("unacked", priority=3)
+        self._assert_refuses("read queue unacked=1")
+
+    def test_refuses_while_a_queue_whose_binding_was_evicted_holds_an_encode(self, ping):
+        self._send_encode("evicted_binding", priority=3)
+        broker = Redis.from_url(_broker_url(READ_BROKER_DB))
+        self.addCleanup(broker.close)
+        self.assertEqual(broker.delete(f"{self.key_prefix}_kombu.binding.evicted_binding"), 1)
+
+        self._assert_refuses("evicted_binding")
 
     def test_refuses_while_a_routed_queue_holds_a_message(self, ping):
         self._route_tasks({"encode_media": {"queue": "routed_encodes"}})
