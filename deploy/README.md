@@ -628,13 +628,13 @@ broker is the cache URL, `REDIS_LOCATION`.
   URL. Before any service starts, it stops when the broker database holds a
   key, or when the Redis server does not have that database or does not
   answer. It writes `/etc/cinematacms/app.env` only after these checks pass.
-  On a server that already has that file, it keeps the broker that the file
-  names or implies, and ignores `CELERY_BROKER_URL` and `REDIS_LOCATION` in
-  its own environment.
+  On a server that already has that file, it derives no broker and runs no
+  check: it writes each setting that its own environment holds into the file,
+  as a release does.
 - A release never changes the broker of an existing server.
-  `deploy/apply-release-config.sh` writes each setting that its own
-  environment holds into `app.env`, so run it from a shell that does not
-  export `CELERY_BROKER_URL`.
+  `deploy/apply-release-config.sh` and `install.sh` write each setting that
+  their own environment holds into `app.env`, so run them from a shell that
+  exports no `CELERY_BROKER_URL` or `REDIS_LOCATION` other than the server's.
 - While the broker shares the cache's database, each `manage.py` command
   prints the warning `cms.W001`. The check reads the settings and asks no
   server. It takes two host names for two servers, except `localhost` and the
@@ -744,16 +744,49 @@ Choose another one.
 
    Then repeat the commands of step 3 until they report no task. A request
    that arrived before the stop can have queued one.
-5. Stop the workers. `systemctl stop` sends `SIGTERM`, a warm shutdown, so a
-   worker finishes its running task before it exits:
+5. Stop the workers with a warm shutdown. A task can start after the last
+   check of step 4: an upload queues `media_init` to run 5 seconds later, for
+   example. Do not stop a worker with `systemctl stop` or `systemctl kill`:
+   the stop of a worker unit also sends `SIGTERM` to the pool processes, which
+   ends their tasks, and in three of the units the main process is a shell,
+   not Celery. Each unit also restarts its worker when it exits. So turn the
+   restart off until step 8, then send `SIGTERM` to the Celery process of each
+   unit. It takes no new task and exits when its running tasks end:
 
    ```bash
-   systemctl stop celery_long celery_short celery_whisper celery_email
+   workers="celery_long celery_short celery_whisper celery_email"
+   for unit in $workers; do
+     mkdir -p "/run/systemd/system/$unit.service.d"
+     printf '[Service]\nRestart=no\n' > "/run/systemd/system/$unit.service.d/broker-switch.conf"
+   done
+   systemctl daemon-reload
+   for unit in $workers; do
+     pid="$(cat "/home/cinemata/cinematacms/pids/$unit.service.pid")"
+     if [ "$(ps -o unit= -p "$pid")" = "$unit.service" ]; then
+       kill -TERM "$pid"
+     else
+       echo "$unit has no Celery process $pid"
+     fi
+   done
+   timeout 10m sh -c "while systemctl is-active $workers | grep -qx active; do sleep 5; done"
+   systemctl is-active $workers
    count_tasks
    ```
 
-   Each line must end in `holds 0 tasks`. When one does not, start the four
-   workers, wait as in step 3, and stop them again.
+   `systemctl is-active` prints one line for each worker. A worker that has
+   exited prints `inactive`, or `failed` in the three units whose `ExecStop`
+   then finds no process to signal. A line `active` is a worker that is still
+   running a task, which `as_app celery -A cms inspect active` names. Run the
+   `timeout` line again until no line says `active`. A line
+   `has no Celery process` means that the PID file names no process of that
+   unit: read the Celery PID from `systemctl status <unit>` and run
+   `kill -TERM <PID>`.
+
+   Each line of `count_tasks` must then end in `holds 0 tasks`. A task that
+   was waiting for its countdown returns to its queue, and so does an encode
+   that the long worker stops when it shuts down. When a line does not end in
+   `holds 0 tasks`, start the four workers, wait as in step 3, and run this
+   step again.
 6. Save `app.env`, then set the new broker in it:
 
    ```bash
@@ -772,9 +805,11 @@ Choose another one.
    count_tasks
    ```
 
-8. Start the services:
+8. Turn the restart of the workers back on, and start the services:
 
    ```bash
+   rm -f /run/systemd/system/celery_{long,short,whisper,email}.service.d/broker-switch.conf
+   systemctl daemon-reload
    systemctl start mediacms celery_beat celery_long celery_short celery_whisper celery_email
    ```
 

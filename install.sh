@@ -201,14 +201,13 @@ for url in sorted(broker_urls()):
     fi
 }
 
-# A server that has the runtime environment file keeps the broker that the file names or implies, as a release does,
-# because its queued tasks are in that database, so the installer's own broker and cache settings do not reach it. A
-# new server gets the file only after its broker passes both checks, so a failed check leaves no file whose broker a
-# restart or another run of the installer would take.
+# A server that has the runtime environment file gets no derived broker, because its queued tasks are in the database
+# that its services use now. Its file is rendered in place as a release renders it: a setting in the installer's
+# environment replaces the file's. A new server gets the file only after its broker passes both checks, so a failed
+# check leaves no file whose broker a restart or another run of the installer would take.
 create_runtime_environment() {
     local app_env="$1"
     if [ -e "$app_env" ]; then
-        unset CELERY_BROKER_URL REDIS_LOCATION
         render_and_load_app_env "$app_env"
         return 0
     fi

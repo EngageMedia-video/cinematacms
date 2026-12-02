@@ -1256,17 +1256,6 @@ class InstallScriptTests(unittest.TestCase):
         for name, broker, installer_environment in (
             ("an implied broker", "", {}),
             ("a named broker", f"CELERY_BROKER_URL={redis.url(1)}\n", {}),
-            # A shell can export settings of a new server; the file of the server keeps its own.
-            (
-                "an implied broker and other settings in the shell",
-                "",
-                {"CELERY_BROKER_URL": redis.url(2), "REDIS_LOCATION": redis.url(2)},
-            ),
-            (
-                "a named broker and other settings in the shell",
-                f"CELERY_BROKER_URL={redis.url(1)}\n",
-                {"CELERY_BROKER_URL": redis.url(2), "REDIS_LOCATION": redis.url(2)},
-            ),
         ):
             with self.subTest(name):
                 app_env = self.test_root / name / "app.env"
@@ -1281,6 +1270,50 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertEqual(redis_settings, f"{broker}REDIS_LOCATION={redis.url(1)}\n")
                 self.assertIn("SECRET_KEY=kept\n", written)
                 self.assertEqual(redis.commands, [])
+
+    def test_an_installer_run_on_an_existing_server_renders_its_runtime_environment_as_main_does(self):
+        # The services of this server read REDIS_LOCATION from the checkout's .env, and the installer's shell
+        # exports the same URL. Main writes the shell's URL into the file, so the broker stays in database 5.
+        redis = FakeRedisServer(self, {5: {"queued-task": 1}})
+        installer_environment = {"REDIS_LOCATION": redis.url(5)}
+        seeded = self.test_root / "seeded" / "app.env"
+        subprocess.run(
+            [
+                sys.executable,
+                "deploy/render-app-env.py",
+                "--output",
+                seeded,
+                "--domain",
+                "x",
+                "--otel-enabled",
+                "false",
+            ],
+            cwd=PROJECT_ROOT,
+            env=ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS,
+            check=True,
+        )
+        without_redis_settings = "".join(
+            line for line in seeded.read_text().splitlines(keepends=True) if not line.startswith("REDIS_LOCATION=")
+        )
+        app_env, rendered_by_main = (self.test_root / name / "app.env" for name in ("installer", "main"))
+        for path in (app_env, rendered_by_main):
+            path.parent.mkdir()
+            path.write_text(without_redis_settings)
+
+        result = self.create_runtime_environment(app_env, **installer_environment)
+        subprocess.run(
+            # The command of main's install.sh, with the environment that the installer step receives.
+            ["python3", "deploy/render-app-env.py", "--output", rendered_by_main, "--domain", "video.example.org"]
+            + ["--otel-enabled", "false"],
+            cwd=PROJECT_ROOT,
+            env={**ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS, **installer_environment},
+            check=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"REDIS_LOCATION={redis.url(5)}\n", app_env.read_text())
+        self.assertEqual(app_env.read_text(), rendered_by_main.read_text())
+        self.assertEqual(redis.commands, [])
 
     def test_installer_settles_the_broker_database_before_a_task_can_be_queued(self):
         steps = installer_steps()
@@ -1578,12 +1611,39 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
         switch = section.index('echo "CELERY_BROKER_URL=$NEW_BROKER" >> /etc/cinematacms/app.env')
         before, after = section[:switch], section[switch:]
         stops = list(re.finditer(r"^ +systemctl stop ([a-z_ ]+)$", before, re.M))
+        warm_stop = re.search(r'^ +workers="([a-z_ ]+)"$', before, re.M)
 
-        stopped = " ".join(stop.group(1) for stop in stops).split()
+        stopped = " ".join(stop.group(1) for stop in stops).split() + warm_stop.group(1).split()
         self.assertEqual(sorted(stopped), sorted(self.deploy_restarted_units()))
-        self.assertRegex(before[stops[-1].end() :], r"\n +count_tasks\n")
+        self.assertRegex(before[max(stops[-1].end(), warm_stop.end()) :], r"\n +count_tasks\n")
         self.assertNotRegex(before, r"(?m)^ +systemctl (?:start|restart) ")
         self.assertRegex(after, r"(?m)^ +systemctl start ")
+
+    def test_the_runbook_lets_each_worker_finish_the_task_it_runs(self):
+        # A task can start after the last check, such as the media_init that an upload queues with a countdown.
+        # The stop of a unit also signals the pool processes, which ends their tasks, and Restart= brings back a
+        # worker that exits, so the runbook turns the restart off and sends SIGTERM to each Celery process alone.
+        section = self.section()
+        first_start = section.index("systemctl start ")
+        workers = [unit for unit in self.WORKER_UNITS if "CELERY_QUEUE=" in unit.read_text()]
+
+        warm_stop = re.search(r'^ +workers="([a-z_ ]+)"$', section, re.M)
+        self.assertEqual(sorted(warm_stop.group(1).split()), sorted(unit.stem for unit in workers))
+        restart_off = section.index(
+            """printf '[Service]\\nRestart=no\\n' > "/run/systemd/system/$unit.service.d/broker-switch.conf\""""
+        )
+        restart_back = section.index(
+            "rm -f /run/systemd/system/celery_{long,short,whisper,email}.service.d/broker-switch.conf"
+        )
+        self.assertLess(restart_off, restart_back)
+        self.assertLess(restart_back, first_start)
+        for unit in workers:
+            with self.subTest(unit.name):
+                text = unit.read_text()
+                pid_file = re.search(r'^Environment=CELERYD_PID_FILE="(.+)"$', text, re.M).group(1)
+                self.assertIn("--pidfile=${CELERYD_PID_FILE}", text)
+                self.assertIn(f'pid="$(cat "{pid_file.replace("%n", "$unit.service")}")"', section)
+                self.assertNotRegex(section, rf"(?m)^ +systemctl (?:stop|kill) [a-z_ ]*\b{unit.stem}\b")
 
     def test_the_runbook_waits_for_every_worker(self):
         workers = [re.search(r" -n (\w+)@%H ", unit.read_text()) for unit in self.WORKER_UNITS]
