@@ -391,8 +391,9 @@ redis-cli CONFIG GET appendonly
 The restart loads the append-only file, so the queued tasks remain. A running
 encode keeps running while its worker reconnects. An encode that a worker had
 taken and not started waits one day, as the table above shows. Pass the broker
-URL to each `redis-cli` command (`redis-cli -u "$CELERY_BROKER_URL"`) when Redis
-does not listen on its default local port.
+URL from `/etc/cinematacms/app.env` to each `redis-cli` command
+(`redis-cli -u <CELERY_BROKER_URL, or REDIS_LOCATION when that is unset>`) when
+Redis does not listen on its default local port.
 
 ### Resend encodes after a broker purge
 
