@@ -209,10 +209,6 @@ class ObservabilityRedisAdapter:
         broker = self._broker()
         return sum(int(broker.llen(name)) for name in _priority_list_names(queue))
 
-    def unacknowledged_count(self) -> int:
-        """Count the messages of every queue that a worker took and has not acknowledged."""
-        return int(self._broker().hlen(RedisChannel.unacked_key))
-
 
 def _priority_list_names(queue: str) -> list[str]:
     """Name every Redis list that holds messages of one Celery queue.

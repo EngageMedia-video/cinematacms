@@ -300,13 +300,14 @@ We recommend two settings for the Redis that `CELERY_BROKER_URL` names (or
   session writes too once it reaches `maxmemory`. The stock Ubuntu Redis sets
   no `maxmemory`, so it evicts nothing.
 
-### Resend encodes after a broker purge
+### Mark lost encodes failed after a broker purge
 
 A purge of the Celery queues removes the messages of encodes that were waiting.
-Their rows stay pending and dispatched, so nothing sends them again. Follow
-[Resend lost encodes after a broker purge](../docs/admin-guides/lost-encode-resend.md)
+Their rows stay pending and dispatched, so nothing sends them again, and they
+hold their uploader's encode slots. Follow
+[Mark lost encodes failed after a broker purge](../docs/admin-guides/fail-lost-encodes.md)
 in a maintenance window after every deliberate purge, and after Redis stops
-uncleanly.
+uncleanly. Then encode the listed media again.
 
 ## Upgrade a server from Ubuntu 22.04 to 24.04
 
