@@ -115,6 +115,43 @@ class ListedVisitorQueryTests(TestCase):
                 listing.refresh_from_db()
                 self.assertEqual(listing.listings_thumbnail, self.listed.thumbnail_url)
 
+    def test_listing_without_listed_media_loses_its_stored_thumbnail(self):
+        country_code, country_title = lists.video_countries[1]
+        Language.objects.create(code="xr", title="Unlisted Test Language")
+        stale = {"listings_thumbnail": "/media/thumbnails/stale.jpg"}
+        listings = [
+            Category.objects.create(title="Unlisted category", **stale),
+            Tag.objects.create(title="unlisted-tag", **stale),
+            Topic.objects.create(title="Unlisted topic", **stale),
+            MediaLanguage.objects.create(title="Unlisted Test Language", **stale),
+            MediaCountry.objects.create(title=country_title, **stale),
+        ]
+        film = create_test_media(self.owner, encoding_status="fail", media_language="xr", media_country=country_code)
+        film.category.add(listings[0])
+        film.tags.add(listings[1])
+        film.topics.add(listings[2])
+
+        update_listings_thumbnails()
+
+        for listing in listings:
+            with self.subTest(type(listing).__name__):
+                listing.refresh_from_db()
+                self.assertEqual(listing.listings_thumbnail, "")
+
+    def test_listing_keeps_its_thumbnail_when_an_earlier_listing_used_its_listed_film(self):
+        shared = Tag.objects.create(title="shared-tag", listings_thumbnail="/media/thumbnails/kept.jpg")
+        self.listed.tags.add(shared)
+        # Tags are processed by media_count, so the main tag takes the only Listed film first.
+        Tag.objects.filter(pk=self.tag.pk).update(media_count=5)
+        Tag.objects.filter(pk=shared.pk).update(media_count=0)
+
+        update_listings_thumbnails()
+
+        shared.refresh_from_db()
+        self.tag.refresh_from_db()
+        self.assertEqual(self.tag.listings_thumbnail, self.listed.thumbnail_url)
+        self.assertEqual(shared.listings_thumbnail, "/media/thumbnails/kept.jpg")
+
     def test_fallback_thumbnails_come_only_from_listed_media(self):
         for listing in (self.category, self.tag):
             with self.subTest(type(listing).__name__):
