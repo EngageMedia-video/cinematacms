@@ -245,6 +245,7 @@ The **video player** group (`--site-player-accent-color`, `--site-player-progres
 | `bg/control/thumb` | `bg-bg-control-thumb` | `neutral-100` | `neutral-100` |
 | `bg/control/track-off` | `bg-bg-control-track-off` | `pacific-deep-900` | `pacific-deep-800` |
 | `bg/control/track-on` | `bg-bg-control-track-on` | `coral-reef-600` | `coral-reef-700` |
+| `bg/count` | `bg-bg-count` | `strait-blue-300` | `strait-blue-300` |
 | `bg/danger/default` | `bg-bg-danger` | `red-500` | `red-500` |
 | `bg/danger/hover` | `bg-bg-danger-hover` | `red-900` | `red-900` |
 | `bg/danger/strong` | `bg-bg-danger-strong` | `red-800` | `red-800` |
@@ -282,6 +283,8 @@ The **video player** group (`--site-player-accent-color`, `--site-player-progres
 | `bg/selected/strong` | `bg-bg-selected-strong` | `strait-blue-800` | `strait-blue-800` |
 | `bg/skeleton/default` | `bg-bg-skeleton` | `pacific-deep-100` | `pacific-deep-700` |
 | `bg/skeleton/strong` | `bg-bg-skeleton-strong` | `pacific-deep-200` | `pacific-deep-500` |
+| `bg/status/approved` | `bg-bg-status-approved` | `coral-reef-700` | `coral-reef-700` |
+| `bg/status/waiting` | `bg-bg-status-waiting` | `amber-700` | `amber-700` |
 | `bg/success/default` | `bg-bg-success` | `green-500` | `green-500` |
 | `bg/success/strong` | `bg-bg-success-strong` | `green-800` | `green-800` |
 | `bg/success/subtle` | `bg-bg-success-subtle` | `green-100` | `green-950` |
@@ -325,6 +328,7 @@ The **video player** group (`--site-player-accent-color`, `--site-player-progres
 | `text/on-chrome/muted` | `text-text-on-chrome-muted` | `pacific-deep-300` | `pacific-deep-300` |
 | `text/on-chrome/strong` | `text-text-on-chrome-strong` | `white` | `white` |
 | `text/on-control-checked` | `text-text-on-control-checked` | `pacific-deep-100` | `pacific-deep-900` |
+| `text/on-count` | `text-text-on-count` | `pacific-deep-800` | `pacific-deep-800` |
 | `text/on-emblem/amber-light` | `text-text-on-emblem-amber-light` | `amber-300` | `amber-300` |
 | `text/on-emblem/amber` | `text-text-on-emblem-amber` | `amber-500` | `amber-500` |
 | `text/on-emblem/blue-deep` | `text-text-on-emblem-blue-deep` | `strait-blue-200` | `strait-blue-200` |

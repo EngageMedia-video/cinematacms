@@ -1055,6 +1055,9 @@ body {
 	--bg-tertiary-hover: var(--cinemata-strait-blue-800);
 	--bg-accent-hover: var(--cinemata-sunset-horizon-500);
 	--bg-media: var(--cinemata-black);
+	--bg-status-approved: var(--cinemata-coral-reef-700);
+	--bg-status-waiting: var(--cinemata-amber-700);
+	--bg-count: var(--cinemata-strait-blue-300);
 	--border-active: var(--cinemata-coral-reef-400p);
 	--border-chrome: var(--cinemata-pacific-deep-700);
 	--border-danger: var(--cinemata-red-500);
@@ -1106,6 +1109,7 @@ body {
 	--text-on-tertiary: var(--cinemata-strait-blue-100);
 	--text-on-media: var(--cinemata-strait-blue-500);
 	--text-required: var(--cinemata-red-400);
+	--text-on-count: var(--cinemata-pacific-deep-800);
 }
 
 body.dark_theme {
@@ -1223,6 +1227,9 @@ body.dark_theme {
 	--color-bg-tertiary-hover: var(--bg-tertiary-hover);
 	--color-bg-accent-hover: var(--bg-accent-hover);
 	--color-bg-media: var(--bg-media);
+	--color-bg-status-approved: var(--bg-status-approved);
+	--color-bg-status-waiting: var(--bg-status-waiting);
+	--color-bg-count: var(--bg-count);
 	--color-border-active: var(--border-active);
 	--color-border-chrome: var(--border-chrome);
 	--color-border-danger: var(--border-danger);
@@ -1274,6 +1281,7 @@ body.dark_theme {
 	--color-text-on-tertiary: var(--text-on-tertiary);
 	--color-text-on-media: var(--text-on-media);
 	--color-text-required: var(--text-required);
+	--color-text-on-count: var(--text-on-count);
 }
 /* END GENERATED color tokens */
 
