@@ -2158,10 +2158,9 @@ def _dispatch_deferred_encodings_inner():
                 encoding.media.friendly_token,
             )
             capture_unexpected_exception(error)
-            # The send can raise after the message left, so only a row this dispatch still owns goes back
-            Encoding.objects.filter(id=encoding.id, status="pending", task_id=task_id).update(
-                task_dispatched=False, task_id=""
-            )
+            # A started row stays dispatched. A pending row goes back even when another dispatch claimed it
+            # since, because that dispatch may have died before its own send.
+            Encoding.objects.filter(id=encoding.id, status="pending").update(task_dispatched=False, task_id="")
             continue
         dispatched_count += 1
 

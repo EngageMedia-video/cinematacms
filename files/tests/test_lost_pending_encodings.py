@@ -230,33 +230,32 @@ class EncodeDispatchTests(EncodingRowsMixin, TestCase):
                 encoding.refresh_from_db()
                 self.assertEqual((encoding.status, encoding.task_dispatched, encoding.task_id), ("fail", True, task_id))
 
-    @patch.object(celery_app.control, "ping", return_value=[])
-    def test_a_send_that_raised_after_the_operator_resent_its_row_leaves_the_resent_encode_dispatched(
-        self, ping, commands, kill_ffmpeg
+    @override_settings(MAX_USER_CONCURRENT_ENCODES=1)
+    def test_a_drain_whose_send_raised_leaves_its_row_to_the_next_drain_after_another_drain_died_on_it(
+        self, commands, kill_ffmpeg
     ):
-        """A send can hang for longer than the resend command waits, and the command then sends the row itself."""
+        """An upload over the rate limit defers a row the stalled drain claimed, and a second drain dies sending it."""
 
-        def the_operator_resends_the_row_before_the_send_raises(*args, **message):
-            if len(self.encode_queue.call_args_list) > 1:
-                return self.broker.publish(*args, **message)
-            self._resend_lost_encodings("--resend")
+        class DrainDied(BaseException):
+            pass
+
+        encoding = self._deferred_long_ago()
+
+        def the_first_drain_stalls_until_a_second_drain_died_on_the_row(*args, **message):
+            self.encode_queue.side_effect = DrainDied
+            self.media._dispatch_encoding(Encoding.objects.get(pk=encoding.pk), self.profile, force=True)
+            with self.assertRaises(DrainDied):
+                tasks._dispatch_deferred_encodings_inner()
             raise BrokerConnectionError("publish timed out")
 
-        for dispatch in (self._dispatch_from_the_drain, self._dispatch_from_an_upload):
-            with self.subTest(dispatch.__name__):
-                self.encode_queue.reset_mock()
-                self.broker.purge()
-                self.encode_queue.side_effect = the_operator_resends_the_row_before_the_send_raises
+        self.encode_queue.side_effect = the_first_drain_stalls_until_a_second_drain_died_on_the_row
+        tasks._dispatch_deferred_encodings_inner()
+        self.encode_queue.side_effect = self.broker.publish
+        tasks._dispatch_deferred_encodings_inner()
 
-                encoding = dispatch()
-
-                (_, resent_task_id) = self._sent()[-1]
-                encoding.refresh_from_db()
-                self.assertEqual(
-                    (encoding.status, encoding.task_dispatched, encoding.task_id), ("pending", True, resent_task_id)
-                )
-                self.assertEqual(self.broker.queued_task_ids(), [resent_task_id])
-                self._remove(encoding)
+        (queued_task_id,) = self.broker.queued_task_ids()
+        encoding.refresh_from_db()
+        self.assertEqual((encoding.task_dispatched, encoding.task_id), (True, queued_task_id))
 
 
 class PreviewPriorityTests(EncodingRowsMixin, TestCase):
