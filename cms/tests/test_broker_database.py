@@ -4,7 +4,6 @@ import subprocess
 import sys
 from unittest import mock
 
-import redis
 from django.conf import settings
 from django.core.cache import caches as django_caches
 from django.core.checks import run_checks
@@ -29,11 +28,8 @@ PRINT_REDIS_URLS = (
 )
 
 
-def broker_database_warnings(broker, cache=CACHE_URL, eager=False, caches=None, ask_servers=False, **other_urls):
-    """Run the broker database check for a server that queues its tasks with these URLs.
-
-    With ask_servers, run it as "manage.py check --deploy" does.
-    """
+def broker_database_warnings(broker, cache=CACHE_URL, eager=False, caches=None, **other_urls):
+    """Run the broker database check for a server that queues its tasks with these URLs."""
     environment = {name: value for name, value in os.environ.items() if name not in BROKER_ENVIRONMENT}
     environment["CELERY_BROKER_URL"] = broker
     environment.update(other_urls)
@@ -42,7 +38,7 @@ def broker_database_warnings(broker, cache=CACHE_URL, eager=False, caches=None, 
         mock.patch.dict(os.environ, environment, clear=True),
         override_settings(CACHES=caches, CELERY_TASK_ALWAYS_EAGER=eager),
     ):
-        return run_checks(tags=[BROKER_DATABASE_CHECK_TAG], include_deployment_checks=ask_servers)
+        return run_checks(tags=[BROKER_DATABASE_CHECK_TAG])
 
 
 def database_that_the_cache_connects_to(cache):
@@ -321,147 +317,19 @@ class BrokerDatabaseCheckTests(SimpleTestCase):
                 self.assertEqual(apart, [])
 
 
-class RedisServers:
-    """Redis servers that answer a check in place of the network, and fail a test that writes to them."""
-
-    def __init__(self, run_id_of_each_address):
-        self.run_ids = run_id_of_each_address
-        self.databases = 16
-        self.commands = []
-
-    def execute(self, client, *command, **options):
-        connection = client.connection_pool.connection_kwargs
-        address = connection.get("path") or f"{connection['host']}:{connection['port']}"
-        if address not in self.run_ids:
-            raise redis.ConnectionError(f"Error 61 connecting to {address}. Connection refused.")
-        if int(connection.get("db") or 0) >= self.databases:
-            raise redis.ResponseError("DB index is out of range")
-        self.commands.append(command[0])
-        if command[0] == "PING":
-            return True
-        if command[0] == "INFO":
-            return {"run_id": self.run_ids[address]}
-        raise AssertionError(f"the check sent {command[0]}, which does not only read the server")
-
-    def answering(self):
-        return mock.patch.object(redis.Redis, "execute_command", lambda client, *c, **o: self.execute(client, *c, **o))
-
-
-class BrokerServerCheckTests(SimpleTestCase):
-    """With --deploy the check asks the Redis servers, which know what a URL cannot show."""
-
-    def setUp(self):
-        # One server answers to two names, and another server listens on port 6380.
-        self.servers = RedisServers({"127.0.0.1:6379": "first", "localhost.:6379": "first", "127.0.0.1:6380": "second"})
-        answering = self.servers.answering()
-        answering.start()
-        self.addCleanup(answering.stop)
-
-    def problems(self, broker, **server):
-        return broker_database_warnings(broker, ask_servers=True, **server)
-
-    def test_a_broker_in_the_cache_database_of_one_server_under_two_names_is_reported(self):
-        (warning,) = self.problems("redis://:broker-secret@localhost.:6379/1")
-
-        self.assertEqual(warning.id, "cms.W002")
-        self.assertIn("database 1", warning.msg)
-        self.assertIn("'default'", warning.msg)
-        self.assertIn("localhost.:6379", warning.msg)
-        self.assertNotIn("broker-secret", warning.msg + warning.hint)
-
-    def test_a_broker_with_a_database_of_its_own_on_the_cache_server_is_not_reported(self):
-        self.assertEqual(self.problems("redis://localhost.:6379/2"), [])
-
-    def test_a_broker_on_another_server_than_the_cache_is_not_reported(self):
-        self.assertEqual(self.problems("redis://127.0.0.1:6380/1"), [])
-
-    def test_a_cache_database_from_the_options_of_the_cache_is_recognized_on_the_server(self):
-        for name, backend, options in (
-            ("Django", DJANGO_BUILT_IN_REDIS, {"db": 5}),
-            ("django-redis", DJANGO_REDIS, {"CONNECTION_POOL_KWARGS": {"db": 5}}),
-        ):
-            caches = {"sessions": {"BACKEND": backend, "LOCATION": "redis://127.0.0.1:6379", "OPTIONS": options}}
-            with self.subTest(name):
-                (warning,) = self.problems("redis://localhost.:6379/5", caches=caches)
-
-                self.assertEqual(warning.id, "cms.W002")
-                self.assertIn("'sessions'", warning.msg)
-                self.assertEqual(self.problems("redis://localhost.:6379/0", caches=caches), [])
-
-    def test_a_separate_read_or_write_url_in_the_cache_database_is_reported(self):
-        for name in ("CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL"):
-            with self.subTest(name=name):
-                problems = self.problems("redis://127.0.0.1:6379/2", **{name: "redis://localhost.:6379/1"})
-
-                self.assertEqual([problem.id for problem in problems], ["cms.W002"])
-
-    def test_a_broker_database_that_the_server_does_not_have_is_reported(self):
-        self.servers.databases = 2
-
-        (error,) = self.problems("redis://:broker-secret@127.0.0.1:6379/2")
-
-        self.assertEqual(error.id, "cms.E001")
-        self.assertIn("DB index is out of range", error.msg)
-        self.assertIn("127.0.0.1:6379/2", error.msg)
-        self.assertNotIn("broker-secret", error.msg + error.hint)
-
-    def test_a_broker_url_that_kombu_refuses_is_reported(self):
-        for broker in (
-            "redis://127.0.0.1:6379/mistyped",
-            "redis://127.0.0.1:6379/1?db=2",
-            "an-unknown-transport://x/1",
-        ):
-            with self.subTest(broker=broker):
-                problems = self.problems(broker, cache="redis://127.0.0.1:6379/5")
-
-                self.assertEqual([problem.id for problem in problems], ["cms.E001"])
-
-    def test_a_broker_that_does_not_answer_is_reported(self):
-        (error,) = self.problems("redis://queues.example:6379/2")
-
-        self.assertEqual(error.id, "cms.E001")
-        self.assertIn("queues.example:6379", error.msg)
-
-    def test_a_cache_that_does_not_answer_is_reported_because_the_broker_cannot_be_told_from_it(self):
-        (error,) = self.problems("redis://127.0.0.1:6379/2", cache="redis://:cache-secret@cache.example:6379/1")
-
-        self.assertEqual(error.id, "cms.E001")
-        self.assertIn("'default'", error.msg)
-        self.assertNotIn("cache-secret", error.msg + error.hint)
-
-    def test_a_broker_or_a_cache_that_is_not_redis_is_not_asked(self):
-        local_memory = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": CACHE_URL}}
-
-        self.assertEqual(self.problems("memory://"), [])
-        self.assertEqual(self.problems("redis://127.0.0.1:6379/1", caches=local_memory), [])
-
-    def test_tasks_that_run_in_the_caller_are_never_queued_so_no_server_is_asked(self):
-        self.assertEqual(self.problems("redis://localhost.:6379/1", eager=True), [])
-        self.assertEqual(self.servers.commands, [])
-
-    def test_the_check_only_reads_the_servers(self):
-        self.problems("redis://localhost.:6379/1")
-
-        self.assertEqual(set(self.servers.commands), {"PING", "INFO"})
-
-    def test_a_command_that_is_not_the_deploy_check_asks_no_server(self):
-        self.assertEqual(broker_database_warnings("redis://localhost.:6379/1"), [])
-        self.assertEqual(self.servers.commands, [])
-
-
 class InstallerBrokerCheckTests(SimpleTestCase):
     """install.sh stops a new server when this command fails."""
 
     INSTALLER_CHECK = ["check", "--tag", BROKER_DATABASE_CHECK_TAG, "--fail-level", "WARNING"]
 
-    def run_installer_check(self, broker, *options):
+    def run_installer_check(self, broker):
         environment = {name: value for name, value in os.environ.items() if name not in BROKER_ENVIRONMENT}
         caches = {"default": {"BACKEND": DJANGO_REDIS, "LOCATION": CACHE_URL}}
         with (
             mock.patch.dict(os.environ, {**environment, "CELERY_BROKER_URL": broker}, clear=True),
             override_settings(CACHES=caches, CELERY_TASK_ALWAYS_EAGER=False),
         ):
-            call_command(*self.INSTALLER_CHECK, *options)
+            call_command(*self.INSTALLER_CHECK)
 
     def test_the_check_command_fails_for_a_broker_in_the_cache_database(self):
         with self.assertRaisesRegex(SystemCheckError, "cms.W001"):
@@ -469,15 +337,6 @@ class InstallerBrokerCheckTests(SimpleTestCase):
 
     def test_the_check_command_passes_for_a_broker_with_a_database_of_its_own(self):
         self.run_installer_check("redis://127.0.0.1:6379/2")
-
-    def test_the_deploy_check_command_fails_for_what_only_the_servers_show(self):
-        servers = RedisServers({"127.0.0.1:6379": "first", "localhost.:6379": "first"})
-        servers.databases = 2
-        for broker, problem in (("redis://localhost.:6379/1", "cms.W002"), ("redis://127.0.0.1:6379/2", "cms.E001")):
-            with self.subTest(broker=broker), servers.answering(), self.assertRaisesRegex(SystemCheckError, problem):
-                self.run_installer_check(broker, "--deploy")
-        with servers.answering():
-            self.run_installer_check("redis://localhost.:6379/0", "--deploy")
 
 
 def redis_urls_of_settings_loaded_with(**redis_environment) -> dict:

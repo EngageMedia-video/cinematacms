@@ -16,7 +16,6 @@ from typing import Any
 
 from django.conf import settings
 from django.core.cache import cache as django_cache
-from django.core.cache import caches as django_caches
 
 from files.metrics import (
     CACHE_ITEMS_TOTAL,
@@ -489,11 +488,6 @@ class BoundCacheAdapter:
 
     def supports(self, method: str) -> bool:
         return self.adapter.supports(method)
-
-
-def cache_backend(alias: str):
-    """Return the Django cache backend of an alias, for a system check that asks its server and touches no entry."""
-    return django_caches[alias]
 
 
 owned_cache = OwnedCacheAdapter()

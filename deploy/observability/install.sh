@@ -293,7 +293,7 @@ write_environment_files() {
   } > "${ETC_DIR}/stack.env"
   printf 'DATA_SOURCE_NAME=%q\n' "$POSTGRES_DSN" > "${ETC_DIR}/postgres-exporter.env"
   {
-    printf 'REDIS_ADDR=%q\n' "$(redis_exporter_address "$REDIS_URL")"
+    printf 'REDIS_ADDR=%q\n' "$REDIS_URL"
     printf 'REDIS_EXPORTER_CHECK_SINGLE_KEYS=%q\n' "$(celery_queue_keys)"
   } > "${ETC_DIR}/redis-exporter.env"
   printf 'CE_BROKER_URL=%q\n' "$REDIS_URL" > "${ETC_DIR}/celery-exporter.env"
@@ -359,57 +359,30 @@ install_configuration() {
   configure_postgres_monitor_role
 }
 
-# Database number of a Redis URL, read by the redis-py of the application so that no second reading of the URL exists.
+# Database number of a redis:// URL: the first path segment, db 0 when absent or not numeric.
 redis_database_number() {
-  local app_python="${APP_PYTHON:-/home/cinemata/venv/bin/python}"
-  [[ -x "$app_python" ]] \
-    || fail "cannot read the Redis URL for the exporters without the Python of the application at ${app_python}"
-  REDIS_URL="$1" "$app_python" -c '
-import os
-from urllib.parse import urlsplit
-from redis.connection import parse_url
-url = os.environ["REDIS_URL"]
-connection = parse_url(url)
-# redis-py connects to database 0 when the path of a TCP URL is not a number, and Celery refuses such a URL.
-path_is_not_a_number = "db" not in connection and "path" not in connection and urlsplit(url).path.strip("/")
-if path_is_not_a_number:
-    raise SystemExit(1)
-print(connection.get("db", 0), end="")' 2>/dev/null \
-    || fail "cannot read the database of the Redis URL for the exporters; write it as redis://127.0.0.1:6379/2"
+  local url="${1%%\?*}" authority_and_path path
+  authority_and_path="${url#*://}"
+  [[ "$authority_and_path" == */* ]] || { printf '0'; return; }
+  path="${authority_and_path#*/}"
+  path="${path%%/*}"
+  [[ "$path" =~ ^[0-9]+$ ]] && printf '%s' "$path" || printf '0'
 }
 
-# Address of a Redis URL for the Redis exporter. Its client, Redigo, reads only digits as the database of a TCP URL,
-# and the application accepts more forms, so the path becomes the number that the application connects to.
-redis_exporter_address() {
-  local database
-  database="$(redis_database_number "$1")"
-  REDIS_URL="$1" REDIS_DATABASE="$database" "${APP_PYTHON:-/home/cinemata/venv/bin/python}" -c '
-import os
-from urllib.parse import urlsplit
-address = os.environ["REDIS_URL"]
-url = urlsplit(address)
-if url.scheme in ("redis", "rediss"):
-    address = url._replace(path="/" + os.environ["REDIS_DATABASE"]).geturl()
-print(address, end="")'
-}
-
-# The exporters read the Celery queues, so they follow the broker that the application uses. Exporters on another
-# database report empty queues, so the installer stops when it cannot tell which one that is.
+# The exporters read the Celery queues, so they follow the broker that the application sends tasks to.
 follow_application_broker() {
-  if [[ -z "$REDIS_URL" ]]; then
-    local app_env="${APP_ENV_FILE:-/etc/cinematacms/app.env}"
-    local remedy="set REDIS_URL in the observability environment file to the Redis database that holds the Celery queues"
-    [[ -r "$app_env" ]] || fail "cannot read ${app_env} to find the Celery broker; ${remedy}"
-    # deploy/render-app-env.py writes this file for a shell, and restart_script.sh loads it the same way. A shell of
-    # its own stops at the first line that fails; a subshell of this script would not, left of the "||".
-    # The queues are in the broker that Celery sends tasks to: CELERY_BROKER_WRITE_URL, or else CELERY_BROKER_URL.
-    REDIS_URL="$(bash -c 'set -e; unset CELERY_BROKER_URL CELERY_BROKER_WRITE_URL; . "$1"
-      printf "%s" "${CELERY_BROKER_WRITE_URL:-${CELERY_BROKER_URL:-}}"' bash "$app_env")" \
-      || fail "a shell cannot load ${app_env}, so its Celery broker is unknown; correct the file or ${remedy}"
-    [[ -n "$REDIS_URL" ]] || fail "${app_env} names no CELERY_BROKER_URL; ${remedy}"
-  fi
-  # celery_queue_keys reads the number inside a command substitution, which would hide a refusal.
-  redis_database_number "$REDIS_URL" >/dev/null
+  [[ -z "$REDIS_URL" ]] || return 0
+  local app_env="${APP_ENV_FILE:-/etc/cinematacms/app.env}"
+  local remedy="set REDIS_URL in the observability environment file to the Redis database that holds the Celery queues"
+  [[ -r "$app_env" ]] || fail "cannot read ${app_env} to find the Celery broker; ${remedy}"
+  # deploy/render-app-env.py writes this file for a shell, and restart_script.sh loads it the same way. A shell of
+  # its own stops at the first line that fails; a subshell of this script would not, left of the "||".
+  # Celery sends tasks to CELERY_BROKER_WRITE_URL, or else CELERY_BROKER_URL, which cms/settings.py defaults to
+  # REDIS_LOCATION and its default.
+  REDIS_URL="$(bash -c 'set -e; unset CELERY_BROKER_URL CELERY_BROKER_WRITE_URL REDIS_LOCATION; . "$1"
+    printf "%s" "${CELERY_BROKER_WRITE_URL:-${CELERY_BROKER_URL:-${REDIS_LOCATION:-redis://127.0.0.1:6379/1}}}"' \
+    bash "$app_env")" \
+    || fail "a shell cannot load ${app_env}, so its Celery broker is unknown; correct the file or ${remedy}"
 }
 
 # Queues the worker units consume. cms/tests/test_celery_queues.py checks this list against

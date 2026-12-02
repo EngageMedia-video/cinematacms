@@ -123,19 +123,6 @@ install_postgresql() {
         fail "could not install PostgreSQL $POSTGRESQL_MAJOR_VERSION"
 }
 
-# Services that were installed may hold queued tasks, and a second installation could move the Celery queues away
-# from them. The unit files are the mark, because every installed server has them and an installation that stopped
-# before its services has none.
-refuse_installed_host() {
-    local systemd_units="$1"
-    local unit
-    for unit in mediacms celery_long celery_short celery_whisper celery_email celery_beat; do
-        if [ -e "$systemd_units/$unit.service" ]; then
-            fail "$systemd_units/$unit.service exists, so the CinemataCMS services are installed here; update this server with deploy/apply-release-config.sh"
-        fi
-    done
-}
-
 # Management commands of the installer run with the settings and keys that the services read from this file.
 render_and_load_app_env() {
     local app_env="$1"
@@ -177,29 +164,41 @@ give_broker_a_database_of_its_own() {
     render_and_load_app_env "$app_env"
 }
 
-# The application's own check compares the two URLs as the cache client and Celery read them. With --deploy after
-# the file it also asks the Redis servers, which alone show a database that a server does not have and one server
-# under two names. It runs with the settings of the runtime environment file alone, because the services get no
-# setting from the installer's shell.
+# The application's own check compares the two URLs as the cache client and Celery read them. It runs with the
+# settings of the runtime environment file alone, because the services get no setting from the installer's shell.
 require_broker_database_apart_from_cache() {
     local app_env="$1"
-    shift
     local report
     if report="$(env -i PATH="$PATH" bash -c \
-        'set -ea; . "$1"; set +a; shift; exec python manage.py check --tag celery_broker --fail-level WARNING "$@"' \
-        bash "$app_env" "$@" 2>&1)"; then
+        'set -ea; . "$1"; set +a; exec python manage.py check --tag celery_broker --fail-level WARNING' \
+        bash "$app_env" 2>&1)"; then
         return 0
     fi
     echo "$report" >&2
     case "$report" in
-        *cms.W001*|*cms.W002*)
+        *cms.W001*)
             fail "the Celery broker must not use a cache's Redis database; set CELERY_BROKER_URL to another database"
-            ;;
-        *cms.E001*)
-            fail "a Redis server does not confirm the Celery broker database; set the URL that the report above names to a database that its server has, or start that server"
             ;;
     esac
     fail "the check of the Celery broker database did not run, so the error above is not about the broker"
+}
+
+# The workers consume every task in the broker database, including the tasks of another application that uses it, so
+# the installation proceeds only when Redis reports that database empty. A server that does not answer, or does not
+# have the database, stops the installation too.
+require_empty_broker_database() {
+    local app_env="$1"
+    if ! env -i PATH="$PATH" bash -c 'set -ea; . "$1"; set +a; exec python manage.py shell -c "$2"' \
+        bash "$app_env" '
+from cms.celery import app, broker_urls
+for url in sorted(broker_urls()):
+    with app.connection(url) as connection:
+        keys = connection.channel().client.dbsize()
+    if keys != 0:
+        raise SystemExit(f"{connection.as_uri()} holds {keys} keys")
+'; then
+        fail "the Celery broker needs an empty Redis database that its server has; set CELERY_BROKER_URL to one"
+    fi
 }
 
 ensure_services_ready() {
@@ -453,7 +452,6 @@ if [ "$SCRIPT_DIR" != "$EXPECTED_DIR" ]; then
     exit 1
 fi
 
-refuse_installed_host /etc/systemd/system
 
 if [ "$NON_INTERACTIVE" = false ]; then
     while true; do
@@ -553,7 +551,8 @@ give_broker_a_database_of_its_own /etc/cinematacms/app.env
 # The application opens its log file when it starts, so the directory comes before the first management command.
 mkdir -p logs
 mkdir -p pids
-require_broker_database_apart_from_cache /etc/cinematacms/app.env --deploy
+require_broker_database_apart_from_cache /etc/cinematacms/app.env
+require_empty_broker_database /etc/cinematacms/app.env
 
 # Build frontend if Node.js is available
 CURRENT_STEP="frontend build"

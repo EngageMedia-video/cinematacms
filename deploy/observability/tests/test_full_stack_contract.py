@@ -2,7 +2,6 @@ import ast
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -16,7 +15,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from unittest import mock
 
-import redis
 import yaml
 from celery import Celery
 
@@ -752,14 +750,7 @@ class FullStackContractTests(unittest.TestCase):
 
     BROKER_SETTINGS_OF_CELERY = ("CELERY_BROKER_URL", "CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
 
-    def installed_exporter_redis_url(
-        self,
-        app_env,
-        redis_url=None,
-        inherited_broker=None,
-        app_python=sys.executable,
-        shown='printf "%s" "$REDIS_URL"',
-    ):
+    def installed_exporter_redis_url(self, app_env, redis_url=None, inherited_broker=None):
         """Run the installer up to its verification, and print the Redis URL that its exporters got."""
         environment = {
             name: value
@@ -767,23 +758,19 @@ class FullStackContractTests(unittest.TestCase):
             if name not in {"REDIS_LOCATION", "REDIS_URL", *self.BROKER_SETTINGS_OF_CELERY}
         }
         environment.update(
-            {
-                "APP_ENV_FILE": str(app_env),
-                "APP_PYTHON": str(app_python),
-                "INCIDENT_REFERENCE_LOOKUP_TOKEN": "token",
-                "GRAFANA_API_TOKEN": "token",
-            }
+            {"APP_ENV_FILE": str(app_env), "INCIDENT_REFERENCE_LOOKUP_TOKEN": "token", "GRAFANA_API_TOKEN": "token"}
         )
         if redis_url is not None:
             environment["REDIS_URL"] = redis_url
         if inherited_broker is not None:
-            environment.update(dict.fromkeys(self.BROKER_SETTINGS_OF_CELERY, inherited_broker))
+            environment.update(dict.fromkeys(("REDIS_LOCATION", *self.BROKER_SETTINGS_OF_CELERY), inherited_broker))
         as_root_on_a_managed_host = "id() { printf 0; }; require_managed_application_mode() { :; }"
         return subprocess.run(
             [
                 "bash",
                 "-c",
-                f'source "$1"; {as_root_on_a_managed_host}; verify_installation() {{ {shown}; }}; main --verify-only',
+                f'source "$1"; {as_root_on_a_managed_host}; verify_installation() {{ printf "%s" "$REDIS_URL"; }}; '
+                "main --verify-only",
                 "bash",
                 str(OBSERVABILITY / "install.sh"),
             ],
@@ -831,73 +818,33 @@ class FullStackContractTests(unittest.TestCase):
 
                 self.assertEqual((followed.returncode, followed.stdout), (0, celery_sends_to), followed.stderr)
 
-    def exporter_environment_files(self, broker):
-        """Return the environment files that the installer writes for the two exporters of a broker."""
+    def test_the_exporters_of_a_server_that_names_no_broker_read_the_cache_database(self):
+        for name, lines, expected in (
+            ("a cache URL", "REDIS_LOCATION=redis://127.0.0.1:6379/4\n", "redis://127.0.0.1:6379/4"),
+            ("no Redis URL", "PORTAL_NAME=Cinemata\n", "redis://127.0.0.1:6379/1"),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                app_env = Path(directory) / "app.env"
+                app_env.write_text(lines)
+
+                # cms/settings.py gives the broker the cache URL, and the cache its default URL.
+                followed = self.installed_exporter_redis_url(app_env, inherited_broker="redis://shell.example:6379/7")
+
+                self.assertEqual((followed.returncode, followed.stdout), (0, expected), followed.stderr)
+
+    def test_the_installer_stops_at_an_application_environment_that_it_cannot_load(self):
         with tempfile.TemporaryDirectory() as directory:
             app_env = Path(directory) / "app.env"
-            app_env.write_text(f"CELERY_BROKER_URL={shlex.quote(broker)}\n")
-            written = self.installed_exporter_redis_url(
-                app_env,
-                shown=(
-                    f'ETC_DIR="{directory}"; chown() {{ :; }}; write_environment_files; '
-                    'cat "$ETC_DIR/redis-exporter.env" "$ETC_DIR/celery-exporter.env"'
-                ),
-            )
-        self.assertEqual(written.returncode, 0, written.stderr)
-        loaded = subprocess.run(
-            ["bash", "-c", 'eval "$1"; printf "%s\\n%s" "$REDIS_ADDR" "$CE_BROKER_URL"', "bash", written.stdout],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        redis_exporter_address, celery_exporter_broker = loaded.stdout.split("\n")
-        return redis_exporter_address, celery_exporter_broker
-
-    def test_the_redis_exporter_gets_the_database_as_a_plain_number(self):
-        # The Redis exporter connects with Redigo, which reads only digits as the database of a URL.
-        for broker, address in {
-            "redis://127.0.0.1:6379/+3": "redis://127.0.0.1:6379/3",
-            "redis://127.0.0.1:6379/%31": "redis://127.0.0.1:6379/1",
-            "redis://127.0.0.1:6379//3": "redis://127.0.0.1:6379/3",
-            "redis://127.0.0.1:6379/03": "redis://127.0.0.1:6379/3",
-            "redis://127.0.0.1:6379": "redis://127.0.0.1:6379/0",
-            "redis://queues:p%40ss@[::1]:6380/+4?socket_timeout=5": "redis://queues:p%40ss@[::1]:6380/4?socket_timeout=5",
-            "rediss://queues.example/2": "rediss://queues.example/2",
-            "unix:///run/redis/redis.sock?db=5": "unix:///run/redis/redis.sock?db=5",
-        }.items():
-            with self.subTest(broker=broker):
-                redis_exporter_address, celery_exporter_broker = self.exporter_environment_files(broker)
-
-                self.assertEqual(redis_exporter_address, address)
-                self.assertEqual(
-                    {"db": 0, **redis.connection.parse_url(redis_exporter_address)},
-                    {"db": 0, **redis.connection.parse_url(broker)},
-                    "the exporter would read another server, database or login than the application",
-                )
-                # The Celery exporter connects with Kombu, as the application does, so it gets the URL as written.
-                self.assertEqual(celery_exporter_broker, broker)
-
-    def test_the_installer_stops_at_a_database_that_is_not_a_number(self):
-        with tempfile.TemporaryDirectory() as directory:
-            app_env = Path(directory) / "app.env"
-            app_env.write_text("CELERY_BROKER_URL=redis://:secret@127.0.0.1:6379/mistyped\n")
-
-            result = self.installed_exporter_redis_url(app_env)
-
-        self.assertEqual((result.returncode, result.stdout), (1, ""))
-        self.assertIn("cannot read the database of the Redis URL", result.stderr)
-        self.assertNotIn("secret", result.stderr)
-
-    def test_the_installer_stops_when_no_setting_names_the_broker(self):
-        with tempfile.TemporaryDirectory() as directory:
-            names_only_the_cache = Path(directory) / "app.env"
-            names_only_the_cache.write_text("REDIS_LOCATION=redis://127.0.0.1:6379/4\n")
-            for name, app_env in (
-                ("an application environment that names only the cache", names_only_the_cache),
-                ("no application environment", Path(directory) / "missing.env"),
+            for name, path, lines in (
+                ("a value that the shell runs as a command", app_env, "PORTAL_NAME=Cinemata CMS\n"),
+                ("a quote that never closes", app_env, "PORTAL_NAME='Cinemata\n"),
+                ("no application environment", Path(directory) / "missing.env", None),
             ):
                 with self.subTest(name):
-                    result = self.installed_exporter_redis_url(app_env, inherited_broker="redis://127.0.0.1:6379/9")
+                    if lines is not None:
+                        path.write_text(f"{lines}CELERY_BROKER_URL=redis://127.0.0.1:6379/2\n")
+
+                    result = self.installed_exporter_redis_url(path)
 
                     self.assertEqual((result.returncode, result.stdout), (1, ""))
                     self.assertIn("set REDIS_URL in the observability environment file", result.stderr)
@@ -916,64 +863,18 @@ class FullStackContractTests(unittest.TestCase):
             "redis://127.0.0.1:6379/1": "db1",
             "redis://127.0.0.1:6379": "db0",
             "redis://127.0.0.1:6379/": "db0",
-            "redis://127.0.0.1:6379/03": "db3",
-            "redis://127.0.0.1:6379/+3": "db3",
-            "redis://127.0.0.1:6379/%31": "db1",
-            "redis://127.0.0.1:6379//3": "db3",
+            "redis://127.0.0.1:6379/3/": "db3",
             "redis://:secret@127.0.0.1:6379/2?timeout=5": "db2",
             "redis://127.0.0.1:6379?timeout=5": "db0",
-            "rediss://127.0.0.1:6379/4": "db4",
-            "unix:///run/redis/redis.sock?db=5": "db5",
+            "redis://127.0.0.1:6379/notanumber": "db0",
         }.items():
             result = subprocess.run(
                 ["bash", "-c", f'{functions}\nREDIS_URL="$1"; celery_queue_keys', "bash", url],
-                env={**os.environ, "APP_PYTHON": sys.executable},
                 check=True,
                 capture_output=True,
                 text=True,
             )
             self.assertEqual(result.stdout, ",".join(f"{database}={key}" for key in expected_keys), url)
-            # The workers reach the broker through redis-py, so the exporters must watch the database that it selects.
-            self.assertEqual(database, f"db{redis.ConnectionPool.from_url(url).connection_kwargs.get('db', 0)}", url)
-
-    def test_the_installer_stops_at_a_redis_url_that_the_application_cannot_read(self):
-        for url in ("redis://:secret@127.0.0.1:6379/1?db=one", "memcached://:secret@127.0.0.1:11211"):
-            with tempfile.TemporaryDirectory() as directory:
-                app_env = Path(directory) / "app.env"
-                app_env.write_text(f"CELERY_BROKER_URL={url}\n")
-                for name, result in (
-                    ("the broker of the application", self.installed_exporter_redis_url(app_env)),
-                    ("REDIS_URL", self.installed_exporter_redis_url(app_env, redis_url=url)),
-                ):
-                    with self.subTest(name, url=url):
-                        self.assertEqual((result.returncode, result.stdout), (1, ""))
-                        self.assertIn("cannot read the database of the Redis URL", result.stderr)
-                        self.assertNotIn("secret", result.stderr)
-
-    def test_the_installer_stops_without_the_python_that_reads_the_redis_url(self):
-        with tempfile.TemporaryDirectory() as directory:
-            app_env = Path(directory) / "app.env"
-            app_env.write_text("CELERY_BROKER_URL=redis://127.0.0.1:6379/2\n")
-
-            result = self.installed_exporter_redis_url(app_env, app_python=Path(directory) / "no-venv/bin/python")
-
-        self.assertEqual((result.returncode, result.stdout), (1, ""))
-        self.assertIn("no-venv/bin/python", result.stderr)
-
-    def test_the_installer_stops_at_an_application_environment_that_a_shell_cannot_load(self):
-        with tempfile.TemporaryDirectory() as directory:
-            app_env = Path(directory) / "app.env"
-            for name, lines in (
-                ("a value that the shell runs as a command", "PORTAL_NAME=Cinemata CMS\n"),
-                ("a quote that never closes", "PORTAL_NAME='Cinemata\n"),
-            ):
-                with self.subTest(name):
-                    app_env.write_text(f"{lines}CELERY_BROKER_URL=redis://127.0.0.1:6379/2\n")
-
-                    result = self.installed_exporter_redis_url(app_env)
-
-                    self.assertEqual((result.returncode, result.stdout), (1, ""))
-                    self.assertIn("a shell cannot load", result.stderr)
 
     def test_application_metrics_listener_is_loopback_only(self):
         nginx = (OBSERVABILITY / "templates/nginx-app-metrics.conf").read_text()

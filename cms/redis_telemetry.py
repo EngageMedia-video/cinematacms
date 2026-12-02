@@ -207,10 +207,10 @@ class ObservabilityRedisAdapter:
 
     def queue_depth(self, queue: str) -> int:
         broker = self._broker()
-        return sum(int(broker.llen(name)) for name in priority_list_names(queue))
+        return sum(int(broker.llen(name)) for name in _priority_list_names(queue))
 
 
-def priority_list_names(queue: str) -> list[str]:
+def _priority_list_names(queue: str) -> list[str]:
     """Name every Redis list that holds messages of one Celery queue.
 
     The transport keeps the highest priority step under the queue's own name and

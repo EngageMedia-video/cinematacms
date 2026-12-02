@@ -5,8 +5,7 @@ the library that connects with it. A URL that its library refuses names no datab
 it connects, and a system check that raised would stop every management command.
 
 A URL names a server by its host, so one server under two names counts as two. A Sentinel broker or cache and a cache
-backend other than the two Redis backends below are not compared. server_database asks the server itself, and the
-check that calls it runs only on request, because it needs the servers to answer.
+backend other than the two Redis backends below are not compared.
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ from typing import NamedTuple
 from kombu import Connection
 from kombu.transport.redis import DEFAULT_DB, DEFAULT_PORT
 from kombu.utils.url import url_to_parts
-from redis import ConnectionPool, Redis
+from redis import ConnectionPool
 
 LOCAL_HOST = "127.0.0.1"
 KOMBU_REDIS_TRANSPORTS = {"redis", "rediss"}
@@ -31,24 +30,10 @@ class RedisDatabase(NamedTuple):
     number: int
 
 
-class RedisCacheBackend(NamedTuple):
-    """How one cache backend of Django reaches Redis."""
-
-    # The part of the OPTIONS of the cache that the backend hands to the connection pool of redis-py.
-    pool_options: Callable[[dict], dict]
-    # The client that a cache clear flushes the database with.
-    write_client: Callable[[object], Redis]
-
-
-REDIS_CACHE_BACKENDS = {
-    "django_redis.cache.RedisCache": RedisCacheBackend(
-        pool_options=lambda options: options.get("CONNECTION_POOL_KWARGS") or {},
-        write_client=lambda cache: cache.client.get_client(write=True),
-    ),
-    "django.core.cache.backends.redis.RedisCache": RedisCacheBackend(
-        pool_options=lambda options: options,
-        write_client=lambda cache: cache._cache.get_client(write=True),
-    ),
+# The part of the OPTIONS of a cache that each Redis cache backend of Django hands to the connection pool of redis-py.
+REDIS_CACHE_POOL_OPTIONS: dict[str, Callable[[dict], dict]] = {
+    "django_redis.cache.RedisCache": lambda options: options.get("CONNECTION_POOL_KWARGS") or {},
+    "django.core.cache.backends.redis.RedisCache": lambda options: options,
 }
 
 
@@ -89,23 +74,15 @@ def cache_databases(caches: dict) -> set[RedisDatabase]:
     """Return the Redis database of every server of every Redis cache in a CACHES setting."""
     databases = set()
     for cache in caches.values():
-        backend = REDIS_CACHE_BACKENDS.get(cache.get("BACKEND"))
+        pool_options = REDIS_CACHE_POOL_OPTIONS.get(cache.get("BACKEND"))
         options = cache.get("OPTIONS") or {}
         served_by_sentinel = "SENTINELS" in options
-        if backend is None or served_by_sentinel:
+        if pool_options is None or served_by_sentinel:
             continue
         location = cache.get("LOCATION") or ()
         urls = SEVERAL_CACHE_SERVERS.split(location) if isinstance(location, str) else location
-        databases.update(cache_database(url, backend.pool_options(options)) for url in urls)
+        databases.update(cache_database(url, pool_options(options)) for url in urls)
     return databases - {None}
-
-
-def server_database(client: Redis) -> RedisDatabase:
-    """Ask the server of a redis-py client which server it is, and pair that with the database of the client.
-
-    The client selects its database when it connects, so a server without that database refuses the question.
-    """
-    return RedisDatabase(client.info("server")["run_id"], int(client.connection_pool.connection_kwargs.get("db") or 0))
 
 
 def _kombu_number(virtual_host: str | None) -> int:
