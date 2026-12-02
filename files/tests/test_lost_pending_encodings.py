@@ -1,3 +1,4 @@
+import json
 import tempfile
 from io import StringIO
 from pathlib import Path
@@ -288,6 +289,53 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
         self.assertEqual(Encoding.objects.get(pk=lost_beside_a_running_copy.pk).task_id, "lost-1")
         self.assertIn("lost=2 dropped=0 resent=1 deferred=0 skipped=1 mode=resend", output)
 
+    def _chunk(self, version, part, profile=None, encoded=False):
+        """A lost chunk of one chunkize run, or an encoded one. Each run has its own chunk files and chunks_info."""
+        paths = [f"/media/chunks/{version}_0{number}_source.mkv" for number in (1, 2)]
+        chunk = self._encoding(
+            profile=profile or self.profile,
+            chunk=True,
+            chunk_file_path=paths[part - 1],
+            chunks_info=json.dumps({path: f"{version}-md5-{number}" for number, path in enumerate(paths)}),
+        )
+        if encoded:
+            # An update, so the save signal does not merge the group in the middle of the arrangement
+            Encoding.objects.filter(pk=chunk.pk).update(
+                status="success", task_id=f"{version}-{part}", media_file=f"encoded/{version}_0{part}.mp4"
+            )
+        return chunk
+
+    def test_leaves_a_profile_alone_while_it_has_more_than_one_unfinished_encode_group(self, ping):
+        """A merge deletes every older row of its profile, so one resent group can delete another and its chunks."""
+        profiles = [
+            EncodeProfile.objects.create(name=f"h264-{resolution}", extension="mp4", codec="h264", resolution=resolution)
+            for resolution in (240, 360, 480)
+        ]
+        two_lost_groups = [self._chunk(version, part) for version in ("old", "new") for part in (1, 2)]
+        lost_beside_an_unmerged_group = self._chunk("new", 1, profile=profiles[0])
+        self._chunk("old", 1, profile=profiles[0], encoded=True)
+        self._chunk("old", 2, profile=profiles[0], encoded=True)
+        lost_beside_a_deferred_whole_file = self._chunk("new", 1, profile=profiles[1])
+        Encoding.objects.create(media=self.media, profile=profiles[1], task_dispatched=False)
+        lost_beside_its_own_finished_chunk = self._chunk("new", 1, profile=profiles[2])
+        self._chunk("new", 2, profile=profiles[2], encoded=True)
+        skipped = [*two_lost_groups, lost_beside_an_unmerged_group, lost_beside_a_deferred_whole_file]
+        rows_before = [row for row in self._rows() if row[0] != lost_beside_its_own_finished_chunk.id]
+
+        dry_run = self._run()
+        output = self._run("--resend")
+
+        self.assertEqual(self._sent(), [lost_beside_its_own_finished_chunk.id])
+        self.assertEqual([row for row in self._rows() if row[0] != lost_beside_its_own_finished_chunk.id], rows_before)
+        for report in (dry_run, output):
+            for encoding in skipped:
+                self.assertIn(
+                    f"encoding={encoding.id} media={self.media.friendly_token} action=skip "
+                    "reason=several_unfinished_groups result=skipped",
+                    report,
+                )
+        self.assertIn("lost=7 dropped=0 resent=1 deferred=0 skipped=6 mode=resend", output)
+
     def test_a_lost_encode_of_a_whole_file_is_left_alone_while_its_profile_has_chunks(self, ping):
         """A resent whole-file encode deletes every other row of its profile, the chunks a concatenation needs too."""
         profiles = {
@@ -311,21 +359,21 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
         lost_whole_files = [
             self._encoding(profile=profile, task_id=f"lost-whole-file-{status}") for status, profile in profiles.items()
         ]
-        rows_before = [row for row in self._rows() if row[0] != lost_chunk.id]
+        rows_before = self._rows()
 
         dry_run = self._run()
         output = self._run("--resend")
 
-        self.assertEqual(self._sent(), [lost_chunk.id])
-        self.assertEqual([row for row in self._rows() if row[0] != lost_chunk.id], rows_before)
+        self.encode_queue.assert_not_called()
+        self.assertEqual(self._rows(), rows_before)
         for report in (dry_run, output):
-            for encoding in lost_whole_files:
+            for encoding in [*lost_whole_files, lost_chunk]:
                 self.assertIn(
                     f"encoding={encoding.id} media={self.media.friendly_token} action=skip "
-                    "reason=profile_has_chunks result=skipped",
+                    "reason=several_unfinished_groups result=skipped",
                     report,
                 )
-        self.assertIn("lost=4 dropped=0 resent=1 deferred=0 skipped=3 mode=resend", output)
+        self.assertIn("lost=4 dropped=0 resent=0 deferred=0 skipped=4 mode=resend", output)
 
     def test_refuses_until_the_operator_confirms_that_every_publisher_and_worker_is_stopped(self, ping):
         self._dispatched_encoding()
