@@ -1,5 +1,7 @@
 import json
+import os
 import tempfile
+import uuid
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
@@ -10,11 +12,12 @@ from celery.app.task import Task
 from django.conf import settings
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase, override_settings
+from kombu import Exchange, Queue
 from redis import Redis
 
 from cms import celery_app
 from files import tasks
-from files.models import EncodeProfile, Encoding
+from files.models import EncodeProfile, Encoding, Media
 from files.tests.helpers import create_test_media, create_test_user
 
 PUBLISHERS_STOPPED = "--web-beat-and-workers-stopped"
@@ -42,10 +45,13 @@ class FailLostEncodingsCommandTests(TestCase):
             create_test_user(), video_height=1080, media_file="original/source.mp4", encoding_status="pending"
         )
         self.profile = EncodeProfile.objects.create(name="h264-720", extension="mp4", codec="h264", resolution=720)
+        # Every key a test writes carries a prefix of its own, so the cleanup deletes no key that another
+        # process wrote to the shared broker databases. It also makes every refusal test follow the prefix.
+        self.key_prefix = f"test-fail-lost-{uuid.uuid4().hex}:"
         self._use_broker(read_url=_broker_url(READ_BROKER_DB))
 
-    def _use_broker(self, read_url, write_url=None, transport_options=None):
-        """Point the Celery app at the given broker databases, and delete the keys a test leaves in them."""
+    def _use_broker(self, read_url, write_url=None):
+        """Point the Celery app at the given broker databases, and delete the keys this test wrote there."""
         conf = celery_app.conf
         previous = (conf.broker_read_url, conf.broker_write_url, conf.broker_transport_options)
 
@@ -55,29 +61,66 @@ class FailLostEncodingsCommandTests(TestCase):
         self.addCleanup(restore)
         conf.broker_read_url = read_url
         conf.broker_write_url = write_url or read_url
-        conf.broker_transport_options = {**previous[2], **(transport_options or {})}
+        conf.broker_transport_options = {**previous[2], "global_keyprefix": self.key_prefix}
         test_databases = {_broker_url(READ_BROKER_DB), _broker_url(WRITE_BROKER_DB)}
         for url in {read_url, write_url or read_url} & test_databases:
             client = Redis.from_url(url)
             self.addCleanup(client.close)
-            keys_before = set(client.keys())
 
-            def delete_new_keys(client=client, keys_before=keys_before):
-                new_keys = set(client.keys()) - keys_before
-                if new_keys:
-                    client.delete(*new_keys)
+            def delete_this_tests_keys(client=client):
+                keys = list(client.scan_iter(match=f"{self.key_prefix}*"))
+                if keys:
+                    client.delete(*keys)
 
-            self.addCleanup(delete_new_keys)
+            self.addCleanup(delete_this_tests_keys)
 
     def _leave_message(self, queue, priority=0):
-        """Publish one message through the effective write connection, as a web process or worker does."""
-        with celery_app.connection_for_write() as connection, connection.SimpleQueue(queue) as simple_queue:
-            simple_queue.put({"task": "left_behind"}, priority=priority)
+        """Put one message in a queue through the effective write connection, without declaring the queue.
 
-    def _lost_encoding(self, profile=None, **fields):
+        A publish to the default exchange binds the queue to no exchange, so only its configured name finds it.
+        """
+        with celery_app.connection_for_write() as connection:
+            connection.Producer().publish({"task": "left_behind"}, routing_key=queue, priority=priority)
+
+    def _send_encode(self, queue_name):
+        """Send an encode task through the effective write connection, as another process does.
+
+        The queue is the one Celery creates for a name missing from its settings. Passing the name itself would
+        also add the queue to this process's own list, which the command reads.
+        """
+        with celery_app.connection_for_write() as connection:
+            celery_app.send_task(
+                "encode_media",
+                args=[self.media.friendly_token, self.profile.id],
+                queue=Queue(queue_name, Exchange(queue_name), routing_key=queue_name),
+                producer=connection.Producer(),
+                ignore_result=True,
+            )
+
+    def _lost_encoding(self, profile=None, media=None, **fields):
         """A row whose message the broker lost: pending and dispatched."""
         fields = {"profile": profile or self.profile, "status": "pending", "task_dispatched": True, **fields}
-        return Encoding.objects.create(media=self.media, **fields)
+        return Encoding.objects.create(media=media or self.media, **fields)
+
+    def _profile(self, resolution):
+        return EncodeProfile.objects.create(
+            name=f"h264-{resolution}", extension="mp4", codec="h264", resolution=resolution
+        )
+
+    def _media_root(self):
+        """Point MEDIA_ROOT at an empty directory for this test."""
+        media_root = tempfile.TemporaryDirectory()
+        self.addCleanup(media_root.cleanup)
+        media_root_setting = override_settings(MEDIA_ROOT=media_root.name)
+        media_root_setting.enable()
+        self.addCleanup(media_root_setting.disable)
+        return Path(media_root.name)
+
+    def _finished_rendition(self, profile, media_file):
+        """A finished rendition, saved without the signals so that creating it merges and publishes nothing."""
+        rendition = self._lost_encoding(profile=profile)
+        Encoding.objects.filter(pk=rendition.pk).update(status="success", media_file=media_file)
+        return rendition
 
     def _run(self, *args, publishers_confirmed_stopped=(PUBLISHERS_STOPPED,)):
         out = StringIO()
@@ -96,17 +139,81 @@ class FailLostEncodingsCommandTests(TestCase):
         self.assertIn(
             f"encoding={lost.id} media={self.media.friendly_token} profile=h264-720 result=would_fail", output
         )
-        self.assertIn("lost=1 failed=0 changed_since_read=0 mode=dry_run", output)
+        self.assertIn("lost=1 failed=0 changed_since_read=0 failed_earlier=0 mode=dry_run", output)
         self.assertIn(f"media={self.media.friendly_token} encoding_profiles=[{self.profile.id}]", output)
         self.assertEqual(self._rows(), rows_before)
 
+    def test_lists_for_re_encoding_only_the_profiles_that_have_no_playable_rendition(self, ping):
+        root = self._media_root()
+        (root / "encoded").mkdir()
+        (root / "encoded/480.mp4").write_bytes(b"data")
+        os.symlink("loop.mp4", root / "encoded/loop.mp4")
+        plays, file_gone, unreadable = (self._profile(resolution) for resolution in (480, 360, 240))
+        self._finished_rendition(plays, "encoded/480.mp4")
+        self._finished_rendition(file_gone, "encoded/360.mp4")
+        self._finished_rendition(unreadable, "encoded/loop.mp4")
+        for profile in (self.profile, plays, file_gone, unreadable):
+            self._lost_encoding(profile=profile)
+        token = self.media.friendly_token
+
+        output = self._run("--apply")
+
+        self.assertIn("lost=4 failed=4", output)
+        self.assertIn(f"media={token} encoding_profiles={json.dumps(sorted([self.profile.id, file_gone.id]))}", output)
+        self.assertIn(f"media={token} encoding_profile={plays.id} rendition=plays", output)
+        self.assertIn(f"media={token} encoding_profile={unreadable.id} rendition=unknown", output)
+        self.assertIn("A re-encode can delete that rendition", output)
+
+    def test_a_rerun_lists_the_media_that_an_earlier_run_failed(self, ping):
+        self._lost_encoding()
+        self._run("--apply")
+
+        output = self._run()
+
+        self.assertIn("lost=0 failed=0 changed_since_read=0 failed_earlier=1 mode=dry_run", output)
+        self.assertIn(f"media={self.media.friendly_token} encoding_profiles=[{self.profile.id}]", output)
+
+    def test_a_rerun_lists_a_failed_chunk_after_the_cleanup_replaced_its_group(self, ping):
+        root = self._media_root()
+        chunk_paths = [str(root / name) for name in ("01.mkv", "02.mkv")]
+        chunks_info = json.dumps(dict.fromkeys(chunk_paths, {}))
+        self._lost_encoding(chunk=True, chunk_file_path=chunk_paths[0], chunks_info=chunks_info, md5sum="01")
+        deferred = self._lost_encoding(
+            chunk=True, chunk_file_path=chunk_paths[1], chunks_info=chunks_info, md5sum="02", task_dispatched=False
+        )
+        self._run("--apply")
+
+        deferred.status = "fail"
+        deferred.save()
+        self.assertFalse(Encoding.objects.filter(chunk=True).exists())
+
+        output = self._run()
+
+        self.assertIn(f"media={self.media.friendly_token} encoding_profiles=[{self.profile.id}]", output)
+
+    def test_a_run_stopped_after_a_row_update_leaves_each_media_as_it_was(self, ping):
+        other_media = create_test_media(
+            self.media.user, video_height=1080, media_file="original/other.mp4", encoding_status="pending"
+        )
+        for media in (self.media, other_media):
+            self._lost_encoding(media=media)
+
+        with (
+            patch.object(Media, "post_encode_actions", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self._run("--apply")
+
+        self.assertEqual(set(Encoding.objects.values_list("status", flat=True)), {"pending"})
+        output = self._run("--apply")
+        self.assertIn("lost=2 failed=2", output)
+        for media in (self.media, other_media):
+            media.refresh_from_db()
+            self.assertEqual(media.encoding_status, "fail")
+            self.assertIn(f"media={media.friendly_token} encoding_profiles=[{self.profile.id}]", output)
+
     def test_marks_each_lost_encode_failed_and_leaves_every_other_row_alone(self, ping):
-        other_profiles = [
-            EncodeProfile.objects.create(
-                name=f"h264-{resolution}", extension="mp4", codec="h264", resolution=resolution
-            )
-            for resolution in (240, 360, 480)
-        ]
+        other_profiles = [self._profile(resolution) for resolution in (240, 360, 480)]
         lost = self._lost_encoding()
         deferred = self._lost_encoding(profile=other_profiles[0], task_dispatched=False)
         running = self._lost_encoding(profile=other_profiles[1], status="running")
@@ -122,7 +229,7 @@ class FailLostEncodingsCommandTests(TestCase):
             {deferred.id, running.id, finished.id},
         )
         self.assertIn(f"encoding={lost.id} media={self.media.friendly_token} profile=h264-720 result=failed", output)
-        self.assertIn("lost=1 failed=1 changed_since_read=0 mode=apply", output)
+        self.assertIn("lost=1 failed=1 changed_since_read=0 failed_earlier=0 mode=apply", output)
         self.assertIn(f"media={self.media.friendly_token} encoding_profiles=[{self.profile.id}]", output)
 
     def test_the_media_of_a_failed_encode_shows_the_failure(self, ping):
@@ -135,36 +242,34 @@ class FailLostEncodingsCommandTests(TestCase):
 
     def test_leaves_a_lost_row_that_changed_after_the_command_read_it(self, ping):
         started = self._lost_encoding()
-        saved = self._lost_encoding(
-            profile=EncodeProfile.objects.create(name="h264-480", extension="mp4", codec="h264", resolution=480)
+        saved, returned_to_the_drain = (
+            self._lost_encoding(profile=self._profile(resolution)) for resolution in (480, 360)
         )
 
-        def processes_change_both_rows_while_the_broker_is_read():
+        def processes_change_each_condition_of_one_row_while_the_broker_is_read():
             started.status = "running"
             started.save(update_fields=["status"])
             Encoding.objects.filter(pk=saved.pk).update(update_date=saved.update_date + timedelta(seconds=1))
+            Encoding.objects.filter(pk=returned_to_the_drain.pk).update(task_dispatched=False)
             return {}
 
         with patch(
-            f"{COMMAND_MODULE}._messages_at_the_broker", side_effect=processes_change_both_rows_while_the_broker_is_read
+            f"{COMMAND_MODULE}._messages_at_the_broker",
+            side_effect=processes_change_each_condition_of_one_row_while_the_broker_is_read,
         ):
             output = self._run("--apply")
 
         self.assertEqual(Encoding.objects.get(pk=started.pk).status, "running")
         self.assertEqual(Encoding.objects.get(pk=saved.pk).status, "pending")
-        for encoding in (started, saved):
+        self.assertEqual(Encoding.objects.get(pk=returned_to_the_drain.pk).status, "pending")
+        for encoding in (started, saved, returned_to_the_drain):
             self.assertIn(f"encoding={encoding.id} media={self.media.friendly_token}", output)
-        self.assertEqual(output.count("result=changed_since_read"), 2)
-        self.assertIn("lost=2 failed=0 changed_since_read=2 mode=apply", output)
+        self.assertEqual(output.count("result=changed_since_read"), 3)
+        self.assertIn("lost=3 failed=0 changed_since_read=3 failed_earlier=0 mode=apply", output)
 
     @patch.object(Task, "apply_async")
     def test_deletes_no_row_chunk_or_file_and_sends_no_task(self, apply_async, ping):
-        media_root = tempfile.TemporaryDirectory()
-        self.addCleanup(media_root.cleanup)
-        media_root_setting = override_settings(MEDIA_ROOT=media_root.name)
-        media_root_setting.enable()
-        self.addCleanup(media_root_setting.disable)
-        root = Path(media_root.name)
+        root = self._media_root()
         files = {name: root / name for name in ("chunks/01.mkv", "chunks/02.mkv", "encoded/02.mp4", "encoded/360.mp4")}
         for path in files.values():
             path.parent.mkdir(exist_ok=True)
@@ -190,7 +295,7 @@ class FailLostEncodingsCommandTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             output = self._run("--apply")
 
-        self.assertIn("lost=2 failed=2 changed_since_read=0 mode=apply", output)
+        self.assertIn("lost=2 failed=2 changed_since_read=0 failed_earlier=0 mode=apply", output)
         self.assertEqual(set(Encoding.objects.filter(pk__in=rows).values_list("id", flat=True)), rows)
         self.assertEqual([name for name, path in files.items() if not path.exists()], [])
         apply_async.assert_not_called()
@@ -243,10 +348,27 @@ class FailLostEncodingsCommandTests(TestCase):
         self._leave_message("short_tasks")
         self._assert_refuses("short_tasks")
 
-    def test_refuses_while_a_prefixed_queue_holds_a_message(self, ping):
-        self._use_broker(read_url=_broker_url(READ_BROKER_DB), transport_options={"global_keyprefix": "cinemata:"})
+    def test_refuses_while_a_task_queue_holds_a_message(self, ping):
         self._leave_message("long_tasks")
         self._assert_refuses("long_tasks")
+
+    def test_refuses_while_a_queue_missing_from_the_settings_holds_an_encode(self, ping):
+        self._send_encode("extra_encodes")
+        self._assert_refuses("extra_encodes")
+
+    def test_refuses_while_a_routed_queue_holds_a_message(self, ping):
+        self._route_tasks({"encode_media": {"queue": "routed_encodes"}})
+        self._leave_message("routed_encodes", priority=3)
+        self._assert_refuses("routed_encodes")
+
+    def test_refuses_when_a_router_does_not_name_its_queues(self, ping):
+        self._route_tasks([lambda name, args, kwargs, options, task=None, **kw: {"queue": "chosen_at_send"}])
+        self._assert_refuses("cannot list")
+
+    def _route_tasks(self, routes):
+        previous = celery_app.conf.task_routes
+        self.addCleanup(setattr, celery_app.conf, "task_routes", previous)
+        celery_app.conf.task_routes = routes
 
     def test_refuses_while_a_lower_priority_list_holds_a_message(self, ping):
         self._leave_message("whisper_tasks", priority=6)
