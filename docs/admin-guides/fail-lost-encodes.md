@@ -41,9 +41,9 @@ waiting encode, or one a worker took and has not acknowledged, would still
 run, so its row is not lost.
 
 The command reads the broker through the connections the Celery application
-opens, for reading and for writing, so it follows `CELERY_BROKER_URL`,
-`CELERY_BROKER_READ_URL`, `CELERY_BROKER_WRITE_URL` and the transport options,
-a `global_keyprefix` included. It refuses when it cannot check a broker: a
+opens, for reading and for writing. It follows `CELERY_BROKER_URL`, the
+separate read and write broker URLs when the settings define them, and the
+transport options, a `global_keyprefix` included. It refuses when it cannot check a broker: a
 broker that is not Redis, a broker URL with failover alternatives, or a Redis
 it cannot reach.
 
@@ -167,8 +167,11 @@ runs, as every re-encode does.
 - A worker, the web application or beat that still runs while the command
   runs can send an encode of a row the command then marks failed. The encode
   still runs and can still finish the row.
-- A failed chunk keeps the other chunks of its group and their files. They
-  stay until an encode of that profile replaces them.
+- A failed chunk leaves its group unmerged, and the command keeps the group's
+  other chunks and their files. When a deferred or running chunk of that group
+  ends after the restart, the normal failed-group cleanup removes the group's
+  chunks and their files. Otherwise they stay until an encode of that profile
+  replaces them.
 - The command marks a lost encode failed even when its profile already plays
   from an earlier encode. The media keeps playing that rendition.
 - A message left in the `unacked` hash keeps the command refusing for up to
