@@ -146,7 +146,7 @@ before you encode, as step 7 describes.
    If the command refuses because the broker still holds messages, start the
    workers again (`sudo systemctl start celery_long celery_short
    celery_whisper celery_email`), let them empty the queues, and go back to
-   step 3. A count under `unacked` that does not fall while the workers run is
+   step 3. A count under `unacked hash` that does not fall while the workers run is
    a message that returns only after one day. Wait for it, or leave the lost
    encodes pending until the next window. A count in a queue that no worker
    reads, such as one left by a stopped event monitor or by a worker that
