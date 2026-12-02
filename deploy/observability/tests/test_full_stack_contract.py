@@ -749,16 +749,41 @@ class FullStackContractTests(unittest.TestCase):
                     self.assertNotIn("vector(0)", target["expr"], panel["title"])
 
     BROKER_SETTINGS_OF_CELERY = ("CELERY_BROKER_URL", "CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
+    # cms/settings.py stops without a secret key.
+    APPLICATION_KEY = "SECRET_KEY=test-key\n"
 
-    def installed_exporter_redis_url(self, app_env, redis_url=None, inherited_broker=None):
-        """Run the installer up to its verification, and print the Redis URL that its exporters got."""
+    def installed_exporter_redis_url(self, app_env, redis_url=None, inherited_broker=None, checkout_env=None):
+        """Run the installer up to its verification, and print the Redis URL that its exporters got.
+
+        The application is a copy of the cms package of this checkout, so a .env of this checkout plays no part.
+        """
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        checkout = directory / "cinematacms"
+        shutil.copytree(ROOT / "cms", checkout / "cms", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        if checkout_env is not None:
+            (checkout / ".env").write_text(checkout_env)
+        venv_bin = directory / "venv" / "bin"
+        venv_bin.mkdir(parents=True)
+        # The application imports its other packages from this checkout, and runs as www-data.
+        (venv_bin / "python").write_text(f'#!/bin/sh\nPYTHONPATH="{ROOT}" exec "{sys.executable}" "$@"\n')
+        (venv_bin / "runuser").write_text(
+            '#!/bin/sh\n[ "$1 $2 $3" = "-u www-data --" ] || exit 99\nshift 3\nexec "$@"\n'
+        )
+        for tool in venv_bin.iterdir():
+            tool.chmod(0o755)
         environment = {
             name: value
             for name, value in os.environ.items()
             if name not in {"REDIS_LOCATION", "REDIS_URL", *self.BROKER_SETTINGS_OF_CELERY}
         }
         environment.update(
-            {"APP_ENV_FILE": str(app_env), "INCIDENT_REFERENCE_LOOKUP_TOKEN": "token", "GRAFANA_API_TOKEN": "token"}
+            {
+                "APP_ENV_FILE": str(app_env),
+                "APP_DIR": str(checkout),
+                "APP_VENV": str(directory / "venv"),
+                "INCIDENT_REFERENCE_LOOKUP_TOKEN": "token",
+                "GRAFANA_API_TOKEN": "token",
+            }
         )
         if redis_url is not None:
             environment["REDIS_URL"] = redis_url
@@ -783,7 +808,9 @@ class FullStackContractTests(unittest.TestCase):
     def test_the_exporters_read_the_broker_that_the_application_environment_names(self):
         with tempfile.TemporaryDirectory() as directory:
             app_env = Path(directory) / "app.env"
-            app_env.write_text("REDIS_LOCATION=redis://127.0.0.1:6379/1\nCELERY_BROKER_URL=redis://127.0.0.1:6379/2\n")
+            app_env.write_text(
+                f"{self.APPLICATION_KEY}REDIS_LOCATION=redis://127.0.0.1:6379/1\nCELERY_BROKER_URL=redis://127.0.0.1:6379/2\n"
+            )
 
             # The shell that runs the installer can hold a broker of its own, which the application never reads.
             followed = self.installed_exporter_redis_url(app_env, inherited_broker="redis://127.0.0.1:6379/9")
@@ -791,6 +818,19 @@ class FullStackContractTests(unittest.TestCase):
 
         self.assertEqual((followed.returncode, followed.stdout), (0, "redis://127.0.0.1:6379/2"), followed.stderr)
         self.assertEqual((explicit.returncode, explicit.stdout), (0, "redis://queues.example:6379/7"), explicit.stderr)
+
+    def test_the_exporters_read_the_broker_that_the_checkout_environment_names(self):
+        # The application takes each setting that app.env lacks from the .env of its checkout.
+        with tempfile.TemporaryDirectory() as directory:
+            app_env = Path(directory) / "app.env"
+            app_env.write_text(f"{self.APPLICATION_KEY}REDIS_LOCATION=redis://127.0.0.1:6379/1\n")
+
+            followed = self.installed_exporter_redis_url(
+                app_env,
+                checkout_env="REDIS_LOCATION=redis://127.0.0.1:6379/5\nCELERY_BROKER_URL=redis://127.0.0.1:6379/2\n",
+            )
+
+        self.assertEqual((followed.returncode, followed.stdout), (0, "redis://127.0.0.1:6379/2"), followed.stderr)
 
     def test_the_exporters_read_the_broker_that_celery_sends_the_tasks_to(self):
         base, other = "redis://127.0.0.1:6379/8", "redis://127.0.0.1:6379/9"
@@ -806,7 +846,9 @@ class FullStackContractTests(unittest.TestCase):
         }.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 app_env = Path(directory) / "app.env"
-                app_env.write_text("".join(f"{setting}={url}\n" for setting, url in settings.items()))
+                app_env.write_text(
+                    self.APPLICATION_KEY + "".join(f"{setting}={url}\n" for setting, url in settings.items())
+                )
                 with mock.patch.dict(os.environ):
                     for setting in self.BROKER_SETTINGS_OF_CELERY:
                         os.environ.pop(setting, None)
@@ -825,7 +867,7 @@ class FullStackContractTests(unittest.TestCase):
         ):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 app_env = Path(directory) / "app.env"
-                app_env.write_text(lines)
+                app_env.write_text(self.APPLICATION_KEY + lines)
 
                 # cms/settings.py gives the broker the cache URL, and the cache its default URL.
                 followed = self.installed_exporter_redis_url(app_env, inherited_broker="redis://shell.example:6379/7")

@@ -627,7 +627,10 @@ broker is the cache URL, `REDIS_LOCATION`.
   `CELERY_BROKER_URL`, it stops when the cache URL is not a plain `redis://`
   URL. Before any service starts, it stops when the broker database holds a
   key, or when the Redis server does not have that database or does not
-  answer.
+  answer. It writes `/etc/cinematacms/app.env` only after these checks pass.
+  On a server that already has that file, it keeps the broker that the file
+  names or implies, and ignores `CELERY_BROKER_URL` and `REDIS_LOCATION` in
+  its own environment.
 - A release never changes the broker of an existing server.
   `deploy/apply-release-config.sh` writes each setting that its own
   environment holds into `app.env`, so run it from a shell that does not
@@ -637,44 +640,77 @@ broker is the cache URL, `REDIS_LOCATION`.
   server. It takes two host names for two servers, except `localhost` and the
   loopback addresses, and it does not compare a Sentinel broker or cache.
 - `deploy/observability/install.sh` points its exporters at `REDIS_URL` from
-  its environment file. Without `REDIS_URL`, it reads the broker that Celery
-  sends tasks to from `/etc/cinematacms/app.env`: `CELERY_BROKER_WRITE_URL`,
-  else `CELERY_BROKER_URL`, else `REDIS_LOCATION`.
+  its environment file. Without `REDIS_URL`, it asks the application in
+  `/home/cinemata/cinematacms`, with the settings of
+  `/etc/cinematacms/app.env`, for the broker that Celery sends tasks to.
 
 ### Switch an existing server to a broker database of its own
 
 Switch during a maintenance window. No command moves tasks between databases:
-the workers finish every task of the old broker, and the services then start
-on the new one.
+the workers finish every task of the old broker while no service sends a new
+one, and the services then start on the new broker.
 
-Run the steps in one root shell that has loaded the runtime environment. Name
-the old broker and the new one. The new broker uses the server and the
-password of `REDIS_LOCATION` and a database that holds no key:
+Run the steps in one root shell. The functions below run a command of the
+application as its services do: as `www-data`, with only the settings of
+`app.env`. `count_tasks` asks the application for every broker URL that it
+reads tasks from or sends them to, and prints the tasks in each, as Celery
+reads its lists. `count_new_broker_keys` counts the keys in the database that
+the application connects to for `NEW_BROKER`.
 
 ```bash
 sudo -i
 cd /home/cinemata/cinematacms
-set -a; . /etc/cinematacms/app.env; set +a
-OLD_BROKER="${CELERY_BROKER_URL:-${REDIS_LOCATION:-redis://127.0.0.1:6379/1}}"
-NEW_BROKER=redis://127.0.0.1:6379/2
-redis-cli -u "$NEW_BROKER" DBSIZE
+as_app() {
+  env -i PATH=/home/cinemata/venv/bin:/usr/sbin:/usr/bin:/sbin:/bin NEW_BROKER="${NEW_BROKER:-}" \
+    bash -c 'set -ea; . /etc/cinematacms/app.env; set +a; exec runuser -u www-data -- "$@"' bash "$@"
+}
+count_tasks() {
+  as_app python manage.py shell --no-imports -c '
+from cms.celery import app, broker_urls
+
+for url in sorted(broker_urls()):
+    with app.connection(url) as connection:
+        channel = connection.default_channel
+        queues = ("long_tasks", "short_tasks", "whisper_tasks", "email_tasks")
+        lists = [channel._q_for_pri(queue, step) for queue in queues for step in channel.priority_steps]
+        tasks = sum(channel.client.llen(name) for name in lists) + channel.client.hlen(channel.unacked_key)
+    print(connection.as_uri(), "holds", tasks, "tasks")
+'
+}
+count_new_broker_keys() {
+  as_app python manage.py shell --no-imports -c '
+import os
+
+from cms.celery import app
+
+with app.connection(os.environ["NEW_BROKER"]) as connection:
+    print(connection.as_uri(), "holds", connection.default_channel.client.dbsize(), "keys")
+'
+}
 ```
 
-`DBSIZE` must print `0` and nothing else. A line such as
-`SELECT 2 failed: ERR DB index is out of range` means that the server does not
-have the database, and the `0` after it counts database 0. Choose another
-database.
+Name the new broker. It uses the server and the password of `REDIS_LOCATION`
+and a database that holds no key:
 
-1. Turn maintenance mode on. Ask staff not to upload or edit media until
-   step 8: maintenance mode does not stop staff, superusers, or the admin
-   site.
+```bash
+NEW_BROKER=redis://127.0.0.1:6379/2
+count_new_broker_keys
+```
+
+The last line must end in `holds 0 keys`. An error such as
+`DB index is out of range` means that the server does not have the database.
+Choose another one.
+
+1. Turn maintenance mode on:
 
    ```bash
-   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py maintenance_mode on
+   as_app python manage.py maintenance_mode on
    ```
 
    The command fails when `app.env` sets `MAINTENANCE_MODE`. Remove that line
-   and restart `mediacms` first.
+   and restart `mediacms` first. Maintenance mode does not stop staff,
+   superusers, or the admin site, so their uploads still queue tasks until
+   step 4.
 2. Stop the scheduler:
 
    ```bash
@@ -683,34 +719,38 @@ database.
 
 3. Wait for the workers to finish. Run these commands until each of the four
    workers, `long@`, `short@`, `whisper@` and `email@` followed by the host
-   name, answers `- empty -` to each `inspect`, and each queue line ends in
-   `0`. A worker that does not answer is missing from the output, so wait
-   until all four appear. An encode can take up to two hours.
+   name, answers `- empty -` to each `inspect`, and each line of
+   `count_tasks` ends in `holds 0 tasks`. A worker that does not answer is
+   missing from the output, so wait until all four appear. An encode can take
+   up to two hours.
 
    ```bash
    for state in active reserved scheduled; do
-     runuser -u www-data -- /home/cinemata/venv/bin/celery -A cms inspect "$state" --timeout 10
+     as_app celery -A cms inspect "$state" --timeout 10
    done
-   for queue in long_tasks short_tasks whisper_tasks email_tasks; do
-     for list in "$queue" "$queue"$'\x06\x163' "$queue"$'\x06\x166' "$queue"$'\x06\x169'; do
-       printf '%q %s\n' "$list" "$(redis-cli -u "$OLD_BROKER" LLEN "$list")"
-     done
-   done
+   count_tasks
    ```
 
-   Kombu keeps each priority of a queue in its own list: the queue name, then
-   the bytes `\x06\x16`, then the priority step `3`, `6` or `9`.
-4. Stop the workers. `systemctl stop` sends `SIGTERM`, a warm shutdown, so a
+4. Stop the web service, so that no request queues a task. The site answers
+   `502` until step 8:
+
+   ```bash
+   systemctl stop mediacms
+   ```
+
+   Then repeat the commands of step 3 until they report no task. A request
+   that arrived before the stop can have queued one.
+5. Stop the workers. `systemctl stop` sends `SIGTERM`, a warm shutdown, so a
    worker finishes its running task before it exits:
 
    ```bash
    systemctl stop celery_long celery_short celery_whisper celery_email
+   count_tasks
    ```
 
-   Run the `for queue` loop of step 3 again, and
-   `redis-cli -u "$OLD_BROKER" HLEN unacked`. Every number must be `0`. When
-   one is not, start the four workers, and return to step 3.
-5. Save `app.env`, then set the new broker in it:
+   Each line must end in `holds 0 tasks`. When one does not, start the four
+   workers, wait as in step 3, and stop them again.
+6. Save `app.env`, then set the new broker in it:
 
    ```bash
    cp -p /etc/cinematacms/app.env /etc/cinematacms/app.env.before-broker-change
@@ -719,58 +759,54 @@ database.
 
    When `app.env` already sets `CELERY_BROKER_URL`, `CELERY_BROKER_READ_URL`
    or `CELERY_BROKER_WRITE_URL`, edit those lines to the new broker instead.
-6. Confirm that the application reads the new broker apart from the cache.
-   The check prints `cms.W001` and fails when they share a database:
+7. Confirm that the application reads the new broker apart from the cache.
+   The check prints `cms.W001` and fails when they share a database, and
+   `count_tasks` must print only the new broker, with `holds 0 tasks`:
 
    ```bash
-   set -a; . /etc/cinematacms/app.env; set +a
-   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py check --tag celery_broker --fail-level WARNING
+   as_app python manage.py check --tag celery_broker --fail-level WARNING
+   count_tasks
    ```
 
-7. Start the services. `mediacms` kept running in maintenance mode, so it
-   restarts to send tasks to the new broker:
+8. Start the services:
 
    ```bash
-   systemctl restart mediacms
-   systemctl start celery_beat celery_long celery_short celery_whisper celery_email
+   systemctl start mediacms celery_beat celery_long celery_short celery_whisper celery_email
    ```
 
-8. Turn maintenance mode off:
+9. Turn maintenance mode off:
 
    ```bash
-   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py maintenance_mode off
+   as_app python manage.py maintenance_mode off
    ```
 
-9. On a server with the full observability stack, run its installer again so
-   that the exporters read the new database. When its environment file sets
-   `REDIS_URL`, set it to the new broker first:
+10. On a server with the full observability stack, run its installer again
+    so that the exporters read the new database. When its environment file
+    sets `REDIS_URL`, set it to the new broker first:
 
-   ```bash
-   deploy/observability/install.sh --env <environment file>
-   ```
+    ```bash
+    deploy/observability/install.sh --env <environment file>
+    ```
 
-To return to the old broker before step 7, restore the saved file, start the
-four workers and `celery_beat`, and turn maintenance mode off:
+To return to the old broker before step 8, restore the saved file, and
+continue with steps 8 and 9. No service ran on the new broker, so it holds no
+task:
 
 ```bash
 cp -p /etc/cinematacms/app.env.before-broker-change /etc/cinematacms/app.env
 ```
 
-After step 7, new tasks wait in the new database. To return then, turn
-maintenance mode on, and repeat steps 2 to 4 with `OLD_BROKER` set to the new
-broker. Then restore the saved file as above, and continue with steps 7 to 9.
-The restored file also undoes any other change to `app.env` since step 5, and
-`cms.W001` returns.
+After step 8, new tasks wait in the new database. To return then, repeat
+steps 1 to 5. `count_tasks` then reads the new broker, which `app.env` names.
+Restore the saved file as above, and continue with steps 8 to 10. The restored
+file also undoes any other change to `app.env` since step 6, and `cms.W001`
+returns.
 
 Limits:
 
-- Maintenance mode does not stop staff, superusers, or the admin site. An
-  upload by one of them during the window queues tasks, so staff must not
-  upload or edit media until step 8.
-- Step 3 reads the four queues that the worker units consume, and their
-  priority lists. A task sent to another queue name, or under a key prefix
-  that `broker_transport_options` sets, is in another list. Check those keys
-  too when the server uses them.
+- `count_tasks` reads the four queues that the worker units consume, their
+  priority lists, and `unacked`. A task sent to another queue name is in
+  another list. Check that list too when the server uses one.
 - The results of finished tasks stay in the old database until they expire.
 
 ## Apply release configuration

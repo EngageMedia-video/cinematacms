@@ -9,12 +9,14 @@ import runpy
 import shlex
 import shutil
 import signal
+import socketserver
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import textwrap
+import threading
 import time
 import types
 import unittest
@@ -62,6 +64,54 @@ def installer_steps():
     """Return the part of the installer that runs, after the functions that a test can source."""
     script = INSTALLER.read_text()
     return script[script.index('if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then') :]
+
+
+class FakeRedisServer(socketserver.ThreadingTCPServer):
+    """A Redis server on a free local port that holds keys of given sizes, and records each command that it gets.
+
+    It answers the commands that redis-py and Kombu send to connect, and DBSIZE, LLEN and HLEN.
+    """
+
+    daemon_threads = True
+
+    def __init__(self, test, databases):
+        self.databases = databases
+        self.commands = []
+        super().__init__(("127.0.0.1", 0), FakeRedisConnection)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+        test.addCleanup(self.server_close)
+        test.addCleanup(self.shutdown)
+
+    def url(self, database):
+        return f"redis://127.0.0.1:{self.server_address[1]}/{database}"
+
+    def selected_databases(self):
+        return {int(command[1]) for command in self.commands if command[0] == "SELECT"}
+
+
+class FakeRedisConnection(socketserver.StreamRequestHandler):
+    def handle(self):
+        keys = self.server.databases.get(0)
+        while header := self.rfile.readline():
+            command = [self.read_bulk_string() for _ in range(int(header[1:]))]
+            self.server.commands.append(command)
+            name = command[0].upper()
+            if name == "SELECT":
+                keys = self.server.databases.get(int(command[1]))
+                reply = b"+OK" if keys is not None else b"-ERR DB index is out of range"
+            elif name == "HELLO":
+                reply = b"%1\r\n$5\r\nproto\r\n:3"
+            elif name == "DBSIZE":
+                reply = b":%d" % len(keys)
+            elif name in {"LLEN", "HLEN"}:
+                reply = b":%d" % keys.get(command[1], 0)
+            else:
+                reply = b"+OK"
+            self.wfile.write(reply + b"\r\n")
+
+    def read_bulk_string(self):
+        length = int(self.rfile.readline()[1:])
+        return self.rfile.read(length + 2)[:-2].decode()
 
 
 def write_frontend_build(root, script):
@@ -911,7 +961,7 @@ class InstallScriptTests(unittest.TestCase):
         # Management commands need the same settings and keys as the services.
         script = installer_steps()
 
-        load = script.index("\nrender_and_load_app_env /etc/cinematacms/app.env\n")
+        load = script.index("\ncreate_runtime_environment /etc/cinematacms/app.env\n")
         self.assertLess(load, script.index("./scripts/build_frontend.sh"))
         self.assertLess(load, script.index("manage.py"))
 
@@ -1101,22 +1151,127 @@ class InstallScriptTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def application_app_env(self, broker):
+        app_env = self.test_root / "app.env"
+        app_env.write_text(f"SECRET_KEY=test-key\nREDIS_LOCATION=redis://127.0.0.1:1/1\nCELERY_BROKER_URL={broker}\n")
+        return app_env
+
+    def test_installer_stops_when_the_application_finds_a_key_in_the_broker_database(self):
+        # Kombu reads %32 as database 2, so the application asks database 2 and not database 0.
+        redis = FakeRedisServer(self, {0: {}, 2: {"another-application": 1}})
+
+        result = self.run_installer_function(
+            f'mkdir -p logs && require_empty_broker_database "{self.application_app_env(redis.url("%32"))}"',
+            env={**os.environ, "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}"},
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"{redis.url(2)} holds 1 keys", result.stderr)
+        self.assertIn("needs an empty Redis database", result.stderr)
+        self.assertEqual(redis.selected_databases(), {2})
+
+    def test_installer_continues_when_the_application_finds_the_broker_database_empty(self):
+        redis = FakeRedisServer(self, {0: {"another-application": 1}, 2: {}})
+
+        result = self.run_installer_function(
+            f'mkdir -p logs && require_empty_broker_database "{self.application_app_env(redis.url("%32"))}"',
+            env={**os.environ, "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(redis.selected_databases(), {2})
+
+    def create_runtime_environment(self, app_env, **installer_environment):
+        # The application opens logs/app.json.log when it starts, and the installer creates the directory first.
+        return self.run_installer_function(
+            f'mkdir -p logs && create_runtime_environment "{app_env}"',
+            env={
+                **ENVIRONMENT_WITHOUT_REDIS_SETTINGS,
+                # The installer runs this step inside the virtual environment of the application.
+                "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+                "FRONTEND_DOMAIN": "video.example.org",
+                **installer_environment,
+            },
+        )
+
+    def test_a_new_server_gets_its_runtime_environment_once_its_broker_database_is_empty(self):
+        redis = FakeRedisServer(self, {1: {"cached-page": 1}, 2: {}})
+        app_env = self.test_root / "etc" / "app.env"
+
+        result = self.create_runtime_environment(app_env, REDIS_LOCATION=redis.url(1))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        settings = dict(line.split("=", 1) for line in app_env.read_text().splitlines())
+        self.assertEqual(settings["CELERY_BROKER_URL"], redis.url(2))
+        self.assertEqual(sorted(path.name for path in app_env.parent.iterdir()), ["app.env"])
+
+    def test_a_new_server_gets_no_runtime_environment_while_its_broker_fails_a_check(self):
+        for name, databases, broker, report in (
+            ("a key in the broker database", {1: {}, 2: {"another-application": 1}}, None, "needs an empty"),
+            ("a server without the broker database", {1: {}}, None, "needs an empty"),
+            ("the broker in the cache database", {1: {}}, 1, "cms.W001"),
+        ):
+            with self.subTest(name):
+                redis = FakeRedisServer(self, databases)
+                app_env = self.test_root / name / "app.env"
+                settings = {"REDIS_LOCATION": redis.url(1)}
+                if broker is not None:
+                    settings["CELERY_BROKER_URL"] = redis.url(broker)
+
+                failed = self.create_runtime_environment(app_env, **settings)
+                # A restart or another run of the installer would otherwise take the rejected broker from the file.
+                self.assertFalse(app_env.exists())
+                databases[2] = {}
+                settings.pop("CELERY_BROKER_URL", None)
+                rerun = self.create_runtime_environment(app_env, **settings)
+
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn(report, failed.stderr)
+                self.assertEqual(rerun.returncode, 0, rerun.stderr)
+                self.assertIn(f"CELERY_BROKER_URL={redis.url(2)}\n", app_env.read_text())
+
+    def test_an_installer_run_on_an_existing_server_keeps_the_broker_of_its_runtime_environment(self):
+        # The queued tasks of the server are in the database that its file names or implies.
+        redis = FakeRedisServer(self, {1: {"queued-task": 1}, 2: {}})
+        for name, broker, installer_environment in (
+            ("an implied broker", "", {}),
+            ("a named broker", f"CELERY_BROKER_URL={redis.url(1)}\n", {}),
+            # A shell can export settings of a new server; the file of the server keeps its own.
+            (
+                "an implied broker and other settings in the shell",
+                "",
+                {"CELERY_BROKER_URL": redis.url(2), "REDIS_LOCATION": redis.url(2)},
+            ),
+            (
+                "a named broker and other settings in the shell",
+                f"CELERY_BROKER_URL={redis.url(1)}\n",
+                {"CELERY_BROKER_URL": redis.url(2), "REDIS_LOCATION": redis.url(2)},
+            ),
+        ):
+            with self.subTest(name):
+                app_env = self.test_root / name / "app.env"
+                app_env.parent.mkdir()
+                app_env.write_text(f"SECRET_KEY=kept\nREDIS_LOCATION={redis.url(1)}\n{broker}")
+
+                result = self.create_runtime_environment(app_env, **installer_environment)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                written = app_env.read_text().splitlines(keepends=True)
+                redis_settings = "".join(line for line in written if "REDIS_LOCATION" in line or "BROKER" in line)
+                self.assertEqual(redis_settings, f"{broker}REDIS_LOCATION={redis.url(1)}\n")
+                self.assertIn("SECRET_KEY=kept\n", written)
+                self.assertEqual(redis.commands, [])
+
     def test_installer_settles_the_broker_database_before_a_task_can_be_queued(self):
         steps = installer_steps()
         redis_runs = steps.index("\nensure_services_ready\n")
-        render = steps.index("\nrender_and_load_app_env /etc/cinematacms/app.env\n")
-        derive = steps.index("\ngive_broker_a_database_of_its_own /etc/cinematacms/app.env\n")
         log_directory = steps.index("\nmkdir -p logs\n")
-        check = steps.index("\nrequire_broker_database_apart_from_cache /etc/cinematacms/app.env\n")
-        empty = steps.index("\nrequire_empty_broker_database /etc/cinematacms/app.env\n")
+        create = steps.index("\ncreate_runtime_environment /etc/cinematacms/app.env\n")
 
-        self.assertLess(redis_runs, empty)
-        self.assertLess(render, derive)
-        self.assertLess(derive, log_directory)
-        # The application opens its log file when it starts, so the checks fail without the directory.
-        self.assertLess(log_directory, check)
-        self.assertLess(check, empty)
-        self.assertLess(empty, steps.index("manage.py"))
+        self.assertLess(redis_runs, create)
+        # The application opens its log file when it starts, so its checks fail without the directory.
+        self.assertLess(log_directory, create)
+        self.assertLess(create, steps.index("manage.py"))
 
     def test_non_interactive_dry_run_rejects_portal_name_with_backslash(self):
         result = self.run_installer(
@@ -1318,29 +1473,82 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
         ]
         return [queue.group(1) for queue in queues if queue]
 
-    def test_the_queue_check_reads_every_list_of_each_consumed_queue(self):
-        queues = self.consumed_queues()
-        (queue_loop,) = re.findall(r"^ +for queue in ([\w ]+); do$", self.section(), re.M)
-        (list_loop,) = re.findall(r"^ +for list in (.+); do$", self.section(), re.M)
+    def deploy_restarted_units(self):
+        return re.search(r"systemctl restart (mediacms [a-z_ ]+)\n", UPDATER.read_text()).group(1).split()
 
-        self.assertEqual(sorted(queue_loop.split()), sorted(queues))
-        for queue in queues:
-            with self.subTest(queue=queue):
-                listed = subprocess.run(
-                    [
-                        "bash",
-                        "-c",
-                        f'queue="$1"; for list in {list_loop}; do printf "%s\\0" "$list"; done',
-                        "bash",
-                        queue,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                ).stdout
-                # Kombu keeps the highest priority under the queue name, and each other step in a list of its own.
-                kombu_lists = [queue] + [f"{queue}{RedisChannel.sep}{step}" for step in PRIORITY_STEPS if step]
-                self.assertEqual(listed.split("\0")[:-1], kombu_lists)
+    def run_runbook_function(self, call, app_env_lines, new_broker=""):
+        """Run a shell function of the runbook as root does, with the application of this checkout as www-data."""
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        app_env = directory / "app.env"
+        app_env.write_text(f"SECRET_KEY=test-key\n{app_env_lines}")
+        runuser = directory / "runuser"
+        runuser.write_text('#!/bin/sh\n[ "$1 $2 $3" = "-u www-data --" ] || exit 99\nshift 3\nexec "$@"\n')
+        runuser.chmod(0o755)
+        definitions = "".join(re.findall(r"^\w+\(\) \{\n.*?^\}\n", self.section(), re.M | re.S))
+        definitions = definitions.replace("/etc/cinematacms/app.env", str(app_env)).replace(
+            "/home/cinemata/venv/bin", f"{directory}:{Path(sys.executable).parent}"
+        )
+        # The application opens logs/app.json.log when it starts.
+        (PROJECT_ROOT / "logs").mkdir(exist_ok=True)
+        result = subprocess.run(
+            ["bash", "-c", f"{definitions}\n{call}"],
+            cwd=PROJECT_ROOT,
+            env={"PATH": os.environ["PATH"], "NEW_BROKER": new_broker},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return sorted(line for line in result.stdout.splitlines() if " holds " in line)
+
+    def test_the_task_count_reads_every_list_of_every_broker_that_the_application_uses(self):
+        # Kombu keeps the highest priority under the queue name, and each other step in a list of its own.
+        queue_lists = [
+            f"{queue}{RedisChannel.sep}{step}" if step else queue
+            for queue in self.consumed_queues()
+            for step in PRIORITY_STEPS
+        ]
+        tasks = dict.fromkeys(queue_lists, 1) | {"unacked": 2, "cached-page": 5}
+        broker, reads, writes = (FakeRedisServer(self, {0: {}, 3: dict(tasks)}) for _ in range(3))
+        every_task = len(queue_lists) + 2
+
+        for name, settings, expected in (
+            ("a broker URL", f"CELERY_BROKER_URL={broker.url(3)}", [broker]),
+            (
+                "a read URL",
+                f"CELERY_BROKER_URL={broker.url(3)}\nCELERY_BROKER_READ_URL={reads.url('%33')}",
+                [reads, broker],
+            ),
+            (
+                "a write URL",
+                f"CELERY_BROKER_URL={broker.url(3)}\nCELERY_BROKER_WRITE_URL={writes.url(3)}",
+                [broker, writes],
+            ),
+        ):
+            with self.subTest(name):
+                counted = self.run_runbook_function("count_tasks", f"{settings}\n")
+
+                self.assertEqual(counted, sorted(f"{server.url(3)} holds {every_task} tasks" for server in expected))
+
+    def test_the_key_count_reads_the_database_that_the_application_connects_to(self):
+        # Kombu reads %32 as database 2.
+        redis = FakeRedisServer(self, {0: {"cached-page": 1}, 2: {}})
+
+        counted = self.run_runbook_function("count_new_broker_keys", "", new_broker=redis.url("%32"))
+
+        self.assertEqual(counted, [f"{redis.url(2)} holds 0 keys"])
+
+    def test_no_unit_sends_a_task_between_the_last_count_and_the_switch(self):
+        section = self.section()
+        switch = section.index('echo "CELERY_BROKER_URL=$NEW_BROKER" >> /etc/cinematacms/app.env')
+        before, after = section[:switch], section[switch:]
+        stops = list(re.finditer(r"^ +systemctl stop ([a-z_ ]+)$", before, re.M))
+
+        stopped = " ".join(stop.group(1) for stop in stops).split()
+        self.assertEqual(sorted(stopped), sorted(self.deploy_restarted_units()))
+        self.assertRegex(before[stops[-1].end() :], r"\n +count_tasks\n")
+        self.assertNotRegex(before, r"(?m)^ +systemctl (?:start|restart) ")
+        self.assertRegex(after, r"(?m)^ +systemctl start ")
 
     def test_the_runbook_waits_for_every_worker(self):
         workers = [re.search(r" -n (\w+)@%H ", unit.read_text()) for unit in self.WORKER_UNITS]
@@ -1351,10 +1559,9 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
             self.assertIn(f"`{worker}@`", self.section())
 
     def test_the_runbook_starts_every_unit_that_a_deploy_restarts(self):
-        restarted = re.search(r"systemctl restart (mediacms [a-z_ ]+)\n", UPDATER.read_text()).group(1)
         started = re.findall(r"^ +systemctl (?:start|restart) ([a-z_ ]+)$", self.section(), re.M)
 
-        self.assertEqual(sorted(" ".join(started).split()), sorted(restarted.split()))
+        self.assertEqual(sorted(" ".join(started).split()), sorted(self.deploy_restarted_units()))
 
 
 class NodeInstallerTests(unittest.TestCase):

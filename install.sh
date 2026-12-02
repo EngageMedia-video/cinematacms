@@ -201,6 +201,27 @@ for url in sorted(broker_urls()):
     fi
 }
 
+# A server that has the runtime environment file keeps the broker that the file names or implies, as a release does,
+# because its queued tasks are in that database, so the installer's own broker and cache settings do not reach it. A
+# new server gets the file only after its broker passes both checks, so a failed check leaves no file whose broker a
+# restart or another run of the installer would take.
+create_runtime_environment() {
+    local app_env="$1"
+    if [ -e "$app_env" ]; then
+        unset CELERY_BROKER_URL REDIS_LOCATION
+        render_and_load_app_env "$app_env"
+        return 0
+    fi
+    local candidate
+    candidate="$(dirname "$app_env")/.$(basename "$app_env").candidate"
+    rm -f "$candidate"
+    render_and_load_app_env "$candidate"
+    give_broker_a_database_of_its_own "$candidate"
+    require_broker_database_apart_from_cache "$candidate"
+    require_empty_broker_database "$candidate"
+    mv "$candidate" "$app_env"
+}
+
 ensure_services_ready() {
     systemctl enable --now postgresql redis-server || \
         fail "could not start PostgreSQL and Redis"
@@ -544,15 +565,11 @@ cd ../cinematacms || exit 1
 CURRENT_STEP="runtime environment creation"
 export CINEMATACMS_APP_PORTAL_NAME="$PORTAL_NAME"
 export CINEMATACMS_APP_FRONTEND_HOST="$FRONTEND_DOMAIN"
-# apply-release-config.sh later sets OTEL_ENABLED from the observability mode.
-render_and_load_app_env /etc/cinematacms/app.env
-give_broker_a_database_of_its_own /etc/cinematacms/app.env
-
 # The application opens its log file when it starts, so the directory comes before the first management command.
 mkdir -p logs
 mkdir -p pids
-require_broker_database_apart_from_cache /etc/cinematacms/app.env
-require_empty_broker_database /etc/cinematacms/app.env
+# apply-release-config.sh later sets OTEL_ENABLED from the observability mode.
+create_runtime_environment /etc/cinematacms/app.env
 
 # Build frontend if Node.js is available
 CURRENT_STEP="frontend build"
