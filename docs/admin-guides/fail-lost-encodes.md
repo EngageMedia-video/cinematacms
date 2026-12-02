@@ -230,12 +230,15 @@ The sections:
   media=Ab3dE5fG encoding_profile=4 rendition=plays url=https://<host>/view?m=Ab3dE5fG
   ```
 
-- Unknown: one line per profile whose rendition file the command could not
-  check, with the file and the error, such as `EACCES`. Check the file, then
-  treat the profile as one of the two above.
+- Unknown: one line per profile whose finished rendition file the command
+  could not find or read from this host, with the file and the error, such as
+  `ENOENT` or `EACCES`. A file this host cannot find can still exist on the
+  storage that serves the media, for example a media mount that this host
+  lacks. Check the file on the host that serves it, then treat the profile as
+  one of the two above.
 
   ```text
-  media=Ab3dE5fG encoding_profile=6 rendition=unknown file=encoded/... error=EACCES url=https://<host>/view?m=Ab3dE5fG
+  media=Ab3dE5fG encoding_profile=6 rendition=unknown file=encoded/... error=ENOENT url=https://<host>/view?m=Ab3dE5fG
   ```
 
 ## Encode the media again
@@ -250,7 +253,11 @@ curl -X POST -H "Authorization: Token <token>" -H "Content-Type: application/jso
 ```
 
 Pass the listed profile ids. Without `encoding_profiles` the media is encoded
-with every active profile, those that already play included. The new encode
+with every active profile, those that already play included. The API also
+drops an id that names no profile, so a list whose every profile was deleted
+after `--list-reencode` ran encodes every active profile too. Run
+`--list-reencode` again right before the request, and do not delete or
+deactivate an encoding profile between the two. The new encode
 goes through the normal dispatch: it waits as a deferred encode while a rate
 limit is reached, and the drain task sends it when a slot frees up.
 

@@ -165,10 +165,27 @@ class FailLostEncodingsCommandTests(TestCase):
         output = self._run("--apply")
 
         self.assertIn("lost=4 failed=4", output)
-        self.assertIn(f"media={token} encoding_profiles={json.dumps(sorted([self.profile.id, file_gone.id]))}", output)
+        self.assertIn(f"media={token} encoding_profiles=[{self.profile.id}]", output)
         self.assertIn(f"media={token} encoding_profile={plays.id} rendition=plays", output)
         self.assertIn(f"media={token} encoding_profile={unreadable.id} rendition=unknown", output)
+        # A file this host cannot find may live on storage that only the serving host mounts
+        self.assertIn(
+            f"media={token} encoding_profile={file_gone.id} rendition=unknown file=encoded/360.mp4 error=ENOENT",
+            output,
+        )
         self.assertIn("A re-encode can delete that rendition", output)
+
+    def test_checks_the_broker_before_the_worker_ping_opens_a_consumer(self, ping):
+        # Kombu restores expired unacked deliveries when a consumer starts, so the ping could move a held
+        # delivery before the check sees it.
+        self._lost_encoding()
+        self._leave_message("short_tasks")
+
+        with self.assertRaisesMessage(CommandError, "The broker still holds messages"):
+            self._run("--apply")
+
+        ping.assert_not_called()
+        self.assertTrue(Encoding.objects.filter(status="pending").exists())
 
     def test_a_rerun_lists_the_media_that_an_earlier_run_failed(self, ping):
         self._lost_encoding()
@@ -301,7 +318,13 @@ class FailLostEncodingsCommandTests(TestCase):
             self._lost_encoding(profile=self._profile(resolution)) for resolution in (480, 360)
         )
 
+        broker_checks = []
+
         def processes_change_each_condition_of_one_row_while_the_broker_is_read():
+            # The first check runs before the command reads the rows; the change has to follow the read
+            broker_checks.append(True)
+            if len(broker_checks) == 1:
+                return {}
             started.status = "running"
             started.save(update_fields=["status"])
             Encoding.objects.filter(pk=saved.pk).update(update_date=saved.update_date + timedelta(seconds=1))

@@ -81,6 +81,10 @@ class Command(BaseCommand):
                 f"{PUBLISHERS_STOPPED_FLAG} to confirm it. A process that still sends encodes makes this command "
                 "list encodes that are not lost."
             )
+        # The ping opens a consumer, and Kombu restores expired unacked deliveries when a consumer starts.
+        # Check the broker before that, so a delivery held in the unacked hash refuses the run instead of
+        # being moved where this command no longer sees it.
+        _refuse_if_the_broker_holds_messages()
         # A worker that is busy or cut off from the broker does not answer, so silence proves nothing
         answering = celery_app.control.ping(timeout=WORKER_PING_TIMEOUT_SECONDS)
         if answering:
@@ -94,12 +98,7 @@ class Command(BaseCommand):
             .select_related("media", "profile")
             .order_by("media_id", "add_date", "id")
         )
-        held = _messages_at_the_broker()
-        if held:
-            raise CommandError(
-                f"The broker still holds messages ({', '.join(held)}). Let the workers empty every queue before "
-                "you stop them, then run this command again."
-            )
+        _refuse_if_the_broker_holds_messages()
 
         apply = options["apply"]
         results = {}
@@ -246,8 +245,9 @@ def _failed_as_lost():
 def _rendition_state(media, profile_id):
     """Say whether a finished whole-file encode of the profile still has its file.
 
-    Returns "plays", "missing", or "unknown" with the file and the error that kept the command from
-    checking it.
+    Returns "plays", "missing" when no finished encode exists, or "unknown" with the file and the error
+    that kept the command from finding it. A file this host cannot find may still exist on the storage
+    that serves it, such as a mount that is absent here, so only the serving host can call it missing.
     """
     unreadable = None
     finished = Encoding.objects.filter(media=media, profile_id=profile_id, chunk=False, status="success").exclude(
@@ -256,8 +256,6 @@ def _rendition_state(media, profile_id):
     for rendition in finished:
         try:
             os.stat(rendition.media_file.path)
-        except FileNotFoundError:
-            continue
         except OSError as error:
             unreadable = unreadable or (
                 f"file={rendition.media_file.name} error={errno.errorcode.get(error.errno, error.errno)}"
@@ -267,6 +265,15 @@ def _rendition_state(media, profile_id):
     if unreadable:
         return "unknown", unreadable
     return "missing", None
+
+
+def _refuse_if_the_broker_holds_messages():
+    held = _messages_at_the_broker()
+    if held:
+        raise CommandError(
+            f"The broker still holds messages ({', '.join(held)}). Let the workers empty every queue before "
+            "you stop them, then run this command again."
+        )
 
 
 def _messages_at_the_broker():
