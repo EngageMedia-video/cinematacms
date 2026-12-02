@@ -1310,8 +1310,7 @@ def get_list_of_popular_media():
 
     valid_media_x = {}
     valid_media_y = {}
-    basic_query = Q(state="public", is_reviewed=True, encoding_status="success")
-    media_x = Media.objects.filter(basic_query).values("friendly_token")
+    media_x = Media.objects.listed().values("friendly_token")
 
     period_x = datetime.now() - timedelta(days=7)
     period_y = datetime.now() - timedelta(days=30 * 6)

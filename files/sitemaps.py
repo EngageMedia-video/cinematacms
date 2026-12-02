@@ -23,7 +23,7 @@ def index_url(request):
 
 
 def listed_media():
-    return Media.objects.filter(state="public", is_reviewed=True, encoding_status="success")
+    return Media.objects.listed()
 
 
 class PortalSitemap(Sitemap):

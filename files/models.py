@@ -407,6 +407,20 @@ class ScopedProcessedImageField(ProcessedImageField):
     attr_class = ScopedProcessedImageFieldFile
 
 
+LISTED_CONDITION = {"state": "public", "is_reviewed": True, "encoding_status": "success"}
+
+
+def listed_q(relation=None):
+    """Return the Listed condition, optionally through a relation to Media."""
+    prefix = f"{relation}__" if relation else ""
+    return Q(**{f"{prefix}{field}": value for field, value in LISTED_CONDITION.items()})
+
+
+class MediaQuerySet(models.QuerySet):
+    def listed(self):
+        return self.filter(listed_q())
+
+
 class Media(models.Model):
     uid = models.UUIDField(unique=True, default=uuid.uuid4)
     analytics_revision = models.UUIDField(default=uuid.uuid4, editable=False)
@@ -617,6 +631,8 @@ class Media(models.Model):
     _ORIGINAL_FIELDS = frozenset({"thumbnail_time", "uploaded_poster", "state", "password", "is_encrypted"})
     __skipped_originals = frozenset()
 
+    objects = MediaQuerySet.as_manager()
+
     class Meta:
         ordering = ["-add_date"]
         verbose_name_plural = "Media"
@@ -657,6 +673,10 @@ class Media(models.Model):
 
     def __str__(self):
         return self.title
+
+    @property
+    def is_listed(self):
+        return all(getattr(self, field) == value for field, value in LISTED_CONDITION.items())
 
     def __init__(self, *args, **kwargs):
         super(Media, self).__init__(*args, **kwargs)
@@ -1872,9 +1892,7 @@ class Category(models.Model):
         return reverse("search") + "?c=" + quote(self.title, safe="!*'()")
 
     def update_category_media(self):
-        self.media_count = Media.objects.filter(
-            state="public", is_reviewed=True, encoding_status="success", category=self
-        ).count()
+        self.media_count = Media.objects.listed().filter(category=self).count()
         self.save(update_fields=["media_count"])
         return True
 

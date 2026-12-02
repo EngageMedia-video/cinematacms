@@ -95,8 +95,7 @@ class IndexRSSFeed(Feed):
     description = "Latest Media RSS feed"
 
     def items(self):
-        basic_query = Q(state="public", is_reviewed=True, encoding_status="success")
-        media = Media.objects.filter(basic_query).order_by("-add_date")
+        media = Media.objects.listed().order_by("-add_date")
         media = media.prefetch_related("user")
         return media[:20]
 
