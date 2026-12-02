@@ -31,7 +31,7 @@ function entryDetails(entry) {
 		case 'teaching':
 		case 'academic': {
 			const place = join([entry.organiser, entry.country_label], ', ');
-			return place ? [{ text: place, className: 'body-body-12-regular text-text-secondary' }] : [];
+			return place ? [{ text: place, className: 'body-body-12-regular text-text-subtle' }] : [];
 		}
 		case 'article':
 		case 'featured':
@@ -138,9 +138,9 @@ export function ImpactEntry({ entry, onDelete, onEdit }) {
 							{line.text}
 						</p>
 					))}
-					{year ? <p className="body-body-14-regular m-0 text-text-description">{year}</p> : null}
+					{year ? <p className="body-body-14-regular m-0 text-text-muted">{year}</p> : null}
 					{author ? (
-						<p className="body-body-12-regular m-0 text-text-description">
+						<p className="body-body-12-regular m-0 text-text-muted">
 							Added by <span className="text-text-link">{author}</span>
 						</p>
 					) : null}

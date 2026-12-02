@@ -50,7 +50,7 @@ const IMPACT_ICON_CONFIG = {
 	heart: {
 		iconName: 'heart',
 		label: 'Community Impact',
-		iconShellClassName: 'bg-bg-emblem-blue text-text-secondary',
+		iconShellClassName: 'bg-bg-emblem-blue text-text-subtle',
 	},
 };
 

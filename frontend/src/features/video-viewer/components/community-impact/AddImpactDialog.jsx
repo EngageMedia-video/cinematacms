@@ -405,7 +405,7 @@ export function ImpactForm({
 						<h2 className="heading-h4-32-medium m-0 text-text-strong">
 							{editing ? 'Edit this impact' : 'Where has this film made an impact?'}
 						</h2>
-						<p className="body-body-14-regular m-0 text-text-description">
+						<p className="body-body-14-regular m-0 text-text-muted">
 							Tell us where this film has been screened, written about, taught, or recognised.
 						</p>
 					</div>
@@ -414,7 +414,7 @@ export function ImpactForm({
 				{/* The options keep the default frame's full width when a category is chosen, so they do not jump. */}
 				<div className="flex w-full flex-col gap-4">
 					<div className="flex w-full flex-col gap-2">
-						<p id={categoryLabelId} className="body-body-16-regular m-0 text-text-description">
+						<p id={categoryLabelId} className="body-body-16-regular m-0 text-text-muted">
 							What kind of impact?
 							<span aria-hidden="true" className="ml-0.5 text-text-danger">
 								*

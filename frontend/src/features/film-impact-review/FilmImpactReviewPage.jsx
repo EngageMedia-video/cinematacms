@@ -67,7 +67,7 @@ async function requestImpact(url, { csrfToken, body, method = 'GET' } = {}) {
 function DetailRow({ children, label }) {
 	return (
 		<div className="flex flex-col gap-1">
-			<dt className="body-body-12-regular text-text-description">{label}</dt>
+			<dt className="body-body-12-regular text-text-muted">{label}</dt>
 			<dd className="body-body-14-regular m-0 text-text-strong [overflow-wrap:anywhere]">{children}</dd>
 		</div>
 	);
@@ -184,14 +184,14 @@ export function FilmImpactReviewPage({ config = getFilmImpactReviewConfig() }) {
 	}
 
 	return (
-		<main className="@container/page mx-4 py-8 text-text-primary sm:mx-6 lg:mx-10">
+		<main className="@container/page mx-4 py-8 text-text sm:mx-6 lg:mx-10">
 			<div className="grid grid-cols-1 gap-8 @5xl/page:grid-cols-[minmax(0,1fr)_340px] @5xl/page:items-start">
 				<header className="flex flex-col gap-4 @5xl/page:col-span-2">
 					<div className="flex items-center">
 						<Text variant="h4" as="h1" className="m-0 flex-1 text-text-strong">
 							Review Community Impact
 						</Text>
-						<span className="body-body-12-regular shrink-0 text-text-title-required">* Required</span>
+						<span className="body-body-12-regular shrink-0 text-text-required">* Required</span>
 					</div>
 					<Text variant="body-16" color="description" className="m-0 max-w-180">
 						Check the details, correct anything that needs it, and approve the impact to show it on the film
