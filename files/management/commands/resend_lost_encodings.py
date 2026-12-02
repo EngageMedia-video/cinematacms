@@ -1,11 +1,9 @@
 """Resend the dispatched encodes whose message a broker purge or a Redis failure removed."""
 
 import os
-from datetime import timedelta
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.utils import timezone
 
 from cms import celery_app
 from cms.redis_telemetry import observability_redis
@@ -13,10 +11,6 @@ from files.models import Encoding, encode_priority
 
 PUBLISHERS_STOPPED_FLAG = "--web-beat-and-workers-stopped"
 WORKER_PING_TIMEOUT_SECONDS = 2
-# A dispatch records its task id just before it sends the message, so a row dispatched this recently
-# may still have its message on the way. A send that hangs longer is not ruled out, so this only
-# narrows the window that stopping every publisher closes.
-RECENT_DISPATCH_SECONDS = 5 * 60
 
 
 class Command(BaseCommand):
@@ -109,15 +103,11 @@ class Command(BaseCommand):
                 chunk=True, status__in=["pending", "running", "success"], media_id__in=media_with_a_lost_encode
             ).values_list("media_id", "profile_id")
         )
-        recently_dispatched = timezone.now() - timedelta(seconds=RECENT_DISPATCH_SECONDS)
 
         to_skip = []
         to_drop = []
         to_resend = []
         for target, encodings in lost_by_target.items():
-            if any(encoding.update_date >= recently_dispatched for encoding in encodings):
-                to_skip.extend((encoding, "dispatched_recently") for encoding in encodings)
-                continue
             if target in targets_another_encode_will_publish:
                 to_skip.extend((encoding, "another_encode_active") for encoding in encodings)
                 continue
@@ -154,9 +144,7 @@ class Command(BaseCommand):
 
         dropped = 0
         for encoding, reason in to_drop:
-            deleted, _ = Encoding.objects.filter(
-                id=encoding.id, status="pending", task_dispatched=True, task_id=encoding.task_id
-            ).delete()
+            deleted, _ = _unchanged_since_read(encoding).delete()
             dropped += bool(deleted)
             self.stdout.write(
                 f"encoding={encoding.id} media={encoding.media.friendly_token} action=drop reason={reason} "
@@ -164,13 +152,14 @@ class Command(BaseCommand):
             )
 
         # Lost rows still count toward the rate limits, so every one is released before any is sent
-        released = [
-            encoding
-            for encoding in to_resend
-            if Encoding.objects.filter(
-                id=encoding.id, status="pending", task_dispatched=True, task_id=encoding.task_id
-            ).update(task_dispatched=False, task_id="")
-        ]
+        released = []
+        for encoding in to_resend:
+            if _unchanged_since_read(encoding).update(task_dispatched=False):
+                released.append(encoding)
+            else:
+                self.stdout.write(
+                    f"encoding={encoding.id} media={encoding.media.friendly_token} action=resend result=skipped"
+                )
         resent = 0
         for encoding in released:
             chunk_kwargs = (
@@ -190,6 +179,17 @@ class Command(BaseCommand):
             f"lost={len(lost)} dropped={dropped} resent={resent} deferred={len(released) - resent} "
             f"skipped={len(to_skip)} mode=resend"
         )
+
+
+def _unchanged_since_read(encoding):
+    """Select a lost row only while it holds what the command read. A worker's save moves its update_date."""
+    return Encoding.objects.filter(
+        id=encoding.id,
+        status="pending",
+        task_dispatched=True,
+        task_id=encoding.task_id,
+        update_date=encoding.update_date,
+    )
 
 
 def _target(encoding):

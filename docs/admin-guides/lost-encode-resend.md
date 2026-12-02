@@ -46,9 +46,12 @@ then the command refuses.
 The command also cannot see whether the web application or beat run. It pings
 the workers and refuses when one answers, but a busy worker does not answer,
 and nothing answers for the web application or beat. So it refuses to run
-until you pass `--web-beat-and-workers-stopped`. As a second guard, it skips
-every encode of a profile with a row dispatched in the last five minutes and
-reports it as `skipped`.
+until you pass `--web-beat-and-workers-stopped`.
+
+The command changes a lost row only while the row still holds the status,
+dispatch flag, task id and `update_date` it read. A row that another process
+saved in the meantime is left as it is and reported with the result
+`skipped`.
 
 ## Procedure
 
@@ -114,16 +117,16 @@ reports it as `skipped`.
 ## What the command does with each lost encode
 
 The output marks each encode `dropped`, `resent`, `deferred` or `skipped`.
-Each resent encode gets a new task id and goes through the normal dispatch.
-An encode over a rate limit stays deferred, and the drain task sends it when a
-slot frees up.
+Each resent encode goes through the normal dispatch. An encode over a rate
+limit stays deferred, and the drain task sends it when a slot frees up.
 
 The row does not record the priority or the `force` choice of the first
 dispatch, so the command works both out again:
 
-- The priority follows from the profile, as it does on every dispatch: the GIF
-  preview and the `MINIMUM_RESOLUTIONS_TO_ENCODE` resolutions first, larger
-  resolutions later.
+- The priority follows from the profile, as it does when the drain sends a
+  deferred encode: the `MINIMUM_RESOLUTIONS_TO_ENCODE` resolutions first,
+  larger resolutions later. An upload of a long video sends its GIF preview
+  first; a resent preview of another resolution goes out later.
 - Every encode is resent with `force`, the default of every dispatch in the
   application. An encode with `force` deletes the other rows of its profile
   when it starts, a playing rendition included. So the command never resends

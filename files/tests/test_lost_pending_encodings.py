@@ -1,5 +1,4 @@
 import tempfile
-from datetime import timedelta
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -7,14 +6,12 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase, override_settings
-from django.utils import timezone
 from redis.exceptions import ConnectionError as BrokerConnectionError
 
 from cms import celery_app
 from cms.redis_telemetry import observability_redis
 from files import tasks
-from files.management.commands.resend_lost_encodings import RECENT_DISPATCH_SECONDS
-from files.models import ENCODE_PRIORITY_FIRST, EncodeProfile, Encoding
+from files.models import EncodeProfile, Encoding
 from files.tests.helpers import create_test_media, create_test_user
 
 PRIORITY_STEPS = (9, 6, 3, 0)
@@ -22,7 +19,7 @@ PUBLISHERS_STOPPED = "--web-beat-and-workers-stopped"
 
 
 class BrokerStub:
-    """The broker's Redis: one list of task ids per queue and priority step, and the hash of unacked deliveries."""
+    """The broker's Redis: one list of messages per queue and priority step, and the hash of unacked deliveries."""
 
     def __init__(self):
         self.lists = {}
@@ -46,9 +43,6 @@ class BrokerStub:
 
     def purge(self):
         self.lists.clear()
-
-    def queued_task_ids(self):
-        return [task_id for task_ids in self.lists.values() for task_id in task_ids]
 
     def deliver_every_message_to_a_worker(self):
         for name in list(self.lists):
@@ -83,12 +77,10 @@ class EncodingRowsMixin:
         return encoding
 
     def _sent(self):
-        return [(call.kwargs["args"][2], call.kwargs["task_id"]) for call in self.encode_queue.call_args_list]
+        """The encoding id of each encode sent, in order."""
+        return [call.kwargs["args"][2] for call in self.encode_queue.call_args_list]
 
     def _resend_lost_encodings(self, *args, publishers_confirmed_stopped=(PUBLISHERS_STOPPED,)):
-        """Run the command as an operator does, once the publishers stopped longer ago than a send can take."""
-        stopped_at = timezone.now() - timedelta(seconds=RECENT_DISPATCH_SECONDS + 60)
-        Encoding.objects.filter(update_date__gt=stopped_at).update(update_date=stopped_at)
         out = StringIO()
         call_command("resend_lost_encodings", *publishers_confirmed_stopped, *args, stdout=out)
         return out.getvalue()
@@ -110,131 +102,6 @@ class EncodeTaskDeliveryTests(SimpleTestCase):
     def test_a_worker_takes_one_encode_ahead_per_process_and_the_broker_returns_it_after_a_day(self):
         self.assertEqual(celery_app.conf.worker_prefetch_multiplier, 1)
         self.assertEqual(celery_app.conf.broker_transport_options, {"visibility_timeout": 24 * 60 * 60})
-
-
-@patch("files.tasks.kill_ffmpeg_process")
-@patch("files.tasks.produce_ffmpeg_commands", return_value=[])
-class EncodeDispatchTests(EncodingRowsMixin, TestCase):
-    """A dispatch records what it sent on the row, and takes the row back only when no worker started it."""
-
-    def _deliver(self, encoding_id, task_id):
-        return tasks.encode_media.apply(
-            args=[self.media.friendly_token, self.profile.id, encoding_id, "url"], task_id=task_id
-        ).result
-
-    def _deferred_long_ago(self):
-        encoding = self._encoding(task_dispatched=False)
-        Encoding.objects.filter(pk=encoding.pk).update(update_date=timezone.now() - timedelta(days=3))
-        return encoding
-
-    def _dispatch_from_the_drain(self):
-        encoding = self._deferred_long_ago()
-        tasks.dispatch_deferred_encodings()
-        return encoding
-
-    def _dispatch_from_an_upload(self):
-        encoding = self._deferred_long_ago()
-        self.media._dispatch_encoding(encoding, self.profile, force=True)
-        return encoding
-
-    def _remove(self, encoding):
-        with patch("files.models._schedule_storage_usage_refresh_for_media"):
-            encoding.delete()
-
-    def test_a_dispatch_records_the_task_it_sent_and_when_it_sent_it(self, commands, kill_ffmpeg):
-        for dispatch in (self._dispatch_from_the_drain, self._dispatch_from_an_upload):
-            with self.subTest(dispatch.__name__):
-                self.encode_queue.reset_mock()
-
-                encoding = dispatch()
-
-                ((_, task_id),) = self._sent()
-                encoding.refresh_from_db()
-                self.assertEqual((encoding.task_dispatched, encoding.task_id), (True, task_id))
-                self.assertLess(timezone.now() - encoding.update_date, timedelta(minutes=1))
-                self._remove(encoding)
-
-    def test_a_dispatch_whose_send_raised_leaves_its_row_deferred(self, commands, kill_ffmpeg):
-        self.encode_queue.side_effect = BrokerConnectionError("broker unavailable")
-
-        for dispatch in (self._dispatch_from_the_drain, self._dispatch_from_an_upload):
-            with self.subTest(dispatch.__name__):
-                encoding = dispatch()
-
-                encoding.refresh_from_db()
-                self.assertEqual((encoding.status, encoding.task_dispatched, encoding.task_id), ("pending", False, ""))
-                self._remove(encoding)
-
-    def test_a_send_that_raised_late_does_not_mark_a_started_row_deferred(self, commands, kill_ffmpeg):
-        def a_worker_starts_the_row_before_the_send_raises(*args, **kwargs):
-            self._deliver(kwargs["args"][2], kwargs["task_id"])
-            raise BrokerConnectionError("publish timed out")
-
-        for dispatch in (self._dispatch_from_the_drain, self._dispatch_from_an_upload):
-            with self.subTest(dispatch.__name__):
-                self.encode_queue.reset_mock()
-                self.encode_queue.side_effect = a_worker_starts_the_row_before_the_send_raises
-
-                encoding = dispatch()
-
-                ((_, task_id),) = self._sent()
-                encoding.refresh_from_db()
-                self.assertEqual((encoding.status, encoding.task_dispatched, encoding.task_id), ("fail", True, task_id))
-
-    @override_settings(MAX_USER_CONCURRENT_ENCODES=1)
-    def test_a_drain_whose_send_raised_leaves_its_row_to_the_next_drain_after_another_drain_died_on_it(
-        self, commands, kill_ffmpeg
-    ):
-        """An upload over the rate limit defers a row the stalled drain claimed, and a second drain dies sending it."""
-
-        class DrainDied(BaseException):
-            pass
-
-        encoding = self._deferred_long_ago()
-
-        def the_first_drain_stalls_until_a_second_drain_died_on_the_row(*args, **message):
-            self.encode_queue.side_effect = DrainDied
-            self.media._dispatch_encoding(Encoding.objects.get(pk=encoding.pk), self.profile, force=True)
-            with self.assertRaises(DrainDied):
-                tasks._dispatch_deferred_encodings_inner()
-            raise BrokerConnectionError("publish timed out")
-
-        self.encode_queue.side_effect = the_first_drain_stalls_until_a_second_drain_died_on_the_row
-        tasks._dispatch_deferred_encodings_inner()
-        self.encode_queue.side_effect = self.broker.publish
-        tasks._dispatch_deferred_encodings_inner()
-
-        (queued_task_id,) = self.broker.queued_task_ids()
-        encoding.refresh_from_db()
-        self.assertEqual((encoding.task_dispatched, encoding.task_id), (True, queued_task_id))
-
-
-class PreviewPriorityTests(EncodingRowsMixin, TestCase):
-    """The GIF preview goes out ahead of the video encodes whichever path sends it."""
-
-    def setUp(self):
-        super().setUp()
-        self.preview = EncodeProfile.objects.create(name="preview", extension="gif", codec="", resolution=480)
-
-    def _sent_priorities(self):
-        return {call.kwargs["args"][1]: call.kwargs["priority"] for call in self.encode_queue.call_args_list}
-
-    def test_an_upload_sends_the_preview_first(self):
-        self.media.encode(profiles=[self.preview, self.profile])
-
-        self.assertEqual(self._sent_priorities()[self.preview.id], ENCODE_PRIORITY_FIRST)
-
-    def test_a_long_upload_sends_the_preview_first(self):
-        self.media.duration = settings.CHUNKIZE_VIDEO_DURATION + 1
-        with patch.object(tasks.chunkize_media, "delay"):
-            self.media.encode(profiles=[self.preview, self.profile])
-
-        self.assertEqual(self._sent_priorities()[self.preview.id], ENCODE_PRIORITY_FIRST)
-
-    def test_the_drain_sends_a_deferred_preview_first(self):
-        self._dispatched_encoding(profile=self.preview)
-
-        self.assertEqual(self._sent_priorities()[self.preview.id], ENCODE_PRIORITY_FIRST)
 
 
 @patch.object(celery_app.control, "ping", return_value=[])
@@ -278,10 +145,8 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
 
         output = self._run("--resend")
 
-        ((resent_id, resent_task_id),) = self._sent()
-        self.assertEqual(resent_id, lost.id)
-        self.assertNotIn(resent_task_id, {lost.task_id, ""})
-        self.assertEqual(Encoding.objects.get(pk=lost.pk).task_id, resent_task_id)
+        self.assertEqual(self._sent(), [lost.id])
+        self.assertEqual(Encoding.objects.get(pk=lost.pk).task_dispatched, True)
         self.assertEqual([row for row in self._rows() if row[0] != lost.id], untouched_before)
         self.assertIn("lost=1 dropped=0 resent=1 deferred=0 skipped=0 mode=resend", output)
 
@@ -297,7 +162,6 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
 
         resent_with = {call.kwargs["args"][1]: call.kwargs["priority"] for call in self.encode_queue.call_args_list}
         self.assertEqual(resent_with, uploaded_with)
-        self.assertEqual(resent_with[preview.id], ENCODE_PRIORITY_FIRST)
 
     def test_a_resent_chunk_is_sent_as_the_same_chunk(self, ping):
         chunk = self._dispatched_encoding()
@@ -324,7 +188,7 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
 
         output = self._run("--resend")
 
-        self.assertEqual([encoding_id for encoding_id, _ in self._sent()], [first.id])
+        self.assertEqual(self._sent(), [first.id])
         self.assertEqual(Encoding.objects.get(pk=second.pk).task_dispatched, False)
         self.assertIn("lost=2 dropped=0 resent=1 deferred=1 skipped=0 mode=resend", output)
 
@@ -340,7 +204,7 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
             "result=dry_run",
             dry_run,
         )
-        self.assertEqual([encoding_id for encoding_id, _ in self._sent()], [newer.id])
+        self.assertEqual(self._sent(), [newer.id])
         self.assertFalse(Encoding.objects.filter(pk=older.pk).exists())
         self.assertIn(
             f"encoding={older.id} media={self.media.friendly_token} action=drop reason=newer_lost_encode "
@@ -348,6 +212,31 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
             output,
         )
         self.assertIn("lost=2 dropped=1 resent=1 deferred=0 skipped=0 mode=resend", output)
+
+    def test_leaves_a_lost_row_that_a_process_saved_after_the_command_read_it(self, ping):
+        older = self._encoding(task_id="lost-first")
+        newer = self._encoding(task_id="lost-later")
+
+        def a_process_saves_both_rows_while_the_broker_is_read():
+            for encoding in Encoding.objects.filter(pk__in=[older.id, newer.id]):
+                encoding.save(update_fields=["update_date"])
+            return {}
+
+        with patch(
+            "files.management.commands.resend_lost_encodings._messages_at_the_broker",
+            side_effect=a_process_saves_both_rows_while_the_broker_is_read,
+        ):
+            output = self._run("--resend")
+
+        self.encode_queue.assert_not_called()
+        self.assertEqual(Encoding.objects.filter(pk__in=[older.id, newer.id], task_dispatched=True).count(), 2)
+        self.assertIn(
+            f"encoding={older.id} media={self.media.friendly_token} action=drop reason=newer_lost_encode "
+            "result=skipped",
+            output,
+        )
+        self.assertIn(f"encoding={newer.id} media={self.media.friendly_token} action=resend result=skipped", output)
+        self.assertIn("lost=2 dropped=0 resent=0 deferred=0 skipped=0 mode=resend", output)
 
     def test_resends_every_lost_chunk_of_a_profile(self, ping):
         chunks = [
@@ -357,7 +246,7 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
 
         output = self._run("--resend")
 
-        self.assertEqual(sorted(encoding_id for encoding_id, _ in self._sent()), [chunk.id for chunk in chunks])
+        self.assertEqual(sorted(self._sent()), [chunk.id for chunk in chunks])
         self.assertIn("lost=2 dropped=0 resent=2 deferred=0 skipped=0 mode=resend", output)
 
     def test_a_lost_encode_is_left_alone_while_another_encode_of_its_profile_is_deferred_or_running(self, ping):
@@ -395,7 +284,7 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
 
         output = self._run("--resend")
 
-        self.assertEqual([encoding_id for encoding_id, _ in self._sent()], [lost.id])
+        self.assertEqual(self._sent(), [lost.id])
         self.assertEqual(Encoding.objects.get(pk=lost_beside_a_running_copy.pk).task_id, "lost-1")
         self.assertIn("lost=2 dropped=0 resent=1 deferred=0 skipped=1 mode=resend", output)
 
@@ -427,7 +316,7 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
         dry_run = self._run()
         output = self._run("--resend")
 
-        self.assertEqual([encoding_id for encoding_id, _ in self._sent()], [lost_chunk.id])
+        self.assertEqual(self._sent(), [lost_chunk.id])
         self.assertEqual([row for row in self._rows() if row[0] != lost_chunk.id], rows_before)
         for report in (dry_run, output):
             for encoding in lost_whole_files:
@@ -541,7 +430,7 @@ class PlayableRenditionTests(EncodingRowsMixin, TestCase):
         return self._encoding(profile=profile or self.profile, status="success", media_file="encoded/plays", **fields)
 
     def _deliver_sent(self, call):
-        tasks.encode_media.push_request(id=call.kwargs["task_id"], retries=0)
+        tasks.encode_media.push_request(id="resent-task", retries=0)
         try:
             return tasks.encode_media.run(*call.kwargs["args"], **call.kwargs["kwargs"])
         finally:
@@ -609,27 +498,3 @@ class PlayableRenditionTests(EncodingRowsMixin, TestCase):
         self.assertEqual(sent, [resent_at_once.id, resent_by_the_drain.id])
         self.assertEqual(Encoding.objects.get(pk=playable.pk).status, "success")
         self.assertFalse(Encoding.objects.filter(pk=superseded.pk).exists())
-
-    def test_an_encode_whose_publisher_is_still_sending_it_is_left_alone(self, kill_ffmpeg, hls, ping):
-        self._playable()
-        reencode = Encoding.objects.create(media=self.media, profile=self.profile, task_dispatched=False)
-        Encoding.objects.filter(pk=reencode.pk).update(update_date=timezone.now() - timedelta(days=3))
-        reports = []
-
-        def the_operator_resends_while_the_message_is_on_its_way(*args, **message):
-            out = StringIO()
-            call_command("resend_lost_encodings", PUBLISHERS_STOPPED, "--resend", stdout=out)
-            reports.append(out.getvalue())
-            self.broker.publish(*args, **message)
-
-        self.encode_queue.side_effect = the_operator_resends_while_the_message_is_on_its_way
-
-        self.assertTrue(self.media._dispatch_encoding(reencode, self.profile, force=True))
-
-        (report,) = reports
-        self.assertIn(
-            f"encoding={reencode.id} media={self.media.friendly_token} action=skip reason=dispatched_recently", report
-        )
-        self.assertIn("lost=1 dropped=0 resent=0 deferred=0 skipped=1 mode=resend", report)
-        (sent,) = self.encode_queue.call_args_list
-        self.assertEqual(Encoding.objects.get(pk=reencode.pk).task_id, sent.kwargs["task_id"])

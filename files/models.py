@@ -98,8 +98,8 @@ ENCODE_PRIORITY_LATER = 6
 
 
 def encode_priority(profile):
-    """Queue the preview and the resolutions every media needs before the larger ones."""
-    if profile.extension == "gif" or profile.resolution in settings.MINIMUM_RESOLUTIONS_TO_ENCODE:
+    """Queue the resolutions every media needs before the larger ones."""
+    if profile.resolution in settings.MINIMUM_RESOLUTIONS_TO_ENCODE:
         return ENCODE_PRIORITY_FIRST
     return ENCODE_PRIORITY_LATER
 
@@ -1359,11 +1359,10 @@ class Media(models.Model):
             return False
 
         # Atomically claim the row before dispatching
-        task_id = str(uuid.uuid4())
         claimed = Encoding.objects.filter(
             id=encoding.id,
             task_dispatched=False,
-        ).update(task_dispatched=True, task_id=task_id, update_date=timezone.now())
+        ).update(task_dispatched=True)
         if not claimed:
             # Already claimed by another concurrent dispatch
             return False
@@ -1375,7 +1374,6 @@ class Media(models.Model):
             tasks.encode_media.apply_async(
                 args=[self.friendly_token, profile.id, encoding.id, enc_url],
                 kwargs=task_kwargs,
-                task_id=task_id,
                 priority=priority,
                 headers=inject_trace_headers({"enqueued_at": time.time()}),
             )
@@ -1386,9 +1384,7 @@ class Media(models.Model):
                 encoding.id,
             )
             capture_unexpected_exception(error)
-            # A started row stays dispatched. A pending row goes back even when another dispatch claimed it
-            # since, because that dispatch may have died before its own send.
-            Encoding.objects.filter(id=encoding.id, status="pending").update(task_dispatched=False, task_id="")
+            Encoding.objects.filter(id=encoding.id).update(task_dispatched=False)
             return False
         return True
 
@@ -1405,7 +1401,7 @@ class Media(models.Model):
                 if profile.extension == "gif":
                     encoding = Encoding(media=self, profile=profile, task_dispatched=False)
                     encoding.save()
-                    self._dispatch_encoding(encoding, profile, force, priority=encode_priority(profile))
+                    self._dispatch_encoding(encoding, profile, force, priority=ENCODE_PRIORITY_FIRST)
             chunked_profile_ids = [p.id for p in profiles if p.extension != "gif"]
             if chunked_profile_ids:
                 tasks.chunkize_media.delay(self.friendly_token, chunked_profile_ids, force=force)
@@ -2840,14 +2836,10 @@ def media_storage_usage_save(sender, instance, created, update_fields=None, **kw
 
 
 def _revoke_encoding_tasks(media_instance):
-    """Revoke the running Celery encoding tasks for a media instance.
+    """Revoke all pending/running Celery encoding tasks for a media instance.
 
     Must be called BEFORE the Media is deleted, since CASCADE will
     remove the Encoding records (and their task_ids) from the database.
-
-    A queued encode also has a task id, recorded at dispatch, but is left
-    alone: revoking it would strand its row if the delete rolls back, and
-    after a commit its task finds no Media and returns.
 
     Also kills ffmpeg subprocesses directly, because CASCADE may delete
     Encoding records before the revoke signal reaches the worker, leaving
@@ -2858,7 +2850,10 @@ def _revoke_encoding_tasks(media_instance):
     from .tasks import kill_ffmpeg_process
 
     encodings = list(
-        media_instance.encodings.filter(status="running", task_id__gt="").values_list("task_id", "temp_file")
+        media_instance.encodings.filter(
+            status__in=["pending", "running"],
+            task_id__gt="",
+        ).values_list("task_id", "temp_file")
     )
     if not encodings:
         return

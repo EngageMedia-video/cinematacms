@@ -2131,10 +2131,7 @@ def _dispatch_deferred_encodings_inner():
             continue
 
         # Atomically claim the row before dispatching to prevent duplicate dispatch
-        task_id = str(uuid.uuid4())
-        claimed = Encoding.objects.filter(id=encoding.id, task_dispatched=False).update(
-            task_dispatched=True, task_id=task_id, update_date=timezone.now()
-        )
+        claimed = Encoding.objects.filter(id=encoding.id, task_dispatched=False).update(task_dispatched=True)
         if not claimed:
             continue
 
@@ -2147,7 +2144,6 @@ def _dispatch_deferred_encodings_inner():
             encode_media.apply_async(
                 args=[encoding.media.friendly_token, encoding.profile.id, encoding.id, enc_url],
                 kwargs=task_kwargs,
-                task_id=task_id,
                 priority=encode_priority(encoding.profile),
                 headers=inject_trace_headers({"enqueued_at": time.time()}),
             )
@@ -2158,9 +2154,7 @@ def _dispatch_deferred_encodings_inner():
                 encoding.media.friendly_token,
             )
             capture_unexpected_exception(error)
-            # A started row stays dispatched. A pending row goes back even when another dispatch claimed it
-            # since, because that dispatch may have died before its own send.
-            Encoding.objects.filter(id=encoding.id, status="pending").update(task_dispatched=False, task_id="")
+            Encoding.objects.filter(id=encoding.id).update(task_dispatched=False)
             continue
         dispatched_count += 1
 
