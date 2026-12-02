@@ -234,7 +234,6 @@ class TestFFmpegSpanLifetime(unittest.TestCase):
         )
         query = Mock()
         query.count.return_value = 1
-        query.exclude.return_value.delete = Mock()
         backend = SimpleNamespace(
             encode=Mock(return_value=output_stream()),
             terminate_process=Mock(),
@@ -245,6 +244,7 @@ class TestFFmpegSpanLifetime(unittest.TestCase):
             patch("files.tasks.EncodeProfile.objects.get", return_value=profile),
             patch("files.tasks.Encoding.objects.get", return_value=encoding),
             patch("files.tasks.Encoding.objects.filter", return_value=query),
+            patch("files.tasks._delete_unless_playable"),
             patch("files.tasks.create_temp_file", side_effect=["/tmp/output.mp4", "/tmp/pass"]),
             patch("files.tasks.produce_ffmpeg_commands", return_value=[["ffmpeg", "-i", "source"]]),
             patch("files.tasks.FFmpegBackend", return_value=backend),
@@ -312,8 +312,13 @@ class TestEncodingOutcomeObservation(unittest.TestCase):
         )
         query = Mock()
         query.count.return_value = 1
-        query.exclude.return_value.delete = Mock()
         observer = Mock()
+
+        def publish(encoding, *_args):
+            encoding.status = "success"
+            return True
+
+        encoding.publish = Mock(side_effect=publish)
         backend = SimpleNamespace(
             encode=(
                 Mock(side_effect=backend_exception) if backend_exception is not None else Mock(return_value=iter(()))
@@ -340,6 +345,8 @@ class TestEncodingOutcomeObservation(unittest.TestCase):
             stack.enter_context(patch("files.tasks.EncodeProfile.objects.get", return_value=profile))
             stack.enter_context(patch("files.tasks.Encoding.objects.get", return_value=encoding))
             stack.enter_context(patch("files.tasks.Encoding.objects.filter", return_value=query))
+            stack.enter_context(patch("files.tasks._delete_unless_playable"))
+            stack.enter_context(patch("files.tasks._publish_rendition", encoding.publish))
             stack.enter_context(patch("files.tasks.create_temp_file", side_effect=temporary_files))
             stack.enter_context(
                 patch(
@@ -422,7 +429,7 @@ class TestEncodingOutcomeObservation(unittest.TestCase):
                 self.assertEqual(str(result), "retry")
                 retry.assert_called_once_with(countdown=5, max_retries=1)
                 self.assertNotEqual(encoding.status, "success")
-                encoding.media_file.save.assert_not_called()
+                encoding.publish.assert_not_called()
                 observer.assert_not_called()
 
     def test_gif_stopped_again_on_its_retry_fails(self):
@@ -434,7 +441,7 @@ class TestEncodingOutcomeObservation(unittest.TestCase):
 
         self.assertFalse(result)
         self.assertEqual(encoding.status, "fail")
-        encoding.media_file.save.assert_not_called()
+        encoding.publish.assert_not_called()
         observer.assert_called_once_with(media, profile, "fail")
 
     def test_gif_preview_does_not_seek_past_the_end_of_a_short_media(self):
@@ -472,7 +479,7 @@ class TestEncodingOutcomeObservation(unittest.TestCase):
 
         self.assertTrue(result)
         self.assertEqual(encoding.status, "success")
-        encoding.media_file.save.assert_called_once()
+        encoding.publish.assert_called_once()
         observer.assert_called_once_with(media, profile, "success")
 
     def test_normal_failure_records_one_failure(self):

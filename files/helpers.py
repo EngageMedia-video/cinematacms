@@ -187,13 +187,17 @@ def get_file_type(filename):
 
 
 def rm_file(filename):
-    if os.path.isfile(filename):
-        try:
-            os.remove(filename)
-            return True
-        except OSError:
-            pass
-    return False
+    """Remove a file and return whether it removed one. A file that is there and cannot be removed is logged."""
+    if not os.path.isfile(filename):
+        return False
+    try:
+        os.remove(filename)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        logger.exception("file=%s operation=remove_file result=failed", filename)
+        return False
+    return True
 
 
 def rm_dir(directory):

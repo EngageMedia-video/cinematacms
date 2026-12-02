@@ -48,6 +48,7 @@ from .helpers import (
 from .methods import notify_users, pre_save_action
 from .metrics import observe_media_pipeline, record_domain_outcome, record_stale_encoding
 from .models import (
+    PLAYABLE_RENDITION,
     Category,
     ChunkMergeError,
     EncodeProfile,
@@ -288,12 +289,107 @@ def chunkize_media(self, friendly_token, profiles, force=True):
     return True
 
 
+def _publish_rendition(encoding, output_path, output_name, *fields):
+    """Store the output as the profile's rendition, and retire the older rendition it replaces.
+
+    The row names the stored path before any byte is written, so every stored file has a row: an
+    encode that dies while storing leaves a running row, which the dead-encode check deletes with
+    its file. The row turns playable and the older rendition is demoted in one transaction; the
+    demoted row and its file are deleted after the commit. Return False, with the output removed,
+    when the row is gone or a newer rendition of the profile is already published.
+    """
+    name = encoding.media_file.field.generate_filename(encoding, output_name)
+    if not Encoding.objects.filter(pk=encoding.pk, status="running", media_file="").update(media_file=name):
+        return False
+    stored_path = encoding.media_file.storage.path(name)
+    try:
+        _store_new_file(output_path, stored_path, encoding.media_file.storage.file_permissions_mode)
+        with transaction.atomic():
+            published = _swap_in_rendition(encoding, name, fields)
+    except BaseException:
+        # A commit that raises may still have committed, and then the published row names the file
+        if not Encoding.objects.filter(PLAYABLE_RENDITION, pk=encoding.pk, media_file=name).exists():
+            _discard_output(encoding.pk, name, stored_path)
+        raise
+    if not published:
+        _discard_output(encoding.pk, name, stored_path)
+    return published
+
+
+def _store_new_file(source_path, stored_path, permissions):
+    """Copy the source to a new file, and remove what was written if the copy fails."""
+    os.makedirs(os.path.dirname(stored_path), exist_ok=True)
+    with open(source_path, "rb") as source:
+        stored = open(stored_path, "xb")
+        try:
+            with stored:
+                shutil.copyfileobj(source, stored)
+            if permissions is not None:
+                os.chmod(stored_path, permissions)
+        except BaseException:
+            rm_file(stored_path)
+            raise
+
+
+def _swap_in_rendition(encoding, name, fields):
+    """Publish the row with its stored file and demote the older rendition, inside a transaction.
+
+    Every publisher locks the profile's rows in id order, so two publications of one profile run one
+    after the other, and the newer encode's rendition stays whichever finishes first.
+    """
+    older_rows = list(
+        Encoding.objects.select_for_update()
+        .filter(media_id=encoding.media_id, profile_id=encoding.profile_id, pk__lte=encoding.pk)
+        .order_by("pk")
+    )
+    row = next((older_row for older_row in older_rows if older_row.pk == encoding.pk), None)
+    if row is None or row.status != "running" or row.media_file.name != name:
+        return False
+    newer_rendition = Encoding.objects.filter(
+        PLAYABLE_RENDITION, media_id=encoding.media_id, profile_id=encoding.profile_id, pk__gt=encoding.pk
+    )
+    if newer_rendition.exists():
+        return False
+    replaced_ids = [
+        older_row.pk for older_row in older_rows if older_row.pk != row.pk and older_row.status == "success"
+    ]
+    Encoding.objects.filter(pk__in=replaced_ids, chunk=False).update(status="fail")
+    # Registered before the save, so it runs before the HLS dispatch that the save registers
+    transaction.on_commit(lambda: _delete_unless_playable(Encoding.objects.filter(pk__in=replaced_ids)), robust=True)
+    encoding.media_file = name
+    encoding.status = "success"
+    encoding.save(update_fields=["status", "media_file", "filename", "size", *fields])
+    return True
+
+
+def _discard_output(encoding_id, name, stored_path):
+    """Remove an output that was not published, then the row's claim on it."""
+    rm_file(stored_path)
+    Encoding.objects.filter(pk=encoding_id, media_file=name).update(media_file="", status="fail")
+
+
+def _delete_unless_playable(encodings):
+    """Delete these encodings, except any that is a playable rendition when the delete runs.
+
+    Django selects the rows and then deletes them by id. Locking them in between makes a publication
+    that commits first drop out of the selection, and one that commits later find its row gone.
+    """
+    with transaction.atomic():
+        ids = list(encodings.exclude(PLAYABLE_RENDITION).select_for_update().values_list("id", flat=True))
+        Encoding.objects.filter(id__in=ids).delete()
+
+
 class EncodingTask(Task):
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         # mainly used to run some post failure steps
         # we get here if a task is revoked
         try:
             if hasattr(self, "encoding"):
+                published = Encoding.objects.filter(PLAYABLE_RENDITION, pk=self.encoding.pk).first()
+                if published is not None:
+                    # The rendition is published, so it stays; only the steps after its commit run again
+                    published.media.post_encode_actions(encoding=published, action="add")
+                    return False
                 self.encoding.status = "fail"
                 self.encoding.save(update_fields=["status"])
                 kill_ffmpeg_process(self.encoding.temp_file)
@@ -397,8 +493,20 @@ def encode_media(
         else:
             try:
                 encoding = Encoding.objects.get(id=encoding_id)
+                if encoding.status == "success":
+                    # A redelivered task whose encode is already published
+                    media.post_encode_actions(encoding=encoding, action="add")
+                    record_encoding_outcome(True)
+                    return True
                 encoding.status = "running"
-                Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id).delete()
+                # The rendition that plays stays until this encode publishes its replacement. A running
+                # encode that names its output is storing it, and its own task or the dead-encode check
+                # removes it with its file.
+                _delete_unless_playable(
+                    Encoding.objects.filter(media=media, profile=profile)
+                    .exclude(id=encoding_id)
+                    .exclude(status="running", media_file__gt="")
+                )
             except Encoding.DoesNotExist:
                 encoding = Encoding(media=media, profile=profile, status="running")
 
@@ -435,13 +543,15 @@ def encode_media(
             rm_file(tf)
             raise self.retry(countdown=5, max_retries=1)
         if ret["returncode"] == 0 and os.path.exists(tf) and get_file_type(tf) == "image":
-            with open(tf, "rb") as f:
-                myfile = File(f)
-                encoding.status = "success"
-                encoding.media_file.save(content=myfile, name=tf)
+            try:
+                published = _publish_rendition(encoding, tf, tf)
+            finally:
                 rm_file(tf)
-                record_encoding_outcome(True)
-                return True
+            if not published:
+                record_encoding_failure("row removed or superseded before publication")
+                return False
+            record_encoding_outcome(True)
+            return True
         rm_file(tf)
         encoding.logs = ret.get("error", "")
         encoding.status = "fail"
@@ -606,15 +716,23 @@ def encode_media(
 
         success = False
         encoding.status = "fail"
+        output_name = f"{get_file_name(original_media_path)}.{profile.extension}"
         if os.path.exists(tf) and os.path.getsize(tf) != 0:
             ret = media_file_info(tf)
-            if ret.get("is_video") or ret.get("is_audio"):
+            output_plays = ret.get("is_video") or ret.get("is_audio")
+            if output_plays and not chunk:
+                encoding.total_run_time = (timezone.now() - encoding.add_date).seconds
+                if not _publish_rendition(encoding, tf, output_name, "logs", "progress", "total_run_time"):
+                    record_encoding_failure("row removed or superseded before publication")
+                    return False
+                record_encoding_outcome(True)
+                return True
+            if output_plays:
                 encoding.status = "success"
                 success = True
 
                 with open(tf, "rb") as f:
                     myfile = File(f)
-                    output_name = f"{get_file_name(original_media_path)}.{profile.extension}"
                     encoding.media_file.save(content=myfile, name=output_name)
                 encoding.total_run_time = (encoding.update_date - encoding.add_date).seconds
 
@@ -1172,7 +1290,8 @@ def _reencode_dead_profiles(media_id, profile_ids, stale_cutoff):
         if not dead_profiles:
             return False
         media.encode(profiles=dead_profiles)
-        Encoding.objects.filter(id__in=dead_encoding_ids).delete()
+        # An encode that only looked dead may have published since it was selected
+        _delete_unless_playable(Encoding.objects.filter(id__in=dead_encoding_ids))
         for encoding in dead_encodings:
             record_stale_encoding(encoding)
         logger.info(

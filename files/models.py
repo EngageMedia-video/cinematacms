@@ -155,8 +155,20 @@ def original_media_file_path(instance, filename):
     return settings.MEDIA_UPLOAD_DIR + f"user/{instance.user.username}/{file_name}"
 
 
+PLAYABLE_RENDITION = Q(status="success", chunk=False)
+STORED_ENCODING_TOKEN_LENGTH = 12
+# Linux file systems cap a file name at 255 bytes
+FILE_NAME_MAX_BYTES = 255
+
+
 def encoding_media_file_path(instance, filename):
-    file_name = f"{instance.media.uid.hex}.{helpers.get_file_name(filename)}"
+    # Storage hands the free path of a missing file to the next file of that name. A token per stored
+    # file keeps a new rendition off a path that an older row still names.
+    prefix = f"{instance.media.uid.hex}.{uuid.uuid4().hex[:STORED_ENCODING_TOKEN_LENGTH]}."
+    stem, extension = os.path.splitext(helpers.get_file_name(filename))
+    stem_budget = FILE_NAME_MAX_BYTES - len(prefix.encode()) - len(extension.encode())
+    stem_that_fits = stem.encode()[:stem_budget].decode(errors="ignore")
+    file_name = f"{prefix}{stem_that_fits}{extension}"
     return settings.MEDIA_ENCODING_DIR + f"{instance.profile.id}/{instance.media.user.username}/{file_name}"
 
 
@@ -1443,18 +1455,24 @@ class Media(models.Model):
         # set a preview url
         if encoding:
             if self.media_type == "video" and encoding.profile.extension == "gif":
-                if action == "delete":
-                    self.preview_file_path = ""
-                else:
-                    # Use .name to store relative path from MEDIA_ROOT
-                    self.preview_file_path = encoding.media_file.name
+                # A forced re-encode keeps the old preview until its replacement is published
+                newest_preview = (
+                    self.encodings.filter(PLAYABLE_RENDITION, profile__extension="gif")
+                    .exclude(media_file="")
+                    .order_by("-pk")
+                    .first()
+                )
+                # Use .name to store relative path from MEDIA_ROOT
+                self.preview_file_path = newest_preview.media_file.name if newest_preview else ""
                 self.save(update_fields=["encoding_status", "preview_file_path"])
         self.save(update_fields=["encoding_status"])
         if encoding and encoding.status == "success" and encoding.profile.codec == "h264" and action == "add":
             from . import tasks
 
             # TODO: check that this will not run many times in a row
-            tasks.create_hls.delay(self.friendly_token)
+            # HLS is built from the renditions it reads, so it waits until this one is committed
+            friendly_token = self.friendly_token
+            transaction.on_commit(lambda: tasks.create_hls.delay(friendly_token))
         return True
 
     def set_encoding_status(self):
@@ -3398,7 +3416,10 @@ def encoding_file_delete(sender, instance, **kwargs):
     when corresponding `Encoding` object is deleted.
     """
     if instance.media_file:
-        helpers.rm_file(instance.media_file.path)
+        # The file stays while another row still names it, by its relative or its absolute path
+        names_of_the_file = [instance.media_file.name, instance.media_file.path]
+        if not Encoding.objects.filter(media_file__in=names_of_the_file).exists():
+            helpers.rm_file(instance.media_file.path)
         if not instance.chunk:
             instance.media.post_encode_actions(encoding=instance, action="delete")
     if instance.chunk and instance.chunk_file_path and not _suppress_chunk_cleanup_scheduling.get():
