@@ -659,8 +659,10 @@ reads the same as in the services, where a shell would split it at the `&`.
 from or sends them to, and prints the tasks in each, as Celery reads its lists.
 `count_new_broker_keys` counts the keys in the database that the application
 connects to for `NEW_BROKER`. `worker_tasks` asks the four workers which
-queues they consume and which tasks they run, reserve and schedule. It names
+queues they consume and which tasks they schedule, reserve and run. It names
 each worker that does not answer or that has one, and fails until none does.
+It asks in the order that a task moves, from scheduled to reserved to active,
+so a task that moves between two questions shows in a later answer.
 
 ```bash
 sudo -i
@@ -700,9 +702,9 @@ from cms.celery import app
 inspect = app.control.inspect(timeout=10)
 replies = (
     ("queues", inspect.active_queues()),
-    ("active tasks", inspect.active()),
-    ("reserved tasks", inspect.reserved()),
     ("scheduled tasks", inspect.scheduled()),
+    ("reserved tasks", inspect.reserved()),
+    ("active tasks", inspect.active()),
 )
 idle = True
 for worker in ("long", "short", "whisper", "email"):

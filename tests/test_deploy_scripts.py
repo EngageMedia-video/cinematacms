@@ -1673,8 +1673,11 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
         self.assertRegex(section[signal:], r"\n +count_tasks\n")
 
         definition = re.search(r"^worker_tasks\(\) \{\n.*?^\}\n", section, re.M | re.S).group(0)
-        for reply in ("active_queues", "active", "reserved", "scheduled"):
-            self.assertIn(f"inspect.{reply}()", definition)
+        # A held task moves from scheduled to reserved to active. Asked in that order, a task that moves between
+        # two questions still shows in a later answer. Asked the other way, it can show in none.
+        asked_in_order = [definition.index(f"inspect.{reply}()") for reply in ("scheduled", "reserved", "active")]
+        self.assertEqual(asked_in_order, sorted(asked_in_order))
+        self.assertLess(definition.index("inspect.active_queues()"), asked_in_order[0])
         asked = re.search(r"for worker in \(([^)]*)\):", definition).group(1)
         self.assertEqual(sorted(re.findall(r'"(\w+)"', asked)), nodes)
 
