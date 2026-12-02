@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 from io import StringIO
 from pathlib import Path
@@ -309,7 +310,9 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
     def test_leaves_a_profile_alone_while_it_has_more_than_one_unfinished_encode_group(self, ping):
         """A merge deletes every older row of its profile, so one resent group can delete another and its chunks."""
         profiles = [
-            EncodeProfile.objects.create(name=f"h264-{resolution}", extension="mp4", codec="h264", resolution=resolution)
+            EncodeProfile.objects.create(
+                name=f"h264-{resolution}", extension="mp4", codec="h264", resolution=resolution
+            )
             for resolution in (240, 360, 480)
         ]
         two_lost_groups = [self._chunk(version, part) for version in ("old", "new") for part in (1, 2)]
@@ -517,6 +520,37 @@ class PlayableRenditionTests(EncodingRowsMixin, TestCase):
         self.assertIn("lost=1 dropped=0 resent=1 deferred=0 skipped=0 mode=resend", output)
         self._deliver_sent(resent)
         self.assertFalse(Encoding.objects.filter(pk=without_a_file.pk).exists())
+
+    def test_a_profile_whose_rendition_cannot_be_checked_is_left_alone(self, kill_ffmpeg, hls, ping):
+        """A forced encode would delete a rendition that may play, so only a missing file counts as gone."""
+        playable = self._playable()
+        lost = [self._encoding(task_id="lost-older"), self._encoding(task_id="lost-newer")]
+        rows_before = list(Encoding.objects.order_by("id").values_list("id", "status", "task_dispatched"))
+        rendition_path = str(self.media_root / "encoded" / "plays")
+        real_stat = os.stat
+
+        def stat_denied_on_the_rendition(path, *args, **kwargs):
+            if os.fspath(path) == rendition_path:
+                raise PermissionError(13, "Permission denied", rendition_path)
+            return real_stat(path, *args, **kwargs)
+
+        with patch("os.stat", side_effect=stat_denied_on_the_rendition):
+            dry_run = self._resend_lost_encodings()
+            output = self._resend_lost_encodings("--resend")
+
+        self.encode_queue.assert_not_called()
+        self.assertEqual(
+            list(Encoding.objects.order_by("id").values_list("id", "status", "task_dispatched")), rows_before
+        )
+        self.assertEqual(Encoding.objects.get(pk=playable.pk).status, "success")
+        for report in (dry_run, output):
+            for encoding in lost:
+                self.assertIn(
+                    f"encoding={encoding.id} media={self.media.friendly_token} action=skip "
+                    "reason=rendition_unreadable result=skipped",
+                    report,
+                )
+        self.assertIn("lost=2 dropped=0 resent=0 deferred=0 skipped=2 mode=resend", output)
 
     @override_settings(MAX_USER_CONCURRENT_ENCODES=1)
     @patch("files.tasks.produce_ffmpeg_commands", return_value=[])
