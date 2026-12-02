@@ -60,7 +60,15 @@ reports it as `skipped`.
    ```
 
 2. Purge the queues, if that is the reason for this procedure. Then wait until
-   the workers finish the work they hold.
+   every worker reports no active task:
+
+   ```bash
+   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
+   cd /home/cinemata/cinematacms
+   runuser -u www-data -- /home/cinemata/venv/bin/celery -A cms inspect active'
+   ```
+
+   The command in step 4 checks that the queues are empty too.
 
 3. Stop every Celery worker on every host:
 
@@ -145,7 +153,9 @@ dispatch, so the command works both out again:
 
 - A worker, the web application or beat that still runs while the command
   runs can send an encode the command also resends, so the profile is encoded
-  twice.
+  twice. A `chunkize_media` that still runs can create chunk rows that a
+  resent encode of the whole file deletes. The command loses no encode only
+  when every one of these processes is stopped.
 - A lost encode beside a deferred encode of the same profile is skipped with
   `another_encode_active` until the deferred encode runs. The skipped row still
   counts toward `MAX_USER_CONCURRENT_ENCODES` and `MAX_ENCODING_QUEUE_DEPTH`.
