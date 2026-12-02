@@ -658,7 +658,9 @@ reads the same as in the services, where a shell would split it at the `&`.
 `count_tasks` asks the application for every broker URL that it reads tasks
 from or sends them to, and prints the tasks in each, as Celery reads its lists.
 `count_new_broker_keys` counts the keys in the database that the application
-connects to for `NEW_BROKER`.
+connects to for `NEW_BROKER`. `worker_tasks` asks the four workers which
+queues they consume and which tasks they run, reserve and schedule. It names
+each worker that does not answer or that has one, and fails until none does.
 
 ```bash
 sudo -i
@@ -689,6 +691,32 @@ from cms.celery import app
 
 with app.connection(os.environ["NEW_BROKER"]) as connection:
     print(connection.as_uri(), "holds", connection.default_channel.client.dbsize(), "keys")
+'
+}
+worker_tasks() {
+  as_app python manage.py shell --no-imports -c '
+from cms.celery import app
+
+inspect = app.control.inspect(timeout=10)
+replies = (
+    ("queues", inspect.active_queues()),
+    ("active tasks", inspect.active()),
+    ("reserved tasks", inspect.reserved()),
+    ("scheduled tasks", inspect.scheduled()),
+)
+idle = True
+for worker in ("long", "short", "whisper", "email"):
+    for kind, reply in replies:
+        held = [items for node, items in (reply or {}).items() if node.startswith(worker + "@")]
+        if not held:
+            print(worker + "@ does not answer for its", kind)
+            idle = False
+        elif any(held):
+            print(worker + "@ has", sum(map(len, held)), kind)
+            idle = False
+if not idle:
+    raise SystemExit(1)
+print("every worker is idle")
 '
 }
 ```
@@ -736,7 +764,7 @@ Choose another one.
    ```
 
 4. Stop the web service, so that no request queues a task. The site answers
-   `502` until step 8:
+   `502` until step 9:
 
    ```bash
    systemctl stop mediacms
@@ -744,14 +772,18 @@ Choose another one.
 
    Then repeat the commands of step 3 until they report no task. A request
    that arrived before the stop can have queued one.
-5. Stop the workers with a warm shutdown. A task can start after the last
-   check of step 4: an upload queues `media_init` to run 5 seconds later, for
-   example. Do not stop a worker with `systemctl stop` or `systemctl kill`:
-   the stop of a worker unit also sends `SIGTERM` to the pool processes, which
-   ends their tasks, and in three of the units the main process is a shell,
-   not Celery. Each unit also restarts its worker when it exits. So turn the
-   restart off until step 8, then send `SIGTERM` to the Celery process of each
-   unit. It takes no new task and exits when its running tasks end:
+5. Stop each worker from taking a task, and wait until no worker holds one.
+   A task can start after the last check of step 4: an upload queues
+   `media_init` to run 5 seconds later, for example. A worker that shuts down
+   stops the `ffmpeg` of the task that it runs. A transcription then ends
+   without a retry, and an encode uses its one retry. So no worker gets a
+   signal until it holds no task.
+
+   Each worker unit restarts its worker when it exits, and the new worker
+   consumes its queue again. Turn the restart off until step 9. Then tell the
+   workers to stop consuming each of the four queues, and wait until
+   `worker_tasks` reports that each of the four workers consumes no queue and
+   runs, reserves and schedules no task:
 
    ```bash
    workers="celery_long celery_short celery_whisper celery_email"
@@ -760,6 +792,43 @@ Choose another one.
      printf '[Service]\nRestart=no\n' > "/run/systemd/system/$unit.service.d/broker-switch.conf"
    done
    systemctl daemon-reload
+   for queue in long_tasks short_tasks whisper_tasks email_tasks; do
+     as_app celery -A cms control --timeout 10 cancel_consumer "$queue"
+   done
+   deadline=$((SECONDS + 3 * 60 * 60))
+   until worker_tasks; do
+     [ "$SECONDS" -lt "$deadline" ] || break
+     sleep 30
+   done
+   count_tasks
+   ```
+
+   The wait ends within three hours. Go on only when the last line of
+   `worker_tasks` reads `every worker is idle`. Otherwise run the `deadline`
+   line and the loop again. `as_app celery -A cms inspect active` names the
+   tasks that still run. A task that a worker already holds for its
+   countdown, which `inspect scheduled` lists, still runs at its time after
+   the cancel, and the wait lasts until it ends.
+
+   Each line of `count_tasks` must then end in `holds 0 tasks`. A task that
+   ends after the cancel can queue another one, such as the encodes that
+   `media_init` queues or its own retry, and no worker takes that one from
+   its list. When a line does not end in `holds 0 tasks`, let each worker
+   consume its own queue again, wait as in step 3, and run this step again:
+
+   ```bash
+   for worker in long short whisper email; do
+     as_app celery -A cms control --timeout 10 add_consumer "${worker}_tasks" -d "$worker@$(hostname)"
+   done
+   ```
+
+6. Stop the workers. Do not stop a worker with `systemctl stop` or
+   `systemctl kill`: the stop of a worker unit also sends `SIGTERM` to the
+   pool processes, and in three of the units the main process is a shell,
+   not Celery. Send `SIGTERM` to the Celery process of each unit instead. It
+   holds no task, so it exits at once, and its unit stays down:
+
+   ```bash
    for unit in $workers; do
      pid="$(cat "/home/cinemata/cinematacms/pids/$unit.service.pid")"
      if [ "$(ps -o unit= -p "$pid")" = "$unit.service" ]; then
@@ -775,22 +844,20 @@ Choose another one.
 
    `systemctl is-active` prints one line for each worker. A worker that has
    exited prints `inactive`, or `failed` in the three units whose `ExecStop`
-   then finds no process to signal. A line `active` is a worker that is still
-   running a task, which `as_app celery -A cms inspect active` names. Run the
-   `timeout` line again until no line says `active`. A line
-   `has no Celery process` means that the PID file names no process of that
-   unit. When the unit is `inactive` or `failed`, nothing is left to do. When
-   it is `active`, `systemctl status <unit>` shows its process tree. Send
-   `kill -TERM` to the Celery process only: the main PID of `celery_long`, and
-   in the other three units the single child of the main PID, which is a
-   shell. A signal to the shell or to a pool process ends the running tasks.
+   then finds no process to signal. A line `active` is a worker that has not
+   exited yet. Run the `timeout` line again until no line says `active`. A
+   line `has no Celery process` means that the PID file names no process of
+   that unit. When the unit is `inactive` or `failed`, nothing is left to do.
+   When it is `active`, `systemctl status <unit>` shows its process tree.
+   Send `kill -TERM` to the Celery process only: the main PID of
+   `celery_long`, and in the other three units the single child of the main
+   PID, which is a shell. A signal to the shell or to a pool process ends the
+   running tasks.
 
-   Each line of `count_tasks` must then end in `holds 0 tasks`. A task that
-   was waiting for its countdown returns to its queue, and so does an encode
-   that the long worker stops when it shuts down. When a line does not end in
-   `holds 0 tasks`, start the four workers, wait as in step 3, and run this
-   step again.
-6. Save `app.env`, then set the new broker in it:
+   Each line of `count_tasks` must then end in `holds 0 tasks`, as in
+   step 5. When a line does not, start the four workers, wait as in step 3,
+   and run steps 5 and 6 again.
+7. Save `app.env`, then set the new broker in it:
 
    ```bash
    cp -p /etc/cinematacms/app.env /etc/cinematacms/app.env.before-broker-change
@@ -799,7 +866,7 @@ Choose another one.
 
    When `app.env` already sets `CELERY_BROKER_URL`, `CELERY_BROKER_READ_URL`
    or `CELERY_BROKER_WRITE_URL`, edit those lines to the new broker instead.
-7. Confirm that the application reads the new broker apart from the cache.
+8. Confirm that the application reads the new broker apart from the cache.
    The check prints `cms.W001` and fails when they share a database, and
    `count_tasks` must print only the new broker, with `holds 0 tasks`:
 
@@ -808,7 +875,7 @@ Choose another one.
    count_tasks
    ```
 
-8. Turn the restart of the workers back on, and start the services:
+9. Turn the restart of the workers back on, and start the services:
 
    ```bash
    rm -f /run/systemd/system/celery_{long,short,whisper,email}.service.d/broker-switch.conf
@@ -816,13 +883,13 @@ Choose another one.
    systemctl start mediacms celery_beat celery_long celery_short celery_whisper celery_email
    ```
 
-9. Turn maintenance mode off:
+10. Turn maintenance mode off:
 
-   ```bash
-   as_app python manage.py maintenance_mode off
-   ```
+    ```bash
+    as_app python manage.py maintenance_mode off
+    ```
 
-10. On a server with the full observability stack, run its installer again
+11. On a server with the full observability stack, run its installer again
     so that the exporters read the new database. When its environment file
     sets `REDIS_URL`, set it to the new broker first:
 
@@ -830,18 +897,18 @@ Choose another one.
     deploy/observability/install.sh --env <environment file>
     ```
 
-To return to the old broker before step 8, restore the saved file, and
-continue with steps 8 and 9. No service ran on the new broker, so it holds no
+To return to the old broker before step 9, restore the saved file, and
+continue with steps 9 and 10. No service ran on the new broker, so it holds no
 task:
 
 ```bash
 cp -p /etc/cinematacms/app.env.before-broker-change /etc/cinematacms/app.env
 ```
 
-After step 8, new tasks wait in the new database. To return then, repeat
-steps 1 to 5. `count_tasks` then reads the new broker, which `app.env` names.
-Restore the saved file as above, and continue with steps 8 to 10. The restored
-file also undoes any other change to `app.env` since step 6, and `cms.W001`
+After step 9, new tasks wait in the new database. To return then, repeat
+steps 1 to 6. `count_tasks` then reads the new broker, which `app.env` names.
+Restore the saved file as above, and continue with steps 9 to 11. The restored
+file also undoes any other change to `app.env` since step 7, and `cms.W001`
 returns.
 
 Limits:

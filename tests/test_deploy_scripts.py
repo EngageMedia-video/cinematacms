@@ -1645,6 +1645,52 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
                 self.assertIn(f'pid="$(cat "{pid_file.replace("%n", "$unit.service")}")"', section)
                 self.assertNotRegex(section, rf"(?m)^ +systemctl (?:stop|kill) [a-z_ ]*\b{unit.stem}\b")
 
+    def test_the_runbook_signals_a_worker_only_once_no_worker_consumes_a_queue_or_holds_a_task(self):
+        # A worker that shuts down stops the ffmpeg of the task that it runs (files.tasks.worker_shutdown_handler),
+        # and a transcription then ends without a retry. So every worker stops consuming first, and the SIGTERM
+        # follows a bounded wait that passes only when each worker consumes no queue and holds no task.
+        section = self.section()
+        workers = [unit for unit in self.WORKER_UNITS if "CELERY_QUEUE=" in unit.read_text()]
+        nodes = sorted(re.search(r" -n (\w+)@%H ", unit.read_text()).group(1) for unit in workers)
+
+        restart_off = section.index("Restart=no")
+        cancel = re.search(
+            r'^ +for queue in ([a-z_ ]+); do\n +as_app celery -A cms control --timeout 10 cancel_consumer "\$queue"\n',
+            section,
+            re.M,
+        )
+        self.assertEqual(sorted(cancel.group(1).split()), sorted(self.consumed_queues()))
+        wait = re.search(
+            r'^ +deadline=\$\(\(SECONDS \+ [0-9 *]+\)\)\n +until worker_tasks; do\n +\[ "\$SECONDS" -lt "\$deadline" \]'
+            r" \|\| break\n +sleep \d+\n +done\n +count_tasks\n",
+            section,
+            re.M,
+        )
+        signal = section.index('kill -TERM "$pid"')
+        self.assertLess(restart_off, cancel.start())
+        self.assertLess(cancel.end(), wait.start())
+        self.assertLess(wait.end(), signal)
+        self.assertRegex(section[signal:], r"\n +count_tasks\n")
+
+        definition = re.search(r"^worker_tasks\(\) \{\n.*?^\}\n", section, re.M | re.S).group(0)
+        for reply in ("active_queues", "active", "reserved", "scheduled"):
+            self.assertIn(f"inspect.{reply}()", definition)
+        asked = re.search(r"for worker in \(([^)]*)\):", definition).group(1)
+        self.assertEqual(sorted(re.findall(r'"(\w+)"', asked)), nodes)
+
+        # A task that ends after the cancel can queue another one, which only its own worker may take.
+        resume = re.search(
+            r"^ +for worker in ([a-z ]+); do\n"
+            r' +as_app celery -A cms control --timeout 10 add_consumer "\$\{worker\}_tasks" -d "\$worker@\$\(hostname\)"\n',
+            section,
+            re.M,
+        )
+        self.assertEqual(sorted(resume.group(1).split()), nodes)
+        for unit in workers:
+            with self.subTest(unit.name):
+                node = re.search(r" -n (\w+)@%H ", unit.read_text()).group(1)
+                self.assertIn(f'Environment=CELERY_QUEUE="{node}_tasks"', unit.read_text())
+
     def test_the_runbook_waits_for_every_worker(self):
         workers = [re.search(r" -n (\w+)@%H ", unit.read_text()) for unit in self.WORKER_UNITS]
         workers = [worker.group(1) for worker in workers if worker]
