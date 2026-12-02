@@ -1662,7 +1662,7 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
         self.assertEqual(sorted(cancel.group(1).split()), sorted(self.consumed_queues()))
         wait = re.search(
             r'^ +deadline=\$\(\(SECONDS \+ [0-9 *]+\)\)\n +until worker_tasks; do\n +\[ "\$SECONDS" -lt "\$deadline" \]'
-            r" \|\| break\n +sleep \d+\n +done\n +count_tasks\n",
+            r" \|\| break\n +sleep \d+\n +done\n +count_tasks\n +worker_tasks\n",
             section,
             re.M,
         )
@@ -1693,6 +1693,12 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
             with self.subTest(unit.name):
                 node = re.search(r" -n (\w+)@%H ", unit.read_text()).group(1)
                 self.assertIn(f'Environment=CELERY_QUEUE="{node}_tasks"', unit.read_text())
+
+    def test_the_runbook_lets_task_sending_commands_end_before_the_drain(self):
+        # A management command such as backfill_video_sprites keeps sending tasks to the old broker
+        # after every worker has stopped, so the runbook checks that none runs before step 1.
+        section = self.section()
+        self.assertLess(section.index("pgrep -af 'manage\\.py'"), section.index("1. Turn maintenance mode on"))
 
     def test_the_runbook_waits_for_every_worker(self):
         workers = [re.search(r" -n (\w+)@%H ", unit.read_text()) for unit in self.WORKER_UNITS]

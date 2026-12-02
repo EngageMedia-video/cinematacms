@@ -735,6 +735,14 @@ The last line must end in `holds 0 keys`. An error such as
 `DB index is out of range` means that the server does not have the database.
 Choose another one.
 
+Before step 1, let every management command that queues tasks, such as
+`backfill_video_sprites`, finish, or stop it. Such a command keeps sending
+tasks to the old broker after the workers stop. This must print nothing:
+
+```bash
+pgrep -af 'manage\.py'
+```
+
 1. Turn maintenance mode on:
 
    ```bash
@@ -803,10 +811,15 @@ Choose another one.
      sleep 30
    done
    count_tasks
+   worker_tasks
    ```
 
-   The wait ends within three hours. Go on only when the last line of
-   `worker_tasks` reads `every worker is idle`. Otherwise run the `deadline`
+   The wait ends within three hours. Go on only when each line of
+   `count_tasks` ends in `holds 0 tasks` and the `worker_tasks` after it
+   reads `every worker is idle` again. A task that waits in a worker's rate
+   limit can start between the wait and the count, and only this last
+   `worker_tasks` sees it. If it reports a task, run the `deadline` line, the
+   loop and the two last lines again. Otherwise run the `deadline`
    line and the loop again. `as_app celery -A cms inspect active` names the
    tasks that still run. A task that a worker already holds for its
    countdown, which `inspect scheduled` lists, still runs at its time after
