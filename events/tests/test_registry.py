@@ -38,6 +38,8 @@ class EventSpecTests(SimpleTestCase):
 
     def test_payload_must_match_the_declared_fields_and_be_plain_json(self):
         spec = EventSpec("comment.posted", 1, ("comment_id", "media_id"))
+        cyclic = {}
+        cyclic["self"] = cyclic
         cases = [
             ("missing field", {"comment_id": 1}),
             ("undeclared field", {"comment_id": 1, "media_id": 2, "email": "a@example.com"}),
@@ -48,6 +50,9 @@ class EventSpecTests(SimpleTestCase):
             ("nested integer key", {"comment_id": 1, "media_id": {"counts": {2: "a"}}}),
             ("keys that collide as JSON", {"comment_id": 1, "media_id": {1: "a", "1": "b"}}),
             ("integer key in a list", {"comment_id": 1, "media_id": [{3: "c"}]}),
+            ("top-level integer key", {"comment_id": 1, "media_id": 2, 3: "c"}),
+            ("integer and string undeclared keys", {"comment_id": 1, "media_id": 2, 3: "c", "extra": 4}),
+            ("contains itself", {"comment_id": 1, "media_id": cyclic}),
         ]
         for label, payload in cases:
             with self.subTest(label), self.assertRaises(InvalidEventPayload):

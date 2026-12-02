@@ -43,17 +43,19 @@ class EventSpec:
     def validate(self, payload) -> None:
         if not isinstance(payload, dict):
             raise InvalidEventPayload(f"{self.name} payload must be a dict")
+        # Serialize first: it rejects a payload that contains itself, which the key walk would recurse into.
+        try:
+            json.dumps(payload, allow_nan=False)
+        except (TypeError, ValueError) as error:
+            raise InvalidEventPayload(f"{self.name} payload is not plain JSON: {error}") from error
+        # Then the keys, so the field names below are all strings and can be sorted and joined.
+        _reject_non_string_keys(self.name, payload)
         missing = sorted(set(self.fields) - set(payload))
         unexpected = sorted(set(payload) - set(self.fields))
         if missing:
             raise InvalidEventPayload(f"{self.name} payload is missing {', '.join(missing)}")
         if unexpected:
             raise InvalidEventPayload(f"{self.name} payload has undeclared fields {', '.join(unexpected)}")
-        _reject_non_string_keys(self.name, payload)
-        try:
-            json.dumps(payload, allow_nan=False)
-        except (TypeError, ValueError) as error:
-            raise InvalidEventPayload(f"{self.name} payload is not plain JSON: {error}") from error
 
 
 @dataclass(frozen=True)

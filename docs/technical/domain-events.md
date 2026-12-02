@@ -148,8 +148,9 @@ The beat task `recover_domain_events` runs every minute.
 The beat task `cleanup_domain_events` runs daily at 02:45. It deletes an event,
 with its runs, once every run has ended (`succeeded` or `failed`) and none
 changed in the last 30 days. It locks the runs and checks them again before the
-delete, so a replay that starts during cleanup keeps its event. Events are transport, not history: the audit store
-is separate. Revisit the 30 days once the event rate is measured.
+delete, so a replay that starts during cleanup keeps its event. A night deletes
+at most 100,000 events, in batches of 1000, and a larger backlog continues the
+next night. Events are transport, not history: the audit store is separate. Revisit the 30 days once the event rate is measured.
 
 ## Replay failed runs
 

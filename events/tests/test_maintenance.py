@@ -130,6 +130,27 @@ class CleanupTests(EventTestMixin, TestCase):
                 self.assertEqual(result["changed"], int(deleted))
                 DomainEvent.objects.all().delete()
 
+    def test_cleanup_works_through_the_backlog_in_batches_up_to_its_bound(self):
+        cases = [
+            # label, eligible events, batch size, max batches, deleted, left
+            ("backlog fits in the bound", 5, 2, 10, 5, 0),
+            ("backlog larger than the bound", 5, 2, 2, 4, 1),
+            ("exact multiple of the batch size", 4, 2, 10, 4, 0),
+        ]
+        for label, count, batch_size, max_batches, deleted, left in cases:
+            with self.subTest(label):
+                for _ in range(count):
+                    self.make_run(
+                        handler="consumer.handler",
+                        status=S.SUCCEEDED,
+                        age=timedelta(days=31),
+                        occurred_age=timedelta(days=31),
+                    )
+                result = cleanup_domain_events(batch_size=batch_size, max_batches=max_batches)
+                self.assertEqual((result["processed"], result["changed"]), (deleted, deleted))
+                self.assertEqual(DomainEvent.objects.count(), left)
+                DomainEvent.objects.all().delete()
+
     def test_an_event_whose_run_was_replayed_after_selection_is_kept(self):
         cutoff = timezone.now() - RETENTION
         cases = [

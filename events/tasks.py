@@ -19,6 +19,9 @@ STALE_DISPATCH_AFTER = timedelta(minutes=2)
 STALE_RUN_AFTER = timedelta(minutes=10)
 RETENTION = timedelta(days=30)
 RECOVERY_BATCH_SIZE = 500
+CLEANUP_BATCH_SIZE = 1000
+# Up to 100,000 events a night. A larger backlog continues the next night.
+CLEANUP_MAX_BATCHES = 100
 
 
 def _retry_countdown(attempt: int) -> int:
@@ -163,7 +166,7 @@ def recover_domain_events(batch_size=RECOVERY_BATCH_SIZE):
 
 
 @shared_task(name="cleanup_domain_events", queue="short_tasks")
-def cleanup_domain_events(batch_size=1000):
+def cleanup_domain_events(batch_size=CLEANUP_BATCH_SIZE, max_batches=CLEANUP_MAX_BATCHES):
     """Delete events whose every handler run ended more than the retention period ago."""
 
     cutoff = timezone.now() - RETENTION
@@ -171,13 +174,20 @@ def cleanup_domain_events(batch_size=1000):
         Q(status__in=ACTIVE_STATUSES) | Q(updated_at__gte=cutoff)
     )
     # An event is dispatched after it occurs, so the occurred_at bound only narrows the scan to its index.
-    ids = list(
-        DomainEvent.objects.filter(occurred_at__lt=cutoff, dispatched_at__lt=cutoff)
-        .filter(~Exists(unfinished_or_recent))
-        .values_list("pk", flat=True)[:batch_size]
+    candidates = DomainEvent.objects.filter(occurred_at__lt=cutoff, dispatched_at__lt=cutoff).filter(
+        ~Exists(unfinished_or_recent)
     )
-    deleted = _delete_ended_events(ids, cutoff) if ids else 0
-    return {"outcome": "succeeded", "processed": len(ids), "changed": deleted}
+    processed = deleted = 0
+    for _ in range(max_batches):
+        # An event the recheck keeps has an active or recent run, so the next query skips it.
+        ids = list(candidates.values_list("pk", flat=True)[:batch_size])
+        if not ids:
+            break
+        processed += len(ids)
+        deleted += _delete_ended_events(ids, cutoff)
+        if len(ids) < batch_size:
+            break
+    return {"outcome": "succeeded", "processed": processed, "changed": deleted}
 
 
 def _delete_ended_events(event_ids, cutoff) -> int:
