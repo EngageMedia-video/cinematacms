@@ -136,6 +136,11 @@ dispatch, so the command works both out again:
   output file exists. A lost encode of a replaced source file is dropped the
   same way, so the rendition of the old file keeps playing. To replace that
   rendition, encode the media again from its page.
+- Only a missing output file counts as gone. When the command cannot check the
+  file for any other reason, such as a permission error or an unreachable
+  mount, it leaves every lost encode of that profile alone and reports it as
+  `skipped` with the reason `rendition_unreadable`. Fix the access as the user
+  the command runs as, then run the command again.
 - A resent encode would delete the other lost rows of its profile when it
   starts. So the command resends only the newest lost encode of a profile and
   drops the older ones, with the reason `newer_lost_encode`. Lost chunks of one
@@ -176,5 +181,7 @@ dispatch, so the command works both out again:
   command resends it. When the other group is itself lost, or finished its
   chunks and never merged, no group ends: encode the media again from its page,
   which replaces every row of the profile.
+- A lost encode skipped with `rendition_unreadable` stays pending, and keeps
+  its rate-limit slot, until the command can read the rendition file.
 - A message left in the `unacked` hash keeps the command refusing for up to
   one day.

@@ -12,6 +12,8 @@ from files.models import Encoding, encode_priority
 PUBLISHERS_STOPPED_FLAG = "--web-beat-and-workers-stopped"
 WORKER_PING_TIMEOUT_SECONDS = 2
 UNFINISHED_STATUSES = ("pending", "running")
+RENDITION_PLAYS = "plays"
+RENDITION_UNREADABLE = "unreadable"
 
 
 class Command(BaseCommand):
@@ -21,15 +23,16 @@ class Command(BaseCommand):
         "With the broker empty, none of them has a message. The command refuses while any queue or the unacked "
         "hash holds a message. Known limits: a web application, beat or worker that still runs can send an "
         "encode the command also resends, or create rows a resent encode deletes. A dropped lost encode keeps "
-        "the rendition that plays, which is of the old file when the source was replaced. "
-        "A lost encode beside a deferred encode of the same profile is "
-        "skipped and stays pending until the deferred one runs. The lost row still holds a rate-limit slot, so "
-        "when that slot keeps the deferred one waiting, neither ever runs; main has the same stall. The lost "
-        "encodes of a profile whose unfinished encodes form more than one group (several chunk groups, chunks "
-        "beside a whole-file encode, or a deferred or running whole-file encode beside a lost one) are skipped "
-        "and stay pending, holding their rate-limit slots, until the other groups end or the media is encoded "
-        "again. A message that a worker took when Redis restarted or the "
-        "worker was killed stays in the unacked hash for one day, and the command refuses until it is gone."
+        "the rendition that plays, which is of the old file when the source was replaced. A lost encode beside "
+        "a deferred encode of the same profile is skipped and stays pending until the deferred one runs. The "
+        "lost row still holds a rate-limit slot, so when that slot keeps the deferred one waiting, neither ever "
+        "runs; main has the same stall. The lost encodes of a profile whose unfinished encodes form more than "
+        "one group (several chunk groups, chunks beside a whole-file encode, or a deferred or running "
+        "whole-file encode beside a lost one) are skipped and stay pending, holding their rate-limit slots, "
+        "until the other groups end or the media is encoded again. A lost whole-file encode whose finished "
+        "rendition cannot be checked, because reading the file raised an error other than a missing file, is "
+        "skipped and stays pending. A message that a worker took when Redis restarted or the worker was "
+        "killed stays in the unacked hash for one day, and the command refuses until it is gone."
     )
 
     def add_arguments(self, parser):
@@ -94,14 +97,7 @@ class Command(BaseCommand):
             for row in rows_of_media_with_a_lost_encode
             if row.status in UNFINISHED_STATUSES and row.id not in lost_ids
         }
-        # A resent encode runs with force, which deletes the other rows of its profile, so a lost encode
-        # whose profile already plays is dropped instead of sent. A finished row whose file is gone, such as
-        # one a rolled-back media delete unlinked, plays nothing.
-        profiles_that_play = {
-            (row.media_id, row.profile_id)
-            for row in rows_of_media_with_a_lost_encode
-            if row.status == "success" and not row.chunk and row.media_file and os.path.exists(row.media_file.path)
-        }
+        renditions = _renditions_by_profile(rows_of_media_with_a_lost_encode)
         profiles_with_several_unfinished_groups = _profiles_with_several_unfinished_groups(
             rows_of_media_with_a_lost_encode, lost_ids
         )
@@ -113,14 +109,21 @@ class Command(BaseCommand):
             if target in targets_another_encode_will_publish:
                 to_skip.extend((encoding, "another_encode_active") for encoding in encodings)
                 continue
-            media_id, profile_id, _, _ = target
+            media_id, profile_id, chunk, _ = target
             if (media_id, profile_id) in profiles_with_several_unfinished_groups:
                 to_skip.extend((encoding, "several_unfinished_groups") for encoding in encodings)
+                continue
+            # A resent encode runs with force, which deletes the other rows of its profile, so a lost encode
+            # whose profile already plays is dropped instead of sent, and one whose rendition cannot be
+            # checked is left alone.
+            rendition = None if chunk else renditions.get((media_id, profile_id))
+            if rendition == RENDITION_UNREADABLE:
+                to_skip.extend((encoding, "rendition_unreadable") for encoding in encodings)
                 continue
             # Each resent encode of one target would delete the others when it starts, so only the newest goes
             *older, newest = encodings
             to_drop.extend((encoding, "newer_lost_encode") for encoding in older)
-            if not newest.chunk and (newest.media_id, newest.profile_id) in profiles_that_play:
+            if rendition == RENDITION_PLAYS:
                 to_drop.append((newest, "rendition_plays"))
             else:
                 to_resend.append(newest)
@@ -192,6 +195,27 @@ def _unchanged_since_read(encoding):
         task_id=encoding.task_id,
         update_date=encoding.update_date,
     )
+
+
+def _renditions_by_profile(rows):
+    """Tell, for each media and profile, whether a finished rendition plays or cannot be checked.
+
+    A rendition plays when its success row's output file exists. A file that is gone, such as one a
+    rolled-back media delete unlinked, plays nothing. Any other error leaves the file's state unknown.
+    """
+    renditions = {}
+    for row in rows:
+        if row.status != "success" or row.chunk or not row.media_file:
+            continue
+        try:
+            os.stat(row.media_file.path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            renditions.setdefault((row.media_id, row.profile_id), RENDITION_UNREADABLE)
+            continue
+        renditions[(row.media_id, row.profile_id)] = RENDITION_PLAYS
+    return renditions
 
 
 def _profiles_with_several_unfinished_groups(rows, lost_ids):
