@@ -4,8 +4,9 @@ The broker of a running server can change only when its old database holds no ta
 command to find that out. It reads Redis and the database and writes to neither.
 """
 
+import signal
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 
 from django.conf import settings
@@ -16,21 +17,39 @@ from kombu.transport.redis import Channel as RedisChannel
 from redis import RedisError
 
 from cms.celery import app, broker_urls
-from cms.redis_telemetry import priority_list_names
 from files.models import Encoding
 
-# Tasks sent before CELERY_TASK_DEFAULT_QUEUE named a queue wait under Celery's own default name.
-CELERY_BUILT_IN_QUEUE = "celery"
 POLL_INTERVAL_SECONDS = 5
+LIST_KEYS_PER_SCAN = 1000
 
 
-def queue_list_names():
-    queues = dict.fromkeys([*settings.OBSERVABILITY_CELERY_QUEUES, app.conf.task_default_queue, CELERY_BUILT_IN_QUEUE])
-    return [name for queue in queues for name in priority_list_names(queue)]
+# A BaseException, as KeyboardInterrupt is, so that no handler of Exception in Kombu or redis-py swallows it.
+class TimeoutPassed(BaseException):
+    """The time that --timeout allows has passed."""
+
+
+@contextmanager
+def ending_after(seconds):
+    """Raise TimeoutPassed when the seconds pass, wherever the command is then: connecting, reading, or sleeping."""
+    if not seconds:
+        yield
+        return
+
+    def stop(signal_number, frame):
+        raise TimeoutPassed
+
+    previous_handler = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
 
 
 def printable(list_name):
-    return list_name.replace(RedisChannel.sep, " at priority ")
+    name = list_name.decode("utf-8", "backslashreplace").replace(RedisChannel.sep, " at priority ")
+    return "".join(character if character.isprintable() else repr(character)[1:-1] for character in name)
 
 
 def clock_time(timestamp):
@@ -40,15 +59,20 @@ def clock_time(timestamp):
 def tasks_in_broker(channel):
     """Describe the tasks that one broker database holds: in a queue, or delivered to a worker and not acknowledged.
 
+    Kombu keeps each queue, and each priority of a queue, in a Redis list, and Redis deletes a list when its last item
+    leaves. Every list counts as a queue, because a queue that no setting names keeps its tasks in a list even after a
+    cache clear has deleted the bindings that name it. A list of the cache would count too: the cache stores strings.
+
     A worker keeps a task with a start time unacknowledged until that time, so those tasks count as held.
     """
-    list_names = queue_list_names()
-    with channel.conn_or_acquire() as client, client.pipeline(transaction=True) as reading:
-        for list_name in list_names:
-            reading.llen(list_name)
-        reading.hlen(channel.unacked_key)
-        reading.zrange(channel.unacked_index_key, 0, 0, withscores=True)
-        *queued, held, longest_held = reading.execute()
+    with channel.conn_or_acquire() as client:
+        list_names = sorted(client.scan_iter(count=LIST_KEYS_PER_SCAN, _type="list"))
+        with client.pipeline(transaction=True) as reading:
+            for list_name in list_names:
+                reading.llen(list_name)
+            reading.hlen(channel.unacked_key)
+            reading.zrange(channel.unacked_index_key, 0, 0, withscores=True)
+            *queued, held, longest_held = reading.execute()
     remaining = [
         f"{count} queued in {printable(name)}" for name, count in zip(list_names, queued, strict=True) if count
     ]
@@ -81,31 +105,38 @@ class Command(BaseCommand):
             type=int,
             default=0,
             metavar="SECONDS",
-            help="read again every few seconds for this long before failing; without it, one reading decides",
+            help="read again every few seconds, and fail when this many seconds have passed since the start; "
+            "without it, one reading decides",
         )
 
     def handle(self, *args, timeout, **options):
+        self.last_reading = None
         try:
-            with ExitStack() as connections:
+            with ending_after(timeout), ExitStack() as connections:
                 channels = [connections.enter_context(app.connection(url)).default_channel for url in broker_urls()]
                 if not all(isinstance(channel, RedisChannel) for channel in channels):
                     raise CommandError("this command reads only a Redis broker")
                 self.wait_until_drained(channels, timeout)
-        except (RedisError, KombuError, OSError) as error:
+        except TimeoutPassed:
+            if self.last_reading is None:
+                raise CommandError(f"no reading of the Celery broker finished within {timeout} seconds") from None
+            raise CommandError(
+                f"Celery tasks remain after {timeout} seconds:\n" + "\n".join(self.last_reading)
+            ) from None
+        # Kombu raises ValueError for a database that is not a number.
+        except (RedisError, KombuError, OSError, ValueError) as error:
             raise CommandError(f"cannot read the Celery broker: {error}") from error
 
     def wait_until_drained(self, channels, timeout):
-        deadline = time.monotonic() + timeout
-        reported = None
+        """Read until nothing remains. Without a timeout one reading decides; with one, ending_after ends the wait."""
         while True:
             remaining = [task for channel in channels for task in tasks_in_broker(channel)] + running_encodes()
             if not remaining:
                 self.stdout.write("No Celery task is queued, held by a worker, or encoding.")
                 return
-            if time.monotonic() >= deadline:
-                waited = f" after {timeout} seconds" if timeout else ""
-                raise CommandError(f"Celery tasks remain{waited}:\n" + "\n".join(remaining))
-            if remaining != reported:
+            if not timeout:
+                raise CommandError("Celery tasks remain:\n" + "\n".join(remaining))
+            if remaining != self.last_reading:
                 self.stdout.write("Waiting for: " + "; ".join(remaining))
-                reported = remaining
+                self.last_reading = remaining
             time.sleep(POLL_INTERVAL_SECONDS)

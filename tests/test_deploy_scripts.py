@@ -913,38 +913,42 @@ class InstallScriptTests(unittest.TestCase):
         self.assertLess(load, script.index("./scripts/build_frontend.sh"))
         self.assertLess(load, script.index("manage.py"))
 
-    def test_installer_refuses_a_server_that_runs_cinematacms(self):
-        markers = (
-            "etc/cinematacms/app.env",
-            "etc/cinematacms/deployment.env",
-            "etc/systemd/system/mediacms.service",
-            "etc/systemd/system/celery_long.service",
-        )
-        for marker in markers:
-            with self.subTest(marker=marker):
-                host_root = self.test_root / marker.replace("/", "_")
-                (host_root / marker).parent.mkdir(parents=True)
-                (host_root / marker).write_text("")
+    def test_installer_refuses_a_server_whose_services_are_installed(self):
+        restarted_by_a_deploy = re.search(r"systemctl restart (mediacms [a-z_ ]+)\n", UPDATER.read_text()).group(1)
+        for unit in restarted_by_a_deploy.split():
+            with self.subTest(unit=unit):
+                units = self.test_root / unit
+                units.mkdir()
+                (units / f"{unit}.service").write_text("")
 
-                result = self.run_installer_function(
-                    "refuse_installed_host", env={**os.environ, "CINEMATA_HOST_ROOT": str(host_root)}
-                )
+                result = self.run_installer_function(f'refuse_installed_host "{units}"')
 
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn(f"/{marker}", result.stderr)
+                self.assertIn(f"{units}/{unit}.service", result.stderr)
                 self.assertIn("apply-release-config.sh", result.stderr)
 
-        empty_host = self.test_root / "new-host"
-        empty_host.mkdir()
-        result = self.run_installer_function(
-            "refuse_installed_host", env={**os.environ, "CINEMATA_HOST_ROOT": str(empty_host)}
-        )
+    def test_installer_does_not_take_an_installation_that_stopped_early_for_an_installed_server(self):
+        # The runtime environment files come before the services, so they alone show no finished installation.
+        stopped_early = self.test_root / "etc"
+        (stopped_early / "cinematacms").mkdir(parents=True)
+        (stopped_early / "cinematacms/app.env").write_text("SECRET_KEY=first-run\n")
+        (stopped_early / "cinematacms/deployment.env").write_text("DOMAIN=video.example.org\n")
+        (stopped_early / "systemd/system").mkdir(parents=True)
+        (stopped_early / "systemd/system/redis-server.service").write_text("")
+
+        result = self.run_installer_function(f'refuse_installed_host "{stopped_early}/systemd/system"')
+
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_installer_looks_for_the_services_where_it_installs_them(self):
+        installed_to = re.search(r'"\$\(root_path (\S+)/\$unit\.service\)"', UPDATER.read_text()).group(1)
+
+        self.assertIn(f"\nrefuse_installed_host {installed_to}\n", installer_steps())
+        self.assertNotIn("CINEMATA_HOST_ROOT", INSTALLER.read_text())
 
     def new_server_app_env(self, check_broker=False, **installer_environment):
         """Write the runtime environment as the installer does in a shell that holds these settings."""
         app_env = self.test_root / "app.env"
-        # The installer refuses a server that already has this file.
         app_env.unlink(missing_ok=True)
         steps = f'render_and_load_app_env "{app_env}" && give_broker_a_database_of_its_own "{app_env}"'
         if check_broker:
@@ -1013,8 +1017,7 @@ class InstallScriptTests(unittest.TestCase):
 
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("set CELERY_BROKER_URL", result.stderr)
-                # A corrected run must not be refused as an installed server.
-                self.assertEqual(settings, {})
+                self.assertNotIn("CELERY_BROKER_URL", settings)
 
     def test_installer_checks_the_broker_that_the_services_get_and_not_the_one_of_its_shell(self):
         # The runtime environment file carries no separate read or write URL, so the services use CELERY_BROKER_URL.
@@ -1029,8 +1032,7 @@ class InstallScriptTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cms.W001", result.stderr)
-        self.assertIn("must not use the cache's Redis database", result.stderr)
-        self.assertEqual(settings, {})
+        self.assertIn("set CELERY_BROKER_URL", result.stderr)
 
     def broker_check_env(self, check_exit, check_output=""):
         fake_bin = self.test_root / "check-bin"
@@ -1058,7 +1060,7 @@ class InstallScriptTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(warning, result.stderr)
-        self.assertIn("set CELERY_BROKER_URL to another database", result.stderr)
+        self.assertIn("set CELERY_BROKER_URL", result.stderr)
         self.assertEqual(
             (self.test_root / "check-command").read_text().strip(),
             "manage.py check --tag celery_broker --fail-level WARNING",
@@ -1066,8 +1068,38 @@ class InstallScriptTests(unittest.TestCase):
         checked_with = (self.test_root / "check-environment").read_text()
         self.assertIn("CELERY_BROKER_URL=redis://127.0.0.1:6379/1\n", checked_with)
         self.assertNotIn("CELERY_BROKER_READ_URL", checked_with)
-        # A corrected run must not be refused as an installed server.
-        self.assertFalse(app_env.exists())
+
+    def test_installer_stops_when_a_redis_server_does_not_confirm_the_broker_database(self):
+        app_env = self.test_root / "app.env"
+        app_env.write_text("REDIS_LOCATION=redis://127.0.0.1:6379/1\nCELERY_BROKER_URL=redis://127.0.0.1:6379/2\n")
+        reports = {
+            "a database that its server has": (
+                "?: (cms.E001) The Redis server of the Celery broker redis://127.0.0.1:6379/2 does not answer: "
+                "DB index is out of range"
+            ),
+            "set CELERY_BROKER_URL to another database": (
+                "?: (cms.W002) the Celery broker redis://localhost.:6379/1 and the cache default use database 1 "
+                "of one Redis server"
+            ),
+        }
+        for remedy, report in reports.items():
+            with self.subTest(remedy):
+                shutil.rmtree(self.test_root / "check-bin", ignore_errors=True)
+
+                result = self.run_installer_function(
+                    f'require_broker_database_apart_from_cache "{app_env}" --deploy',
+                    env=self.broker_check_env(check_exit=1, check_output=report),
+                )
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(report, result.stderr)
+                self.assertIn(remedy, result.stderr)
+                self.assertNotIn("did not run", result.stderr)
+                self.assertEqual(
+                    (self.test_root / "check-command").read_text().strip(),
+                    "manage.py check --tag celery_broker --fail-level WARNING --deploy",
+                )
+                self.assertNotIn("CELERY_BROKER_READ_URL", (self.test_root / "check-environment").read_text())
 
     def test_installer_tells_a_check_that_did_not_run_from_a_broker_in_the_cache_database(self):
         app_env = self.test_root / "app.env"
@@ -1082,8 +1114,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(crash, result.stderr)
         self.assertIn("did not run", result.stderr)
-        self.assertNotIn("must not use the cache's Redis database", result.stderr)
-        self.assertFalse(app_env.exists())
+        self.assertNotIn("set CELERY_BROKER_URL", result.stderr)
 
     def test_installer_stops_at_a_runtime_environment_that_the_check_cannot_load(self):
         result = self.run_installer_function(
@@ -1104,17 +1135,19 @@ class InstallScriptTests(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(app_env.exists())
 
     def test_installer_settles_the_broker_database_before_a_task_can_be_queued(self):
         steps = installer_steps()
-        refuse = steps.index("\nrefuse_installed_host\n")
+        refuse = steps.index("\nrefuse_installed_host ")
+        redis_runs = steps.index("\nensure_services_ready\n")
         render = steps.index("\nrender_and_load_app_env /etc/cinematacms/app.env\n")
         derive = steps.index("\ngive_broker_a_database_of_its_own /etc/cinematacms/app.env\n")
         log_directory = steps.index("\nmkdir -p logs\n")
-        check = steps.index("\nrequire_broker_database_apart_from_cache /etc/cinematacms/app.env\n")
+        # Only a Redis server shows a database that it does not have, so the installer's check asks the servers too.
+        check = steps.index("\nrequire_broker_database_apart_from_cache /etc/cinematacms/app.env --deploy\n")
 
         self.assertLess(refuse, steps.index("apt-get update"))
+        self.assertLess(redis_runs, check)
         self.assertLess(render, derive)
         self.assertLess(derive, log_directory)
         # The application opens its log file when it starts, so the check fails without the directory.
@@ -1316,7 +1349,12 @@ class BrokerChangeRunbookTests(unittest.TestCase):
     MANAGE = "runuser -u www-data -- /home/cinemata/venv/bin/python manage.py"
     WAIT = f"{MANAGE} celery_broker_drained --timeout 7200 with broker {OLD_BROKER}"
     CONFIRM = f"{MANAGE} celery_broker_drained with broker {OLD_BROKER}"
-    CHECK = f"{MANAGE} check --tag celery_broker --fail-level WARNING with broker {NEW_BROKER}"
+    # Only a Redis server shows a database that it does not have, so the check of the runbook asks the servers.
+    CHECK_COMMAND = "check --deploy --tag celery_broker --fail-level WARNING"
+    CHECK = f"{MANAGE} {CHECK_COMMAND} with broker {NEW_BROKER}"
+    CELERY = "/home/cinemata/venv/bin/celery"
+    WORKER_OF_AN_UNCONSUMED_QUEUE = "-A cms worker -Q celery -n drain@%h --concurrency 1 --loglevel INFO"
+    SAVED_APP_ENV = "/etc/cinematacms/app.env.before-broker-change"
 
     def setUp(self):
         temp_dir = tempfile.TemporaryDirectory()
@@ -1330,7 +1368,9 @@ class BrokerChangeRunbookTests(unittest.TestCase):
             "sudo": 'exec "$@"',
             "systemctl": 'echo "systemctl $*" >> "$COMMAND_LOG"',
             "runuser": (
-                'echo "runuser $* with broker $CELERY_BROKER_URL" >> "$COMMAND_LOG"\n'
+                'echo "runuser $* with broker $CELERY_BROKER_URL'
+                "${CELERY_BROKER_READ_URL:+ and read URL $CELERY_BROKER_READ_URL}"
+                '${CELERY_BROKER_WRITE_URL:+ and write URL $CELERY_BROKER_WRITE_URL}" >> "$COMMAND_LOG"\n'
                 'case "$*" in *"$FAILING_COMMAND") exit 1 ;; esac'
             ),
         }
@@ -1344,20 +1384,12 @@ class BrokerChangeRunbookTests(unittest.TestCase):
             "COMMAND_LOG": str(self.commands),
         }
 
-    def run_block(self, last_command, broker, failing_command="no command fails"):
-        """Run the README block that ends its manage.py commands with this one, on a server with this broker."""
-        section = DEPLOY_README.read_text().split("### Change the broker of an existing server\n")[1].split("\n## ")[0]
-        blocks = re.findall(
-            r"^   ```bash\n(   sudo bash -euo pipefail -c '\n(?:   [^\n]*\n)*?   ')\n   ```$", section, re.M
-        )
-        (block,) = [block for block in blocks if f"manage.py {last_command}\n" in block]
-        script = textwrap.dedent(block)
-        self.assertIn("cd /home/cinemata/cinematacms\n", script)
-        self.assertIn(". /etc/cinematacms/app.env;", script)
+    def section(self):
+        return DEPLOY_README.read_text().split("### Change the broker of an existing server\n")[1].split("\n## ")[0]
+
+    def run_on_the_server(self, script, failing_command="no command fails"):
         script = script.replace("/home/cinemata/cinematacms", str(self.server))
         script = script.replace("/etc/cinematacms/app.env", str(self.app_env))
-        if broker:
-            self.app_env.write_text(f"CELERY_BROKER_URL={broker}\n")
         result = subprocess.run(
             ["bash", "-c", script],
             env={**self.environment, "FAILING_COMMAND": failing_command},
@@ -1367,13 +1399,49 @@ class BrokerChangeRunbookTests(unittest.TestCase):
         )
         return result, self.commands.read_text().splitlines() if self.commands.exists() else []
 
+    def run_block(self, *lines, broker, **options):
+        """Run the README block that ends a line with each of these, on a server with this broker."""
+        blocks = re.findall(
+            r"^( +)```bash\n(\1sudo bash -euo pipefail -c '\n(?:\1[^\n]*\n)*?\1')\n\1```$", self.section(), re.M
+        )
+        (block,) = [block for _indent, block in blocks if all(f" {line}\n" in block for line in lines)]
+        script = textwrap.dedent(block)
+        self.assertIn("cd /home/cinemata/cinematacms\n", script)
+        self.assertIn(". /etc/cinematacms/app.env;", script)
+        if broker:
+            self.app_env.write_text(f"CELERY_BROKER_URL={broker}\n")
+        return self.run_on_the_server(script, **options)
+
     def drain(self, **options):
-        return self.run_block("celery_broker_drained", **{"broker": self.OLD_BROKER, **options})
+        return self.run_block("manage.py celery_broker_drained", **{"broker": self.OLD_BROKER, **options})
 
     def start_on_the_new_broker(self, **options):
         return self.run_block(
-            "check --tag celery_broker --fail-level WARNING", **{"broker": self.NEW_BROKER, **options}
+            f"manage.py {self.CHECK_COMMAND}",
+            f"systemctl start {self.PRODUCERS} {self.WORKERS}",
+            **{"broker": self.NEW_BROKER, **options},
         )
+
+    def try_the_new_broker(self, **options):
+        return self.run_block(
+            f"manage.py {self.CHECK_COMMAND}", f"export CELERY_BROKER_URL={self.NEW_BROKER}", broker=None, **options
+        )
+
+    def test_the_new_broker_is_checked_against_its_server_before_the_window(self):
+        # A server that already has separate read and write URLs gets new ones in step 3, so they are not checked yet.
+        self.app_env.write_text(
+            f"CELERY_BROKER_URL={self.OLD_BROKER}\n"
+            f"CELERY_BROKER_READ_URL={self.OLD_BROKER}\n"
+            f"CELERY_BROKER_WRITE_URL={self.OLD_BROKER}\n"
+        )
+
+        result, commands = self.try_the_new_broker()
+        refused, refused_commands = self.try_the_new_broker(failing_command="--fail-level WARNING")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(commands, [self.CHECK])
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(self.app_env.read_text().count(self.OLD_BROKER), 3, "the check changed app.env")
 
     def test_the_workers_finish_the_tasks_of_the_old_broker_before_they_stop(self):
         result, commands = self.drain()
@@ -1413,6 +1481,63 @@ class BrokerChangeRunbookTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(commands, [self.CHECK])
+
+    def test_a_queue_that_no_unit_consumes_gets_a_worker_on_the_old_broker(self):
+        result, commands = self.run_block(f"{self.CELERY} {self.WORKER_OF_AN_UNCONSUMED_QUEUE}", broker=self.OLD_BROKER)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            commands,
+            [
+                f"runuser -u www-data -- {self.CELERY} {self.WORKER_OF_AN_UNCONSUMED_QUEUE} with broker {self.OLD_BROKER}"
+            ],
+        )
+        # The worker units name the same program and application.
+        unit = (PROJECT_ROOT / "deploy/celery_short.service").read_text()
+        self.assertIn(f'Environment=CELERY_BIN="{self.CELERY}"', unit)
+        self.assertIn('Environment=CELERY_APP="cms"', unit)
+
+    def lines_that_start_with(self, start):
+        return [line for line in self.section().splitlines() if line.startswith(start)]
+
+    def test_a_return_to_the_old_broker_restores_every_setting_that_the_change_replaced(self):
+        (save,) = self.lines_that_start_with("   sudo cp -p ")
+        (restore,) = self.lines_that_start_with("sudo cp -p ")
+        (start,) = self.lines_that_start_with("sudo systemctl start ")
+        before = (
+            f"CELERY_BROKER_URL={self.OLD_BROKER}\n"
+            "CELERY_BROKER_READ_URL=redis://replica.example:6379/1\n"
+            "SECRET_KEY=kept\n"
+        )
+        self.app_env.write_text(before)
+
+        saved, _ = self.run_on_the_server(save.strip())
+        self.app_env.write_text(f"CELERY_BROKER_URL={self.NEW_BROKER}\nSECRET_KEY=kept\n")
+        returned, commands = self.run_on_the_server(f"{restore}\n{start}")
+
+        self.assertEqual((saved.returncode, returned.returncode), (0, 0), saved.stderr + returned.stderr)
+        self.assertIn(self.SAVED_APP_ENV, save)
+        self.assertEqual(self.app_env.read_text(), before)
+        # The check of step 4 refuses the old broker, so the return starts the units without it.
+        self.assertEqual(commands, [f"systemctl start {self.PRODUCERS} {self.WORKERS}"])
+
+    def test_a_later_return_to_the_old_broker_shows_only_the_broker_lines_of_the_saved_file(self):
+        # A deploy after the change can update the other lines, so a later return restores none of them.
+        (show,) = self.lines_that_start_with("   sudo grep ")
+        saved = self.server / "app.env.before-broker-change"
+        saved.write_text(
+            f"CELERY_BROKER_URL={self.OLD_BROKER}\n"
+            "CELERY_BROKER_READ_URL=redis://replica.example:6379/1\n"
+            "SECRET_KEY=replaced-by-a-later-deploy\n"
+        )
+
+        shown, _ = self.run_on_the_server(show.strip().replace(self.SAVED_APP_ENV, str(saved)))
+
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertEqual(
+            shown.stdout,
+            f"CELERY_BROKER_URL={self.OLD_BROKER}\nCELERY_BROKER_READ_URL=redis://replica.example:6379/1\n",
+        )
 
     def test_the_blocks_name_every_unit_that_a_deploy_restarts(self):
         restarted = re.search(r"systemctl restart (mediacms [a-z_ ]+)\n", UPDATER.read_text()).group(1)

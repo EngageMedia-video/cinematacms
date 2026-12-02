@@ -123,14 +123,15 @@ install_postgresql() {
         fail "could not install PostgreSQL $POSTGRESQL_MAJOR_VERSION"
 }
 
-# A rerun would rewrite the services and could move the Celery queues away from the running workers.
+# Services that were installed may hold queued tasks, and a second installation could move the Celery queues away
+# from them. The unit files are the mark, because every installed server has them and an installation that stopped
+# before its services has none.
 refuse_installed_host() {
-    local host_root="${CINEMATA_HOST_ROOT:-}"
-    local marker
-    for marker in /etc/cinematacms/app.env /etc/cinematacms/deployment.env \
-        /etc/systemd/system/mediacms.service /etc/systemd/system/celery_long.service; do
-        if [ -e "${host_root%/}$marker" ]; then
-            fail "${host_root%/}$marker exists, so CinemataCMS is installed here; update it with deploy/apply-release-config.sh"
+    local systemd_units="$1"
+    local unit
+    for unit in mediacms celery_long celery_short celery_whisper celery_email celery_beat; do
+        if [ -e "$systemd_units/$unit.service" ]; then
+            fail "$systemd_units/$unit.service exists, so the CinemataCMS services are installed here; update this server with deploy/apply-release-config.sh"
         fi
     done
 }
@@ -170,33 +171,35 @@ give_broker_a_database_of_its_own() {
     local app_env="$1"
     [ -z "${CELERY_BROKER_URL:-}" ] || return 0
     if ! CELERY_BROKER_URL="$(broker_url_beside_cache)"; then
-        # refuse_installed_host takes this file for a finished installation, so a corrected run needs it gone.
-        rm -f "$app_env"
-        fail "cannot derive a Celery broker URL from the cache URL in REDIS_LOCATION; set CELERY_BROKER_URL to another Redis database than the cache's and run the installer again"
+        fail "cannot derive a Celery broker URL from the cache URL in REDIS_LOCATION; set CELERY_BROKER_URL to another Redis database than the cache's"
     fi
     export CELERY_BROKER_URL
     render_and_load_app_env "$app_env"
 }
 
-# The application's own check compares the two URLs as the cache client and Celery read them. It runs with the
-# settings of the runtime environment file alone, because the services get no setting from the installer's shell.
+# The application's own check compares the two URLs as the cache client and Celery read them. With --deploy after
+# the file it also asks the Redis servers, which alone show a database that a server does not have and one server
+# under two names. It runs with the settings of the runtime environment file alone, because the services get no
+# setting from the installer's shell.
 require_broker_database_apart_from_cache() {
     local app_env="$1"
+    shift
     local report
     if report="$(env -i PATH="$PATH" bash -c \
-        'set -ea; . "$1"; set +a; exec python manage.py check --tag celery_broker --fail-level WARNING' \
-        bash "$app_env" 2>&1)"; then
+        'set -ea; . "$1"; set +a; shift; exec python manage.py check --tag celery_broker --fail-level WARNING "$@"' \
+        bash "$app_env" "$@" 2>&1)"; then
         return 0
     fi
     echo "$report" >&2
-    # refuse_installed_host takes this file for a finished installation, so a corrected run needs it gone.
-    rm -f "$app_env"
     case "$report" in
-        *cms.W001*)
-            fail "the Celery broker must not use the cache's Redis database; set CELERY_BROKER_URL to another database and run the installer again"
+        *cms.W001*|*cms.W002*)
+            fail "the Celery broker must not use a cache's Redis database; set CELERY_BROKER_URL to another database"
+            ;;
+        *cms.E001*)
+            fail "a Redis server does not confirm the Celery broker database; set the URL that the report above names to a database that its server has, or start that server"
             ;;
     esac
-    fail "the check of the Celery broker database did not run, so the error above is not about the broker; correct it and run the installer again"
+    fail "the check of the Celery broker database did not run, so the error above is not about the broker"
 }
 
 ensure_services_ready() {
@@ -450,7 +453,7 @@ if [ "$SCRIPT_DIR" != "$EXPECTED_DIR" ]; then
     exit 1
 fi
 
-refuse_installed_host
+refuse_installed_host /etc/systemd/system
 
 if [ "$NON_INTERACTIVE" = false ]; then
     while true; do
@@ -550,7 +553,7 @@ give_broker_a_database_of_its_own /etc/cinematacms/app.env
 # The application opens its log file when it starts, so the directory comes before the first management command.
 mkdir -p logs
 mkdir -p pids
-require_broker_database_apart_from_cache /etc/cinematacms/app.env
+require_broker_database_apart_from_cache /etc/cinematacms/app.env --deploy
 
 # Build frontend if Node.js is available
 CURRENT_STEP="frontend build"
