@@ -24,7 +24,7 @@ export function ImpactGroup({
 	return (
 		<section
 			aria-labelledby={headingId}
-			className="box-border flex w-full flex-col rounded-ds-8 border border-solid border-border-divider p-4"
+			className="box-border flex w-full flex-col rounded-ds-8 border border-solid border-border p-4"
 		>
 			<div className="flex items-center justify-between gap-3">
 				<div className="flex min-w-0 items-center gap-3">
@@ -38,7 +38,7 @@ export function ImpactGroup({
 						<Icon name={config.iconName} size={18} decorative />
 					</span>
 					<div className="flex min-w-0 items-center gap-2">
-						<h3 id={headingId} className="body-body-14-medium m-0 uppercase text-text-secondary">
+						<h3 id={headingId} className="body-body-14-medium m-0 uppercase text-text-subtle">
 							{title}
 						</h3>
 						<span className="caption-caption-10-semibold inline-flex h-[18px] min-w-[23px] shrink-0 items-center justify-center rounded-full bg-bg-count px-1.5 text-text-on-count">
@@ -58,7 +58,7 @@ export function ImpactGroup({
 					</Button>
 				) : null}
 			</div>
-			<div aria-hidden="true" className="my-[7.5px] h-px w-full bg-border-divider" />
+			<div aria-hidden="true" className="my-[7.5px] h-px w-full bg-border" />
 			<ul id={listId} className="m-0 flex list-none flex-col gap-3 p-0 sm:pl-[30px]">
 				{children}
 			</ul>
@@ -90,11 +90,9 @@ export function ImpactPlaylistItem({ playlist }) {
 					<Icon name="impactLink" size={18} decorative className="shrink-0 text-text-link" />
 				</a>
 				<div className="flex flex-col gap-0.5">
-					{created ? (
-						<p className="body-body-12-regular m-0 text-text-description">Created {created}</p>
-					) : null}
+					{created ? <p className="body-body-12-regular m-0 text-text-muted">Created {created}</p> : null}
 					{playlist.curator_name ? (
-						<p className="body-body-12-regular m-0 text-text-description">
+						<p className="body-body-12-regular m-0 text-text-muted">
 							By <span className="text-text-link">{playlist.curator_name}</span>
 						</p>
 					) : null}

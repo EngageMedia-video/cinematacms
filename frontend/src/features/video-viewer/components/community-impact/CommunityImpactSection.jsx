@@ -100,13 +100,13 @@ export function CommunityImpactSection({
 	}
 
 	return (
-		<section aria-labelledby={headingId} className="@container flex w-full flex-col gap-4 text-text-primary">
+		<section aria-labelledby={headingId} className="@container flex w-full flex-col gap-4 text-text">
 			<h2 id={headingId} className="sr-only">
 				{title}
 			</h2>
 
 			<div className="flex flex-col gap-4 @lg:flex-row @lg:items-center @lg:justify-between">
-				<p className="body-body-14-regular m-0 max-w-[697px] text-text-description">{description}</p>
+				<p className="body-body-14-regular m-0 max-w-[697px] text-text-muted">{description}</p>
 
 				{/* The empty state carries its own ADD IMPACT button, so the header shows one only once impacts are listed. */}
 				{canAdd && hasImpact ? (
@@ -122,7 +122,7 @@ export function CommunityImpactSection({
 				</Text>
 			) : null}
 
-			<hr className="m-0 border-0 border-t border-border-divider" />
+			<hr className="m-0 border-0 border-t border-border" />
 
 			{hasImpact ? (
 				<div className="grid grid-cols-1 items-start gap-4 @4xl:grid-cols-3">
@@ -203,7 +203,7 @@ export function CommunityImpactSection({
 									</Button>
 								</DialogClose>
 								<Button
-									className="h-10 bg-bg-danger px-4 py-0 text-text-on-primary hover:bg-bg-danger-strong-hover"
+									className="h-10 bg-bg-danger px-4 py-0 text-text-on-primary hover:bg-bg-danger-hover"
 									onClick={confirmDelete}
 								>
 									DELETE
