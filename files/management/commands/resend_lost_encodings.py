@@ -28,10 +28,11 @@ class Command(BaseCommand):
         "lost row still holds a rate-limit slot, so when that slot keeps the deferred one waiting, neither ever "
         "runs; main has the same stall. The lost encodes of a profile whose unfinished encodes form more than "
         "one group (several chunk groups, chunks beside a whole-file encode, or a deferred or running "
-        "whole-file encode beside a lost one) are skipped and stay pending, holding their rate-limit slots, "
-        "until the other groups end or the media is encoded again. A lost whole-file encode whose finished "
-        "rendition cannot be checked, because reading the file raised an error other than a missing file, is "
-        "skipped and stays pending. A message that a worker took when Redis restarted or the worker was "
+        "whole-file encode beside a lost one) are skipped and stay pending until the other groups end. A lost "
+        "whole-file encode whose finished rendition cannot be checked, because reading the file raised an error "
+        "other than a missing file, is skipped and stays pending. Every skipped row keeps its rate-limit slot, "
+        "as every lost row does on main, so an uploader whose skipped rows reach the limit gets no further "
+        "encode, a re-encode included. A message that a worker took when Redis restarted or the worker was "
         "killed stays in the unacked hash for one day, and the command refuses until it is gone."
     )
 
@@ -180,9 +181,10 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"encoding={encoding.id} media={encoding.media.friendly_token} action=resend result={result}"
             )
+        changed_since_read = len(to_drop) - dropped + len(to_resend) - len(released)
         self.stdout.write(
             f"lost={len(lost)} dropped={dropped} resent={resent} deferred={len(released) - resent} "
-            f"skipped={len(to_skip)} mode=resend"
+            f"skipped={len(to_skip) + changed_since_read} mode=resend"
         )
 
 
@@ -192,7 +194,6 @@ def _unchanged_since_read(encoding):
         id=encoding.id,
         status="pending",
         task_dispatched=True,
-        task_id=encoding.task_id,
         update_date=encoding.update_date,
     )
 

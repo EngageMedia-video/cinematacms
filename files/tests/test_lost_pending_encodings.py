@@ -238,7 +238,7 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
             output,
         )
         self.assertIn(f"encoding={newer.id} media={self.media.friendly_token} action=resend result=skipped", output)
-        self.assertIn("lost=2 dropped=0 resent=0 deferred=0 skipped=0 mode=resend", output)
+        self.assertIn("lost=2 dropped=0 resent=0 deferred=0 skipped=2 mode=resend", output)
 
     def test_resends_every_lost_chunk_of_a_profile(self, ping):
         chunks = [

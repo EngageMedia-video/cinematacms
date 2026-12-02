@@ -49,7 +49,7 @@ and nothing answers for the web application or beat. So it refuses to run
 until you pass `--web-beat-and-workers-stopped`.
 
 The command changes a lost row only while the row still holds the status,
-dispatch flag, task id and `update_date` it read. A row that another process
+dispatch flag and `update_date` it read. A row that another process
 saved in the meantime is left as it is and reported with the result
 `skipped`.
 
@@ -176,12 +176,16 @@ dispatch, so the command works both out again:
   counts toward `MAX_USER_CONCURRENT_ENCODES` and `MAX_ENCODING_QUEUE_DEPTH`.
   When its slot is what keeps the deferred encode waiting, neither runs, and
   both stay pending indefinitely. `main` has the same stall.
-- A lost encode skipped with `several_unfinished_groups` stays pending, and
-  keeps its rate-limit slot, until the other groups end and a later run of the
-  command resends it. When the other group is itself lost, or finished its
-  chunks and never merged, no group ends: encode the media again from its page,
-  which replaces every row of the profile.
-- A lost encode skipped with `rendition_unreadable` stays pending, and keeps
-  its rate-limit slot, until the command can read the rendition file.
+- A lost encode skipped with `several_unfinished_groups` stays pending, as on
+  `main`, until the other groups end and a later run of the command resends
+  it. When the other group is itself lost, or finished its chunks and never
+  merged, no group ends and the row stays pending indefinitely.
+- A lost encode skipped with `rendition_unreadable` stays pending until the
+  command can read the rendition file and a later run resends or drops it.
+- Every skipped row still counts toward `MAX_USER_CONCURRENT_ENCODES` and
+  `MAX_ENCODING_QUEUE_DEPTH`, as every lost row does on `main`. When the
+  skipped rows of one uploader reach that uploader's limit, every later encode
+  of that uploader stays deferred, a re-encode from the media page included.
+  The command has no way to clear those rows.
 - A message left in the `unacked` hash keeps the command refusing for up to
   one day.
