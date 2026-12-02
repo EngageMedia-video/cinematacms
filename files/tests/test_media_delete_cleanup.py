@@ -59,7 +59,6 @@ class MediaDeleteCleanupTests(StoredFilesTestCase):
             patch("files.models._revoke_encoding_tasks"),
             patch("files.models._schedule_storage_usage_refresh_for_media"),
             patch.object(type(self.user), "update_user_media"),
-            self.captureOnCommitCallbacks(execute=True),
         ):
             media.delete()
 
@@ -330,7 +329,7 @@ class RegeneratedThumbnailTests(StoredFilesMixin, TransactionTestCase):
 
 
 class DeletedMediaEncodeTests(StoredFilesTestCase):
-    """A deleted Media stops its encodes, and a delete that rolls back leaves them queued and running."""
+    """A delete stops its running encode before it commits, as on main, and leaves a queued encode to find no media."""
 
     def setUp(self):
         super().setUp()
@@ -342,6 +341,7 @@ class DeletedMediaEncodeTests(StoredFilesTestCase):
             )
 
     def _delete(self, roll_back):
+        """Delete the media. No on-commit callback runs, as when the process dies right after the commit."""
         from cms import celery_app
 
         with (
@@ -349,7 +349,6 @@ class DeletedMediaEncodeTests(StoredFilesTestCase):
             patch("files.tasks.kill_ffmpeg_process") as kill_ffmpeg,
             patch("files.models._schedule_storage_usage_refresh_for_media"),
             patch.object(type(self.user), "update_user_media"),
-            self.captureOnCommitCallbacks(execute=True),
         ):
             try:
                 with transaction.atomic():
@@ -361,14 +360,14 @@ class DeletedMediaEncodeTests(StoredFilesTestCase):
         revoked = sorted(call.args[0] for call in revoke.call_args_list)
         return revoked, [call.args[0] for call in kill_ffmpeg.call_args_list]
 
-    def test_a_committed_delete_revokes_its_queued_and_running_encodes(self):
+    def test_a_delete_revokes_its_running_encode_before_it_commits(self):
         revoked, killed = self._delete(roll_back=False)
 
-        self.assertEqual(revoked, ["pending-task", "running-task"])
+        self.assertEqual(revoked, ["running-task"])
         self.assertEqual(killed, ["/tmp/running.mp4"])
 
-    def test_a_rolled_back_delete_revokes_nothing(self):
-        revoked, killed = self._delete(roll_back=True)
+    def test_a_rolled_back_delete_keeps_its_queued_encode(self):
+        revoked, _ = self._delete(roll_back=True)
 
-        self.assertEqual((revoked, killed), ([], []))
-        self.assertEqual(Encoding.objects.count(), 3)
+        self.assertNotIn("pending-task", revoked)
+        self.assertTrue(Encoding.objects.filter(status="pending", task_id="pending-task").exists())

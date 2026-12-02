@@ -2840,25 +2840,36 @@ def media_storage_usage_save(sender, instance, created, update_fields=None, **kw
     _schedule_storage_usage_refresh_for_media(instance.id)
 
 
-def _revoke_encoding_tasks(friendly_token, encodings):
-    """Revoke the queued and running Celery encoding tasks of a deleted media.
+def _revoke_encoding_tasks(media_instance):
+    """Revoke the running Celery encoding tasks for a media instance.
 
-    encodings holds the (task_id, temp_file) of each, read before CASCADE removed the rows.
+    Must be called BEFORE the Media is deleted, since CASCADE will
+    remove the Encoding records (and their task_ids) from the database.
 
-    Also kills ffmpeg subprocesses directly, because the Encoding records are
-    gone before the revoke signal reaches the worker, leaving the
-    task_revoked_handler unable to find the temp_file for cleanup.
+    A queued encode also has a task id, recorded at dispatch, but is left
+    alone: revoking it would strand its row if the delete rolls back, and
+    after a commit its task finds no Media and returns.
+
+    Also kills ffmpeg subprocesses directly, because CASCADE may delete
+    Encoding records before the revoke signal reaches the worker, leaving
+    the task_revoked_handler unable to find the temp_file for cleanup.
     """
     from cms import celery_app
 
     from .tasks import kill_ffmpeg_process
 
+    encodings = list(
+        media_instance.encodings.filter(status="running", task_id__gt="").values_list("task_id", "temp_file")
+    )
+    if not encodings:
+        return
+
     for task_id, temp_file in encodings:
         try:
             celery_app.control.revoke(task_id, terminate=True)
-            logger.info(f"Revoked encoding task {task_id} for media {friendly_token}")
+            logger.info(f"Revoked encoding task {task_id} for media {media_instance.friendly_token}")
         except Exception as e:
-            logger.error(f"Failed to revoke encoding task {task_id} for media {friendly_token}: {e}")
+            logger.error(f"Failed to revoke encoding task {task_id} for media {media_instance.friendly_token}: {e}")
 
         # Kill ffmpeg subprocess directly — don't rely on task_revoked_handler
         # since CASCADE may delete the Encoding before the signal fires
@@ -2877,14 +2888,8 @@ def media_file_pre_delete(sender, instance, **kwargs):
     invalidate_func = get_invalidate_media_path_cache()
     invalidate_func(instance.id)
 
-    # CASCADE removes the Encoding rows, so their tasks are read now. A delete that rolls back keeps its encodes.
-    active_encodings = list(
-        instance.encodings.filter(status__in=["pending", "running"], task_id__gt="").values_list("task_id", "temp_file")
-    )
-    if active_encodings:
-        transaction.on_commit(
-            partial(_revoke_encoding_tasks, instance.friendly_token, active_encodings), using=kwargs.get("using")
-        )
+    # Revoke any active encoding tasks before CASCADE deletes Encoding records
+    _revoke_encoding_tasks(instance)
     instance._chunk_file_paths = list(
         instance.encodings.filter(chunk=True).exclude(chunk_file_path="").values_list("chunk_file_path", flat=True)
     )

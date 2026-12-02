@@ -48,6 +48,7 @@ class BrokerStub:
         self.unacked = {}
         self.unreadable = False
         self.transferred_deliveries = 0
+        self.transferred_queued_messages = 0
 
     def publish(self, args, kwargs=None, task_id=None, priority=0, task="encode_media", **options):
         step = next(step for step in PRIORITY_STEPS if step <= priority)
@@ -89,7 +90,9 @@ class _BrokerTransaction:
 
     def lrange(self, name, start, end):
         messages = self.broker.lists.get(name, [])
-        self._queue(messages[start:] if end == -1 else messages[start : end + 1])
+        reply = messages[start:] if end == -1 else messages[start : end + 1]
+        self.broker.transferred_queued_messages += len(reply)
+        self._queue(reply)
 
     def hvals(self, name):
         delivered = list(self.broker.unacked.values()) if name == "unacked" else []
@@ -482,6 +485,45 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
         self.assertEqual(Encoding.objects.get(pk=lost_beside_a_queued_copy.pk).task_id, "lost-1")
         self.assertIn("lost=2 dropped=0 resent=1 deferred=0 skipped=1 mode=resend", output)
 
+    def test_a_lost_encode_of_a_whole_file_is_left_alone_while_its_profile_has_chunks(self, ping):
+        """A resent whole-file encode deletes every other row of its profile, the chunks a concatenation needs too."""
+        profiles = {
+            status: EncodeProfile.objects.create(
+                name=f"h264-{resolution}", extension="mp4", codec="h264", resolution=resolution
+            )
+            for status, resolution in (("success", 240), ("running", 360), ("pending", 480))
+        }
+        for status, profile in profiles.items():
+            if status != "pending":
+                self._encoding(
+                    profile=profile,
+                    status=status,
+                    task_id=f"{status}-chunk",
+                    chunk=True,
+                    chunk_file_path="/media/chunks/01_source.mkv",
+                )
+        lost_chunk = self._encoding(
+            profile=profiles["pending"], task_id="lost-chunk", chunk=True, chunk_file_path="/media/chunks/01_source.mkv"
+        )
+        lost_whole_files = [
+            self._encoding(profile=profile, task_id=f"lost-whole-file-{status}") for status, profile in profiles.items()
+        ]
+        rows_before = [row for row in self._rows() if row[0] != lost_chunk.id]
+
+        dry_run = self._run()
+        output = self._run("--resend")
+
+        self.assertEqual([encoding_id for encoding_id, _ in self._sent()], [lost_chunk.id])
+        self.assertEqual([row for row in self._rows() if row[0] != lost_chunk.id], rows_before)
+        for report in (dry_run, output):
+            for encoding in lost_whole_files:
+                self.assertIn(
+                    f"encoding={encoding.id} media={self.media.friendly_token} action=skip "
+                    "reason=profile_has_chunks result=skipped",
+                    report,
+                )
+        self.assertIn("lost=4 dropped=0 resent=1 deferred=0 skipped=3 mode=resend", output)
+
     def test_refuses_until_the_operator_confirms_that_every_publisher_and_worker_is_stopped(self, ping):
         self._dispatched_encoding()
         self.broker.purge()
@@ -553,6 +595,22 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
             self._run("--resend")
 
         self.assertEqual(self.broker.transferred_deliveries, 0)
+        self.encode_queue.assert_not_called()
+
+    def test_refuses_after_reading_one_message_past_the_limit_of_a_queue_backlog(self, ping):
+        self._dispatched_encoding()
+        self.broker.purge()
+        for _ in range(5):
+            self.broker.publish(["token", 1, 1, "url"], task_id="other", task="create_hls")
+        self.encode_queue.reset_mock()
+
+        with (
+            patch("files.management.commands.resend_lost_encodings.BROKER_MESSAGES_READ", 2),
+            self.assertRaisesMessage(CommandError, "holds more than 2 messages"),
+        ):
+            self._run("--resend")
+
+        self.assertEqual(self.broker.transferred_queued_messages, 3)
         self.encode_queue.assert_not_called()
 
 

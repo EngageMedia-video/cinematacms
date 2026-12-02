@@ -312,20 +312,45 @@ What a stop or a crash does to an encode depends on where the encode is:
   `resend_lost_encodings` counts them as queued.
 
 A message that waits in the queue depends on Redis keeping it. `install.sh`
-configures Redis to write every change
-to an append-only file (`appendonly yes`, `appendfsync everysec`) and to refuse
-writes at a memory limit instead of evicting keys (`maxmemory-policy
-noeviction`). A server installed before this change runs the stock Ubuntu Redis,
-which loses up to its last snapshot interval of queued tasks on a restart.
+configures Redis to write every change to an append-only file
+(`appendonly yes`, `appendfsync everysec`). A server installed before this
+change runs the stock Ubuntu Redis, which loses up to its last snapshot
+interval of queued tasks on a restart.
 
-Run these steps on each existing server. They are safe to run again: each
-command sets a value, and the include line is added only once. Turn on the
-append-only file while Redis runs, before you change the configuration file and
-before any restart. When Redis starts with `appendonly yes` and no append-only
-file, it ignores its snapshot, starts empty, and the queued tasks are gone.
+The installer configures and restarts the `redis-server` service with
+`/etc/redis/redis.conf`. It first checks that the Redis at the application's
+broker URL (`CELERY_BROKER_URL`, or `REDIS_LOCATION` when that is unset) is
+that service: the same process and the same configuration file. If it is not,
+the installer leaves every Redis unchanged, prints a warning and finishes the
+install. Then configure the broker's Redis yourself with the steps below.
+
+The installer leaves the eviction policy as it is, because Django's cache and
+sessions share this Redis. With a memory limit and an evicting policy, Redis can
+evict a queued task to make room for cache entries. We recommend
+`maxmemory-policy noeviction` for a Redis that holds the broker, or a separate
+Redis for the broker. Under `noeviction`, Redis rejects cache, session and
+queue writes once it reaches its limit, so raise or remove the limit before you
+choose it. A `maxmemory` of `0` means no limit, and the stock Ubuntu Redis sets
+none, so no key is evicted.
+
+Run these steps on each existing server, against the Redis that
+`CELERY_BROKER_URL` (or `REDIS_LOCATION`) names. They are safe to run again:
+each command sets a value, and the include line is added only once. First check
+that this Redis is the `redis-server` service you are about to restart. The
+first command prints its `process_id` and `config_file`, and they must match the
+second command's process id and `/etc/redis/redis.conf`:
 
 ```bash
-redis-cli CONFIG GET maxmemory
+redis-cli INFO server | grep -E '^(process_id|config_file):'
+systemctl show --property MainPID --value redis-server
+```
+
+Turn on the append-only file while Redis runs, before you change the
+configuration file and before any restart. When Redis starts with
+`appendonly yes` and no append-only file, it ignores its snapshot, starts
+empty, and the queued tasks are gone.
+
+```bash
 redis-cli CONFIG SET appendonly yes
 redis-cli INFO persistence |
   grep -E '^(aof_enabled|aof_rewrite_in_progress|aof_rewrite_scheduled|aof_last_bgrewrite_status):'
@@ -338,16 +363,11 @@ save runs, Redis only schedules the rewrite, and `aof_rewrite_in_progress`
 shows `0` before the file holds the queue. If the status is `err`, read the
 Redis log, fix the cause, and run `CONFIG SET appendonly yes` again.
 
-A `maxmemory` of `0` means no limit, and the stock Ubuntu Redis sets none. With
-a limit set, `noeviction` makes Redis reject cache and queue writes once it
-reaches the limit, where the earlier policy evicted keys instead. Raise or
-remove the limit if the server runs near it. Then set the remaining options and
-keep all three in the configuration file:
+Then set the remaining option and keep both in the configuration file:
 
 ```bash
 redis-cli CONFIG SET appendfsync everysec
-redis-cli CONFIG SET maxmemory-policy noeviction
-printf '%s\n' "appendonly yes" "appendfsync everysec" "maxmemory-policy noeviction" |
+printf '%s\n' "appendonly yes" "appendfsync everysec" |
   sudo tee /etc/redis/cinematacms-durability.conf
 sudo grep -qxF 'include /etc/redis/cinematacms-durability.conf' /etc/redis/redis.conf
 echo "include line: $?"
@@ -366,13 +386,12 @@ because a line added now could be a second copy. Then restart Redis:
 ```bash
 sudo systemctl restart redis-server
 redis-cli CONFIG GET appendonly
-redis-cli CONFIG GET maxmemory-policy
 ```
 
 The restart loads the append-only file, so the queued tasks remain. A running
 encode keeps running while its worker reconnects. An encode that a worker had
-taken and not started waits one day, as the table above shows. Add the
-connection options of the server's `REDIS_LOCATION` to `redis-cli` when Redis
+taken and not started waits one day, as the table above shows. Pass the broker
+URL to each `redis-cli` command (`redis-cli -u "$CELERY_BROKER_URL"`) when Redis
 does not listen on its default local port.
 
 ### Resend encodes after a broker purge

@@ -604,8 +604,23 @@ class InstallScriptTests(unittest.TestCase):
 
     STOCK_REDIS_CONF = "appendonly no\n# include /path/to/other.conf\n"
 
-    def redis_durability_env(self, rewrite="running", rewrite_ends_at_poll=1, config_set_reply="OK"):
-        """A Redis that builds its append-only file over some INFO polls, replying as redis-cli does, with CRLF."""
+    BROKER_URL = "redis://:secret@127.0.0.1:6379/1"
+    BROKER = f"redis-cli -u {BROKER_URL} --no-auth-warning"
+    UNIT_PID = "4242"
+
+    def redis_durability_env(
+        self,
+        rewrite="running",
+        rewrite_ends_at_poll=1,
+        config_set_reply="OK",
+        reported_config_file=None,
+        reported_process_id=UNIT_PID,
+    ):
+        """A Redis that builds its append-only file over some INFO polls, replying as redis-cli does, with CRLF.
+
+        The redis-server unit runs process UNIT_PID with the configuration file redis.conf, and the Redis at
+        BROKER_URL reports reported_process_id and reported_config_file, by default that same process and file.
+        """
         env, command_log = self.service_env()
         redis_conf = self.test_root / "redis.conf"
         redis_conf.write_text(self.STOCK_REDIS_CONF)
@@ -621,8 +636,13 @@ class InstallScriptTests(unittest.TestCase):
                 """\
                 #!/bin/sh
                 printf '%s\\n' "redis-cli $*" >> "$FAKE_COMMAND_LOG"
+                [ "$1 $2 $3" = "-u $FAKE_REDIS_URL --no-auth-warning" ] || exit 1
+                shift 3
                 case "$*" in
                 "CONFIG SET appendonly yes") printf '%s\\n' "$FAKE_REDIS_CONFIG_SET_REPLY" ;;
+                "INFO server")
+                    printf '%s\\r\\n' "# Server" "process_id:$FAKE_REDIS_PROCESS_ID" "config_file:$FAKE_REDIS_CONFIG_FILE"
+                    ;;
                 "INFO persistence")
                     polls=$(($(cat "$FAKE_REDIS_POLLS" 2>/dev/null || echo 0) + 1))
                     echo "$polls" > "$FAKE_REDIS_POLLS"
@@ -636,11 +656,29 @@ class InstallScriptTests(unittest.TestCase):
                 """
             )
         )
+        systemctl = self.test_root / "service-bin" / "systemctl"
+        systemctl.write_text(
+            textwrap.dedent(
+                """\
+                #!/bin/sh
+                printf '%s\\n' "systemctl $*" >> "$FAKE_COMMAND_LOG"
+                if [ "$*" = "show --property MainPID --value redis-server" ]; then
+                    echo "$FAKE_REDIS_UNIT_PID"
+                fi
+                """
+            )
+        )
         env.update(
             {
                 "CINEMATA_REDIS_CONF": str(redis_conf),
                 "CINEMATA_REDIS_DURABILITY_CONF": str(durability_conf),
                 "CINEMATA_SERVICE_WAIT_ATTEMPTS": "5",
+                "CELERY_BROKER_URL": self.BROKER_URL,
+                "REDIS_LOCATION": "redis://127.0.0.1:6379/2",
+                "FAKE_REDIS_URL": self.BROKER_URL,
+                "FAKE_REDIS_UNIT_PID": self.UNIT_PID,
+                "FAKE_REDIS_PROCESS_ID": reported_process_id,
+                "FAKE_REDIS_CONFIG_FILE": str(redis_conf) if reported_config_file is None else reported_config_file,
                 "FAKE_REDIS_CONFIG_SET_REPLY": config_set_reply,
                 "FAKE_REDIS_POLLS": str(self.test_root / "redis-info-polls"),
                 "FAKE_REDIS_UNFINISHED_REWRITE": unfinished,
@@ -649,17 +687,16 @@ class InstallScriptTests(unittest.TestCase):
         )
         return env, command_log, redis_conf, durability_conf
 
-    def test_redis_keeps_queued_tasks_across_a_restart_and_never_evicts_them(self):
+    def test_redis_keeps_queued_tasks_across_a_restart_and_keeps_its_eviction_policy(self):
+        """Django's cache and sessions share this Redis, so the installer leaves maxmemory-policy as it is."""
         env, command_log, redis_conf, durability_conf = self.redis_durability_env()
 
         for _ in range(2):
             result = self.run_installer_function("configure_redis_durability", env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
 
-        self.assertEqual(
-            durability_conf.read_text().splitlines(),
-            ["appendonly yes", "appendfsync everysec", "maxmemory-policy noeviction"],
-        )
+        self.assertEqual(durability_conf.read_text().splitlines(), ["appendonly yes", "appendfsync everysec"])
+        self.assertNotIn("CONFIG SET maxmemory-policy", command_log.read_text())
         # Redis applies the last occurrence of a directive, so the include must come after the stock settings
         self.assertEqual(
             redis_conf.read_text().splitlines(),
@@ -679,15 +716,50 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertEqual(
                     command_log.read_text().splitlines(),
                     [
-                        "systemctl start redis-server",
-                        "redis-cli ping",
-                        "redis-cli CONFIG SET appendonly yes",
-                        "redis-cli INFO persistence",
-                        "redis-cli INFO persistence",
-                        "redis-cli INFO persistence",
+                        f"{self.BROKER} ping",
+                        f"{self.BROKER} INFO server",
+                        "systemctl show --property MainPID --value redis-server",
+                        f"{self.BROKER} CONFIG SET appendonly yes",
+                        f"{self.BROKER} INFO persistence",
+                        f"{self.BROKER} INFO persistence",
+                        f"{self.BROKER} INFO persistence",
                         "systemctl restart redis-server",
+                        f"{self.BROKER} ping",
                     ],
                 )
+
+    def test_redis_is_left_alone_when_the_application_uses_another_redis_than_the_one_the_installer_restarts(self):
+        other_instances = [
+            {"reported_config_file": "/etc/redis/other.conf"},
+            {"reported_config_file": ""},
+            {"reported_process_id": "77"},
+        ]
+        for redis in other_instances:
+            with self.subTest(**redis):
+                env, command_log, redis_conf, durability_conf = self.redis_durability_env(**redis)
+                command_log.unlink(missing_ok=True)
+
+                result = self.run_installer_function("configure_redis_durability", env=env)
+
+                # The install goes on, because a rerun of the installer cannot pass its database step
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("is not the redis-server service", result.stderr)
+                self.assertNotIn("secret", result.stderr)
+                self.assertFalse(durability_conf.exists())
+                self.assertEqual(redis_conf.read_text(), self.STOCK_REDIS_CONF)
+                commands = command_log.read_text().splitlines()
+                self.assertNotIn(f"{self.BROKER} CONFIG SET appendonly yes", commands)
+                self.assertNotIn("systemctl restart redis-server", commands)
+
+    def test_redis_durability_follows_the_cache_url_when_the_broker_has_none_of_its_own(self):
+        env, command_log, _, _ = self.redis_durability_env()
+        env["CELERY_BROKER_URL"] = ""
+        env["REDIS_LOCATION"] = env["FAKE_REDIS_URL"] = "redis://127.0.0.1:6379/1"
+
+        result = self.run_installer_function("configure_redis_durability", env=env)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("redis-cli -u redis://127.0.0.1:6379/1 --no-auth-warning INFO server", command_log.read_text())
 
     def test_redis_is_not_restarted_onto_an_append_only_file_that_is_not_complete(self):
         never_complete = [
@@ -710,15 +782,13 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertEqual(redis_conf.read_text(), self.STOCK_REDIS_CONF)
                 self.assertNotIn("systemctl restart redis-server", command_log.read_text().splitlines())
 
-    def test_an_install_makes_redis_durable_once_redis_is_installed_and_before_anything_queues_a_task(self):
+    def test_an_install_makes_redis_durable_once_it_knows_the_application_redis_and_before_the_workers_start(self):
         steps = [line.strip() for line in INSTALLER.read_text().splitlines()]
-        install_redis = next(
-            number for number, step in enumerate(steps) if step.startswith("apt-get install") and "redis-server" in step
-        )
         make_redis_durable = steps.index("configure_redis_durability")
 
-        self.assertLess(install_redis, make_redis_durable)
-        self.assertLess(make_redis_durable, steps.index("ensure_services_ready"))
+        self.assertLess(steps.index("ensure_services_ready"), make_redis_durable)
+        self.assertLess(steps.index(". /etc/cinematacms/app.env"), make_redis_durable)
+        self.assertLess(make_redis_durable, steps.index("deploy/apply-release-config.sh \\"))
 
     def test_service_readiness_fails_when_postgres_does_not_start(self):
         env, _ = self.service_env(postgres_exit="1")

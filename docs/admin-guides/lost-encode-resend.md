@@ -130,6 +130,25 @@ dispatch, so the command cannot repeat them. It works both out again:
   reports the lost encode as `skipped` with the reason `another_encode_active`.
   If the command still lists it after the other encode ended, run the command
   again.
+- A lost encode of a whole file is left alone while its profile has a chunk
+  row that is pending, running or done. The resent encode would delete those
+  chunks, and the concatenation that builds the rendition still needs them.
+  The command reports the lost encode as `skipped` with the reason
+  `profile_has_chunks`. Lost chunks are resent as usual.
+
+## Known limits
+
+- A message of an earlier dispatch of the same row can still wait at the
+  broker under an older task id. The command matches the row's current task
+  id, so it resends the row, and the older message encodes it a second time.
+- A lost encode beside a deferred encode of the same profile is skipped with
+  `another_encode_active` until the deferred encode runs. The skipped row still
+  counts toward `MAX_USER_CONCURRENT_ENCODES` and `MAX_ENCODING_QUEUE_DEPTH`.
+  When its slot is what keeps the deferred encode waiting, neither runs, and
+  both stay pending indefinitely. `main` has the same stall.
+- A lost encode of a whole file skipped with `profile_has_chunks` stays pending
+  until a merge or a failed chunk group removes those chunk rows. A group whose
+  chunks finished and never merged keeps it pending indefinitely.
 
 The command fails without changing anything when it cannot read the broker, or
 when the encode queue or the `unacked` hash holds more messages than it reads in

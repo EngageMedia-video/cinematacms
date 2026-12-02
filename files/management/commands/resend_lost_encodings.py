@@ -26,7 +26,13 @@ RECENT_DISPATCH_SECONDS = 5 * 60
 class Command(BaseCommand):
     help = (
         "With the web application, Celery beat and every Celery worker stopped after a broker purge, list or "
-        "resend the dispatched encodes that have no message at the broker"
+        "resend the dispatched encodes that have no message at the broker. Known limits: a message of an "
+        "earlier dispatch of the same row that still waits at the broker under an older task id runs beside "
+        "the resent encode, so the row is encoded twice. A lost encode beside a deferred encode of the same "
+        "profile is skipped and stays pending until the deferred one runs. The lost row still holds a rate-limit "
+        "slot, so when that slot keeps the deferred one waiting, neither ever runs; main has the same stall. "
+        "A lost whole-file encode whose profile has pending, running or finished chunks is skipped and stays "
+        "pending until those chunks are merged or removed."
     )
 
     def add_arguments(self, parser):
@@ -92,6 +98,12 @@ class Command(BaseCommand):
                 "media_id", "profile_id"
             )
         )
+        # A resent whole-file encode deletes the chunks of its profile too, and a concatenation still needs them
+        profiles_with_chunks = set(
+            Encoding.objects.filter(
+                chunk=True, status__in=["pending", "running", "success"], media_id__in=media_with_a_lost_encode
+            ).values_list("media_id", "profile_id")
+        )
         recently_dispatched = timezone.now() - timedelta(seconds=RECENT_DISPATCH_SECONDS)
 
         to_skip = []
@@ -103,6 +115,10 @@ class Command(BaseCommand):
                 continue
             if target in targets_another_encode_will_publish:
                 to_skip.extend((encoding, "another_encode_active") for encoding in encodings)
+                continue
+            media_id, profile_id, chunk, _ = target
+            if not chunk and (media_id, profile_id) in profiles_with_chunks:
+                to_skip.extend((encoding, "profile_has_chunks") for encoding in encodings)
                 continue
             # Each resent encode of one target would delete the others when it starts, so only the newest goes
             *older, newest = encodings
