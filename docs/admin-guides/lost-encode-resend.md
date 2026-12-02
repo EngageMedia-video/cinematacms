@@ -1,79 +1,78 @@
 # Resend lost encodes after a broker purge
 
 A dispatch marks the `Encoding` row dispatched and sends one message to Redis.
-Redis keeps the queues on disk, so a Redis restart leaves the message in place.
-Three events still remove the message of an encode that no worker has started:
+Three events remove the message of an encode that no worker has started:
 
 - A deliberate purge of the Celery queues.
-- A power loss or a killed Redis. Redis writes the queue to disk once a second,
-  so the messages of its last second can be gone.
+- A Redis that stops uncleanly. Without the append-only file that
+  [the deploy guide](../../deploy/README.md#keep-the-celery-queues-across-a-redis-restart)
+  recommends, Redis loses the messages queued since its last snapshot. With
+  it, Redis can lose its last second.
 - A web or worker process that dies between the moment it marks a row
-  dispatched and the moment the message reaches Redis, or a worker that dies in
-  the moment it takes a message from the queue. Both gaps are a few
-  milliseconds wide, and this procedure is their recovery.
+  dispatched and the moment the message reaches Redis.
 
 Such an encode keeps its row `pending` and dispatched. The drain task skips
 that row, and the row still counts toward `MAX_ENCODING_QUEUE_DEPTH` and
 `MAX_USER_CONCURRENT_ENCODES`. `resend_lost_encodings` finds these rows and
 sends them again.
 
-The command leaves two other cases to their own recovery:
+The command leaves an encode that a worker had started to its own recovery.
+Its row is `running`. The `check_running_states` task encodes the row again
+once it has been silent for `RUNNING_STATE_STALE`, two hours by default.
 
-- An encode that a worker had started has a `running` row. A worker
-  acknowledges an encode when it starts, so its message is gone. The
-  `check_running_states` task encodes the row again once it has been silent
-  for `RUNNING_STATE_STALE`, two hours by default.
-- An encode that a worker had taken and not started when the worker was
-  killed, or when Redis restarted, keeps its message in the `unacked` hash of
-  Redis. A running worker returns it to the queue after the visibility timeout
-  of one day. The command counts that encode as queued and does not resend it,
-  because the resent message and the returned one would both run.
+## When the command runs
 
-An empty report from the command therefore shows that no waiting encode was
-lost. It does not show that every encode recovered: check for `running` rows
-that stopped making progress, and give `check_running_states` its two hours.
+Run the command in a maintenance window, after the workers emptied every
+queue, with every process that sends or takes encodes stopped on every host:
+the web application (`mediacms`), Celery beat (`celery_beat`) and every Celery
+worker.
 
-Follow this procedure after a purge, after Redis stops uncleanly, and when an
-encode stays pending while the workers are idle.
+The command does not match rows with messages. With the broker empty, every
+`pending` and dispatched row has lost its message, so the command treats each
+one as lost. It refuses to run while any Celery queue, at any priority, or the
+`unacked` hash of Redis holds a message, and prints the count of each:
 
-Run the command only while every process that sends or takes encodes is
-stopped, on every host: the web application (`mediacms`), Celery beat
-(`celery_beat`) and every Celery worker.
+- A waiting message can still create rows that a resent encode deletes. A
+  queued `chunkize_media`, for example, creates chunk encodes, and a resent
+  encode of the whole file deletes them and their files.
+- A waiting encode, or one a worker took and has not acknowledged, would run
+  beside the resent copy.
 
-- A running worker takes messages off the queue while the command reads it. An
-  encode that it has just taken and not yet marked `running` looks lost, and
-  the command sends it a second time.
-- The web application, beat and the workers all send encodes. A process that
-  marked a row dispatched and has not yet sent its message makes that encode
-  look lost. The command then resends it or drops its row, and the message
-  that arrives later encodes the profile a second time: on the resent row
-  while the resent message also encodes it, or into a new row beside the
-  rendition the command kept.
+A message stays in the `unacked` hash when a worker was killed, or when Redis
+restarted, after the worker took it and before the encode started. A running
+worker returns it to its queue after the visibility timeout of one day. Until
+then the command refuses.
 
-The command cannot see whether these processes run. It pings the workers and
-refuses to run when one answers, but a worker that is busy, or cut off from
-Redis, does not answer, and nothing answers for the web application or beat.
-So the command also refuses to run until you pass
-`--web-beat-and-workers-stopped`. Pass the flag only after you stopped those
-units yourself and checked every host. As a second guard, the command skips
+The command also cannot see whether the web application or beat run. It pings
+the workers and refuses when one answers, but a busy worker does not answer,
+and nothing answers for the web application or beat. So it refuses to run
+until you pass `--web-beat-and-workers-stopped`. As a second guard, it skips
 every encode of a profile with a row dispatched in the last five minutes and
-reports it as `skipped`. Run the command again once five minutes have passed.
+reports it as `skipped`.
 
-1. Stop the web application, beat and every Celery worker, on every host that
-   runs one:
+## Procedure
+
+1. Stop the web application and beat on every host. The workers keep running
+   and empty the queues.
 
    ```bash
-   sudo systemctl stop mediacms celery_beat celery_long celery_short celery_whisper celery_email
+   sudo systemctl stop mediacms celery_beat
+   ```
+
+2. Purge the queues, if that is the reason for this procedure. Then wait until
+   the workers finish the work they hold.
+
+3. Stop every Celery worker on every host:
+
+   ```bash
+   sudo systemctl stop celery_long celery_short celery_whisper celery_email
    systemctl is-active mediacms celery_beat celery_long celery_short celery_whisper celery_email
    ```
 
-   The second command must print `inactive` six times. The site is down until
-   step 5. A worker that stops this way returns the messages it took and had
-   not started to their queues.
+   The second command must print `inactive` six times. A worker that stops
+   this way returns the messages it took and had not started to their queues.
 
-2. Purge the queues, if that is the reason for this procedure.
-
-3. List the lost encodes. Without `--resend` the command changes nothing. Run
+4. List the lost encodes. Without `--resend` the command changes nothing. Run
    it with the settings of the services and the Python of the deployed
    application:
 
@@ -83,7 +82,14 @@ reports it as `skipped`. Run the command again once five minutes have passed.
    runuser -u www-data -- /home/cinemata/venv/bin/python manage.py resend_lost_encodings --web-beat-and-workers-stopped'
    ```
 
-4. Review the list, then resend them:
+   If the command refuses because the broker still holds messages, start the
+   workers again (`sudo systemctl start celery_long celery_short
+   celery_whisper celery_email`), let them empty the queues, and go back to
+   step 3. A count under `unacked` that does not fall while the workers run is
+   a message that returns only after one day. Wait for it, or skip the resend
+   and leave the lost encodes pending until the next window.
+
+5. Review the list, then resend them:
 
    ```bash
    sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
@@ -91,45 +97,44 @@ reports it as `skipped`. Run the command again once five minutes have passed.
    runuser -u www-data -- /home/cinemata/venv/bin/python manage.py resend_lost_encodings --web-beat-and-workers-stopped --resend'
    ```
 
-5. Start the workers, beat and the web application:
+6. Start the workers, beat and the web application:
 
    ```bash
    sudo systemctl start celery_long celery_short celery_whisper celery_email celery_beat mediacms
    ```
 
-Each resent encode gets a new task id and goes through the normal dispatch. The
-output marks each encode `dropped`, `resent`, `deferred` or `skipped`. An encode over a rate limit
-stays deferred, and the drain task sends it when a slot frees up. A worker does
-not compare the task id of a message with the id on the row. A message of the
-old task id that turns up later therefore encodes the row a second time, which
-is why every process that sends or takes encodes stays stopped while the
-command runs.
+## What the command does with each lost encode
+
+The output marks each encode `dropped`, `resent`, `deferred` or `skipped`.
+Each resent encode gets a new task id and goes through the normal dispatch.
+An encode over a rate limit stays deferred, and the drain task sends it when a
+slot frees up.
 
 The row does not record the priority or the `force` choice of the first
-dispatch, so the command cannot repeat them. It works both out again:
+dispatch, so the command works both out again:
 
 - The priority follows from the profile, as it does on every dispatch: the GIF
   preview and the `MINIMUM_RESOLUTIONS_TO_ENCODE` resolutions first, larger
-  resolutions later. A resent encode has the priority it had before.
+  resolutions later.
 - Every encode is resent with `force`, the default of every dispatch in the
   application. An encode with `force` deletes the other rows of its profile
   when it starts, a playing rendition included. So the command never resends
-  the encode of a profile that already has a successful rendition. It deletes
-  that lost row instead, marks it `dropped`, and the rendition keeps playing.
-  A lost encode of a replaced source file is dropped the same way, so the
-  rendition of the old file keeps playing. To replace that rendition, encode
-  the media again from its page.
+  the encode of a profile that already plays. It deletes that lost row
+  instead, marks it `dropped` with the reason `rendition_plays`, and the
+  rendition keeps playing. A rendition plays when its row is `success` and its
+  output file exists. A lost encode of a replaced source file is dropped the
+  same way, so the rendition of the old file keeps playing. To replace that
+  rendition, encode the media again from its page.
 - A resent encode would delete the other lost rows of its profile when it
   starts. So the command resends only the newest lost encode of a profile and
   drops the older ones, with the reason `newer_lost_encode`. Lost chunks of one
   profile are each resent, because each chunk is its own part of the file.
 - A lost encode is left alone while another encode of the same profile, or of
-  the same chunk, is queued, deferred or running. That other encode publishes
-  the profile. A resent encode would delete its row, its message would then
-  find no row, and the profile would end with two renditions. The command
-  reports the lost encode as `skipped` with the reason `another_encode_active`.
-  If the command still lists it after the other encode ended, run the command
-  again.
+  the same chunk, is deferred or running. That other encode publishes the
+  profile. A resent encode would delete its row, and the profile would end
+  with two renditions. The command reports the lost encode as `skipped` with
+  the reason `another_encode_active`. If the command still lists it after the
+  other encode ended, run the command again.
 - A lost encode of a whole file is left alone while its profile has a chunk
   row that is pending, running or done. The resent encode would delete those
   chunks, and the concatenation that builds the rendition still needs them.
@@ -138,9 +143,9 @@ dispatch, so the command cannot repeat them. It works both out again:
 
 ## Known limits
 
-- A message of an earlier dispatch of the same row can still wait at the
-  broker under an older task id. The command matches the row's current task
-  id, so it resends the row, and the older message encodes it a second time.
+- A worker, the web application or beat that still runs while the command
+  runs can send an encode the command also resends, so the profile is encoded
+  twice.
 - A lost encode beside a deferred encode of the same profile is skipped with
   `another_encode_active` until the deferred encode runs. The skipped row still
   counts toward `MAX_USER_CONCURRENT_ENCODES` and `MAX_ENCODING_QUEUE_DEPTH`.
@@ -149,10 +154,5 @@ dispatch, so the command cannot repeat them. It works both out again:
 - A lost encode of a whole file skipped with `profile_has_chunks` stays pending
   until a merge or a failed chunk group removes those chunk rows. A group whose
   chunks finished and never merged keeps it pending indefinitely.
-
-The command fails without changing anything when it cannot read the broker, or
-when the encode queue or the `unacked` hash holds more messages than it reads in
-one run. The hash holds the deliveries of every queue. With every worker
-stopped it holds only the messages that workers had taken when they were
-killed or when Redis restarted, a few for each worker, so a larger count means
-that a worker still runs.
+- A message left in the `unacked` hash keeps the command refusing for up to
+  one day.

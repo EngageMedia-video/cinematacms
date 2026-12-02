@@ -1,5 +1,6 @@
 """Resend the dispatched encodes whose message a broker purge or a Redis failure removed."""
 
+import os
 from datetime import timedelta
 
 from django.conf import settings
@@ -90,12 +91,15 @@ class Command(BaseCommand):
             ).exclude(id__in=[encoding.id for encoding in lost])
         }
         # A resent encode runs with force, which deletes the other rows of its profile, so a lost encode
-        # whose profile already plays is dropped instead of sent
-        profiles_that_play = set(
-            Encoding.objects.filter(status="success", chunk=False, media_id__in=media_with_a_lost_encode).values_list(
-                "media_id", "profile_id"
-            )
-        )
+        # whose profile already plays is dropped instead of sent. A finished row whose file is gone, such as
+        # one a rolled-back media delete unlinked, plays nothing.
+        profiles_that_play = {
+            (rendition.media_id, rendition.profile_id)
+            for rendition in Encoding.objects.filter(
+                status="success", chunk=False, media_id__in=media_with_a_lost_encode
+            ).only("media_id", "profile_id", "media_file")
+            if rendition.media_file and os.path.exists(rendition.media_file.path)
+        }
         # A resent whole-file encode deletes the chunks of its profile too, and a concatenation still needs them
         profiles_with_chunks = set(
             Encoding.objects.filter(

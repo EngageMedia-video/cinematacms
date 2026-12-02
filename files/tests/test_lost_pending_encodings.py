@@ -1,5 +1,7 @@
+import tempfile
 from datetime import timedelta
 from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 from django.conf import settings
@@ -523,7 +525,19 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
 class PlayableRenditionTests(EncodingRowsMixin, TestCase):
     """A resend never removes a rendition that plays."""
 
+    def setUp(self):
+        super().setUp()
+        media_root = tempfile.TemporaryDirectory()
+        self.addCleanup(media_root.cleanup)
+        media_root_setting = override_settings(MEDIA_ROOT=media_root.name)
+        media_root_setting.enable()
+        self.addCleanup(media_root_setting.disable)
+        self.media_root = Path(media_root.name)
+
     def _playable(self, profile=None, **fields):
+        rendition = self.media_root / "encoded" / "plays"
+        rendition.parent.mkdir(exist_ok=True)
+        rendition.write_bytes(b"rendition")
         return self._encoding(profile=profile or self.profile, status="success", media_file="encoded/plays", **fields)
 
     def _deliver_sent(self, call):
@@ -546,6 +560,25 @@ class PlayableRenditionTests(EncodingRowsMixin, TestCase):
         self.assertEqual(Encoding.objects.get(pk=playable.pk).status, "success")
         self.assertIn(f"encoding={lost.id} media={self.media.friendly_token} action=drop", output)
         self.assertIn("lost=1 dropped=1 resent=0 deferred=0 skipped=0 mode=resend", output)
+
+    @patch("files.tasks.produce_ffmpeg_commands", return_value=[])
+    def test_a_lost_encode_beside_a_finished_encode_whose_file_is_gone_is_resent(
+        self, commands, kill_ffmpeg, hls, ping
+    ):
+        """A rolled-back media delete can unlink the file of a finished encode, and then nothing plays."""
+        without_a_file = self._playable()
+        (self.media_root / "encoded" / "plays").unlink()
+        lost = self._dispatched_encoding()
+        self.broker.purge()
+        self.encode_queue.reset_mock()
+
+        output = self._resend_lost_encodings("--resend")
+
+        (resent,) = self.encode_queue.call_args_list
+        self.assertEqual(resent.kwargs["args"][2], lost.id)
+        self.assertIn("lost=1 dropped=0 resent=1 deferred=0 skipped=0 mode=resend", output)
+        self._deliver_sent(resent)
+        self.assertFalse(Encoding.objects.filter(pk=without_a_file.pk).exists())
 
     @override_settings(MAX_USER_CONCURRENT_ENCODES=1)
     @patch("files.tasks.produce_ffmpeg_commands", return_value=[])
