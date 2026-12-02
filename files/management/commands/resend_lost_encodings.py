@@ -11,6 +11,7 @@ from files.models import Encoding, encode_priority
 
 PUBLISHERS_STOPPED_FLAG = "--web-beat-and-workers-stopped"
 WORKER_PING_TIMEOUT_SECONDS = 2
+UNFINISHED_STATUSES = ("pending", "running")
 
 
 class Command(BaseCommand):
@@ -23,9 +24,11 @@ class Command(BaseCommand):
         "the rendition that plays, which is of the old file when the source was replaced. "
         "A lost encode beside a deferred encode of the same profile is "
         "skipped and stays pending until the deferred one runs. The lost row still holds a rate-limit slot, so "
-        "when that slot keeps the deferred one waiting, neither ever runs; main has the same stall. A lost "
-        "whole-file encode whose profile has pending, running or finished chunks is skipped and stays pending "
-        "until those chunks are merged or removed. A message that a worker took when Redis restarted or the "
+        "when that slot keeps the deferred one waiting, neither ever runs; main has the same stall. The lost "
+        "encodes of a profile whose unfinished encodes form more than one group (several chunk groups, chunks "
+        "beside a whole-file encode, or a deferred or running whole-file encode beside a lost one) are skipped "
+        "and stay pending, holding their rate-limit slots, until the other groups end or the media is encoded "
+        "again. A message that a worker took when Redis restarted or the "
         "worker was killed stays in the unacked hash for one day, and the command refuses until it is gone."
     )
 
@@ -78,30 +81,29 @@ class Command(BaseCommand):
         lost_by_target = {}
         for encoding in lost:
             lost_by_target.setdefault(_target(encoding), []).append(encoding)
-        media_with_a_lost_encode = {encoding.media_id for encoding in lost}
+        lost_ids = {encoding.id for encoding in lost}
+        rows_of_media_with_a_lost_encode = list(
+            Encoding.objects.filter(media_id__in={encoding.media_id for encoding in lost}).only(
+                "media_id", "profile_id", "status", "chunk", "chunk_file_path", "chunks_info", "media_file"
+            )
+        )
         # The other encode publishes the target. Its message finds no row once a resent encode deleted it,
         # and a plain encode without a row publishes a second rendition.
         targets_another_encode_will_publish = {
-            _target(encoding)
-            for encoding in Encoding.objects.filter(
-                status__in=["pending", "running"], media_id__in=media_with_a_lost_encode
-            ).exclude(id__in=[encoding.id for encoding in lost])
+            _target(row)
+            for row in rows_of_media_with_a_lost_encode
+            if row.status in UNFINISHED_STATUSES and row.id not in lost_ids
         }
         # A resent encode runs with force, which deletes the other rows of its profile, so a lost encode
         # whose profile already plays is dropped instead of sent. A finished row whose file is gone, such as
         # one a rolled-back media delete unlinked, plays nothing.
         profiles_that_play = {
-            (rendition.media_id, rendition.profile_id)
-            for rendition in Encoding.objects.filter(
-                status="success", chunk=False, media_id__in=media_with_a_lost_encode
-            ).only("media_id", "profile_id", "media_file")
-            if rendition.media_file and os.path.exists(rendition.media_file.path)
+            (row.media_id, row.profile_id)
+            for row in rows_of_media_with_a_lost_encode
+            if row.status == "success" and not row.chunk and row.media_file and os.path.exists(row.media_file.path)
         }
-        # A resent whole-file encode deletes the chunks of its profile too, and a concatenation still needs them
-        profiles_with_chunks = set(
-            Encoding.objects.filter(
-                chunk=True, status__in=["pending", "running", "success"], media_id__in=media_with_a_lost_encode
-            ).values_list("media_id", "profile_id")
+        profiles_with_several_unfinished_groups = _profiles_with_several_unfinished_groups(
+            rows_of_media_with_a_lost_encode, lost_ids
         )
 
         to_skip = []
@@ -111,9 +113,9 @@ class Command(BaseCommand):
             if target in targets_another_encode_will_publish:
                 to_skip.extend((encoding, "another_encode_active") for encoding in encodings)
                 continue
-            media_id, profile_id, chunk, _ = target
-            if not chunk and (media_id, profile_id) in profiles_with_chunks:
-                to_skip.extend((encoding, "profile_has_chunks") for encoding in encodings)
+            media_id, profile_id, _, _ = target
+            if (media_id, profile_id) in profiles_with_several_unfinished_groups:
+                to_skip.extend((encoding, "several_unfinished_groups") for encoding in encodings)
                 continue
             # Each resent encode of one target would delete the others when it starts, so only the newest goes
             *older, newest = encodings
@@ -190,6 +192,35 @@ def _unchanged_since_read(encoding):
         task_id=encoding.task_id,
         update_date=encoding.update_date,
     )
+
+
+def _profiles_with_several_unfinished_groups(rows, lost_ids):
+    """Find each media and profile whose unfinished encodes belong to more than one group.
+
+    A merge deletes every older row of its profile, and a forced whole-file encode deletes every other
+    row, so resending one group can delete another group's rows and chunk files. A chunk group is
+    unfinished until its merge publishes. The lost whole-file rows of a profile form one group, because
+    each encodes the media's current file. Any other pending or running whole-file row is a group of its own.
+    """
+    published_chunk_groups = {
+        (row.media_id, row.profile_id, row.chunks_info)
+        for row in rows
+        if not row.chunk and row.status == "success" and row.chunks_info and row.media_file
+    }
+    groups_by_profile = {}
+    for row in rows:
+        if row.chunk:
+            if (row.media_id, row.profile_id, row.chunks_info) in published_chunk_groups:
+                continue
+            group = ("chunks", row.chunks_info)
+        elif row.id in lost_ids:
+            group = ("lost_whole_file",)
+        elif row.status in UNFINISHED_STATUSES:
+            group = ("whole_file", row.id)
+        else:
+            continue
+        groups_by_profile.setdefault((row.media_id, row.profile_id), set()).add(group)
+    return {profile for profile, groups in groups_by_profile.items() if len(groups) > 1}
 
 
 def _target(encoding):

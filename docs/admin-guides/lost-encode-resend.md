@@ -146,11 +146,18 @@ dispatch, so the command works both out again:
   with two renditions. The command reports the lost encode as `skipped` with
   the reason `another_encode_active`. If the command still lists it after the
   other encode ended, run the command again.
-- A lost encode of a whole file is left alone while its profile has a chunk
-  row that is pending, running or done. The resent encode would delete those
-  chunks, and the concatenation that builds the rendition still needs them.
-  The command reports the lost encode as `skipped` with the reason
-  `profile_has_chunks`. Lost chunks are resent as usual.
+- The lost encodes of a profile are left alone while the profile's
+  unfinished encodes form more than one group. Each chunkize run makes one
+  chunk group, unfinished until its merge publishes; the lost whole-file
+  encodes of a profile form one group; and every other pending or running
+  whole-file encode is a group of its own. A merge deletes every older row of
+  its profile, and a resent whole-file encode deletes every other row, so
+  resending one group could delete another group's rows and chunk files. Two
+  lost chunk groups from two versions of the source file are one example; a
+  lost whole-file encode beside chunks is another. The command reports each
+  lost encode of that profile as `skipped` with the reason
+  `several_unfinished_groups`. The lost chunks of a single group are resent,
+  whatever its other chunks have done.
 
 ## Known limits
 
@@ -164,8 +171,10 @@ dispatch, so the command works both out again:
   counts toward `MAX_USER_CONCURRENT_ENCODES` and `MAX_ENCODING_QUEUE_DEPTH`.
   When its slot is what keeps the deferred encode waiting, neither runs, and
   both stay pending indefinitely. `main` has the same stall.
-- A lost encode of a whole file skipped with `profile_has_chunks` stays pending
-  until a merge or a failed chunk group removes those chunk rows. A group whose
-  chunks finished and never merged keeps it pending indefinitely.
+- A lost encode skipped with `several_unfinished_groups` stays pending, and
+  keeps its rate-limit slot, until the other groups end and a later run of the
+  command resends it. When the other group is itself lost, or finished its
+  chunks and never merged, no group ends: encode the media again from its page,
+  which replaces every row of the profile.
 - A message left in the `unacked` hash keeps the command refusing for up to
   one day.

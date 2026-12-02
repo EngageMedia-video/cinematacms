@@ -305,6 +305,7 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
             )
         return chunk
 
+    @override_settings(MAX_USER_CONCURRENT_ENCODES=10)
     def test_leaves_a_profile_alone_while_it_has_more_than_one_unfinished_encode_group(self, ping):
         """A merge deletes every older row of its profile, so one resent group can delete another and its chunks."""
         profiles = [
