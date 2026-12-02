@@ -123,68 +123,6 @@ install_postgresql() {
         fail "could not install PostgreSQL $POSTGRESQL_MAJOR_VERSION"
 }
 
-# Each takes the redis-cli command of one Redis as its arguments.
-# redis-cli ends each line of a reply with a carriage return.
-redis_append_only_file_is_complete() {
-    local persistence
-    local field
-
-    persistence=$("$@" INFO persistence | tr -d '\r') || return 1
-    for field in aof_enabled:1 aof_rewrite_in_progress:0 aof_rewrite_scheduled:0 aof_last_bgrewrite_status:ok; do
-        grep -qxF "$field" <<<"$persistence" || return 1
-    done
-}
-
-redis_is_the_redis_server_unit_with_config() {
-    local redis_conf="$1"
-    shift
-    local server
-    local unit_pid
-
-    server=$("$@" INFO server | tr -d '\r') || return 1
-    unit_pid=$(systemctl show --property MainPID --value redis-server) || return 1
-    [ "$unit_pid" != 0 ] &&
-        grep -qxF "process_id:$unit_pid" <<<"$server" &&
-        grep -qxF "config_file:$redis_conf" <<<"$server"
-}
-
-# Celery's broker shares this Redis, so a queued encode must survive a Redis
-# restart. Django's cache and sessions share it too, so the eviction policy is
-# left as it is; deploy/README.md describes the choice.
-#
-# The installer restarts the redis-server unit and edits its configuration
-# file, so the Redis at the application's broker URL must be that unit's.
-# Restarting another Redis would empty its queue.
-#
-# Redis that starts with "appendonly yes" and no append-only file ignores its
-# snapshot and starts empty. The file is therefore built from the running data
-# before the setting reaches the configuration file and before any restart.
-configure_redis_durability() {
-    local redis_conf="${CINEMATA_REDIS_CONF:-/etc/redis/redis.conf}"
-    local durability_conf="${CINEMATA_REDIS_DURABILITY_CONF:-/etc/redis/cinematacms-durability.conf}"
-    local include_line="include $durability_conf"
-    # cms/settings.py falls back to REDIS_LOCATION for the broker
-    local broker_url="${CELERY_BROKER_URL:-${REDIS_LOCATION:-}}"
-    local broker=(redis-cli -u "$broker_url" --no-auth-warning)
-
-    [ -n "$broker_url" ] || fail "neither CELERY_BROKER_URL nor REDIS_LOCATION is set"
-    wait_for_service "Redis" "${broker[@]}" ping
-    # A failure here would end the install after the database exists, and a rerun stops at CREATE USER
-    if ! redis_is_the_redis_server_unit_with_config "$redis_conf" "${broker[@]}"; then
-        echo "Warning: the Redis at the application's broker URL is not the redis-server service started with $redis_conf, so the installer leaves every Redis unchanged. Enable append-only persistence on that Redis as deploy/README.md describes." >&2
-        return 0
-    fi
-    # redis-cli exits 0 on an error reply, so the reply itself is checked
-    [ "$("${broker[@]}" CONFIG SET appendonly yes | tr -d '\r')" = "OK" ] || \
-        fail "Redis did not turn on append-only persistence"
-    wait_for_service "The Redis append-only file" redis_append_only_file_is_complete "${broker[@]}"
-
-    printf '%s\n' "appendonly yes" "appendfsync everysec" > "$durability_conf"
-    grep -qxF "$include_line" "$redis_conf" || printf '%s\n' "$include_line" >> "$redis_conf"
-    systemctl restart redis-server || fail "could not restart Redis with append-only persistence"
-    wait_for_service "Redis" "${broker[@]}" ping
-}
-
 ensure_services_ready() {
     systemctl enable --now postgresql redis-server || \
         fail "could not start PostgreSQL and Redis"
@@ -535,9 +473,6 @@ set -a
 # shellcheck source=/dev/null
 . /etc/cinematacms/app.env
 set +a
-
-CURRENT_STEP="Redis persistence configuration"
-configure_redis_durability
 
 mkdir -p logs
 mkdir -p pids

@@ -279,129 +279,34 @@ the `sudo` `PATH` holds an old Node.js. Remove that install before you deploy.
 The deploy runs `npm ci`, which installs from the lockfile and does not rewrite
 it, so the npm that the new Node.js bundles is enough.
 
-### Make the Celery broker durable on an existing server
+### Keep the Celery queues across a Redis restart
 
-Celery keeps its queues in the same Redis as the cache. A worker acknowledges
-an encode when the encode starts, and Redis deletes the message at that moment.
-What a stop or a crash does to an encode depends on where the encode is:
+Celery keeps its queues in the same Redis as Django's cache and sessions. The
+stock Ubuntu Redis saves them in snapshots only, so a Redis that stops
+uncleanly loses the messages queued since its last snapshot. The installer
+does not change this.
 
-| The encode | The worker stops cleanly | One process of the worker is killed | The whole worker is killed | Redis restarts |
-| --- | --- | --- | --- | --- |
-| Waits in the queue | It stays in the queue | It stays in the queue | It stays in the queue | It stays in the queue |
-| Was taken by the worker and has not started | The worker returns it to the queue | It runs on the process that replaces the killed one | It stays in the `unacked` hash for one day | It stays in the `unacked` hash for one day |
-| Runs | The worker stops FFmpeg and the encode retries | Its row stays `running` until `check_running_states` encodes it again | Its row stays `running` until `check_running_states` encodes it again | It keeps running and ends as usual |
+We recommend two settings for the Redis that `CELERY_BROKER_URL` names (or
+`REDIS_LOCATION` when that is unset):
 
-- A clean stop is `systemctl stop` or `systemctl restart`. The worker waits for
-  its running tasks first and then returns the messages it took. A stop that
-  outlasts the stop timeout of systemd ends in a kill of the whole worker.
-- The out-of-memory killer of the kernel usually kills one process of the
-  worker, or FFmpeg. A `SIGKILL` of the service or a host that loses power
-  kills the whole worker.
-- `check_running_states` encodes a `running` row again once it has been silent
-  for `RUNNING_STATE_STALE`, two hours by default.
-- A worker takes one message ahead for each of its processes
-  (`--prefetch-multiplier=1`). `celery_long` with four processes therefore
-  holds up to four encodes that have not started.
-- When Redis restarts, the worker reconnects and forgets the messages it took
-  and had not started. Redis still holds them in the `unacked` hash.
-- A running worker returns a message in the `unacked` hash to its queue after
-  one day. The one day is the `visibility_timeout` in `cms/celery.py`. Redis
-  returns every delivery older than that to the queue, including one that a
-  live worker still holds, and the task then runs twice. Do not lower it to
-  get these encodes back sooner. Their rows stay `pending` for that day, and
-  `resend_lost_encodings` counts them as queued.
-
-A message that waits in the queue depends on Redis keeping it. `install.sh`
-configures Redis to write every change to an append-only file
-(`appendonly yes`, `appendfsync everysec`). A server installed before this
-change runs the stock Ubuntu Redis, which loses up to its last snapshot
-interval of queued tasks on a restart.
-
-The installer configures and restarts the `redis-server` service with
-`/etc/redis/redis.conf`. It first checks that the Redis at the application's
-broker URL (`CELERY_BROKER_URL`, or `REDIS_LOCATION` when that is unset) is
-that service: the same process and the same configuration file. If it is not,
-the installer leaves every Redis unchanged, prints a warning and finishes the
-install. Then configure the broker's Redis yourself with the steps below.
-
-The installer leaves the eviction policy as it is, because Django's cache and
-sessions share this Redis. With a memory limit and an evicting policy, Redis can
-evict a queued task to make room for cache entries. We recommend
-`maxmemory-policy noeviction` for a Redis that holds the broker, or a separate
-Redis for the broker. Under `noeviction`, Redis rejects cache, session and
-queue writes once it reaches its limit, so raise or remove the limit before you
-choose it. A `maxmemory` of `0` means no limit, and the stock Ubuntu Redis sets
-none, so no key is evicted.
-
-Run these steps on each existing server, against the Redis that
-`CELERY_BROKER_URL` (or `REDIS_LOCATION`) names. They are safe to run again:
-each command sets a value, and the include line is added only once. First check
-that this Redis is the `redis-server` service you are about to restart. The
-first command prints its `process_id` and `config_file`, and they must match the
-second command's process id and `/etc/redis/redis.conf`:
-
-```bash
-redis-cli INFO server | grep -E '^(process_id|config_file):'
-systemctl show --property MainPID --value redis-server
-```
-
-Turn on the append-only file while Redis runs, before you change the
-configuration file and before any restart. When Redis starts with
-`appendonly yes` and no append-only file, it ignores its snapshot, starts
-empty, and the queued tasks are gone.
-
-```bash
-redis-cli CONFIG SET appendonly yes
-redis-cli INFO persistence |
-  grep -E '^(aof_enabled|aof_rewrite_in_progress|aof_rewrite_scheduled|aof_last_bgrewrite_status):'
-```
-
-`CONFIG SET` must answer `OK`. Repeat the last command until it shows all four
-of `aof_enabled:1`, `aof_rewrite_in_progress:0`, `aof_rewrite_scheduled:0` and
-`aof_last_bgrewrite_status:ok`. Do not continue before that. While a snapshot
-save runs, Redis only schedules the rewrite, and `aof_rewrite_in_progress`
-shows `0` before the file holds the queue. If the status is `err`, read the
-Redis log, fix the cause, and run `CONFIG SET appendonly yes` again.
-
-Then set the remaining option and keep both in the configuration file:
-
-```bash
-redis-cli CONFIG SET appendfsync everysec
-printf '%s\n' "appendonly yes" "appendfsync everysec" |
-  sudo tee /etc/redis/cinematacms-durability.conf
-sudo grep -qxF 'include /etc/redis/cinematacms-durability.conf' /etc/redis/redis.conf
-echo "include line: $?"
-```
-
-The last command prints the result of the search. `0` means the include line
-is already there. `1` means it is missing, so add it:
-
-```bash
-echo 'include /etc/redis/cinematacms-durability.conf' | sudo tee -a /etc/redis/redis.conf
-```
-
-Any other number means `grep` could not read the file. Stop and fix that first,
-because a line added now could be a second copy. Then restart Redis:
-
-```bash
-sudo systemctl restart redis-server
-redis-cli CONFIG GET appendonly
-```
-
-The restart loads the append-only file, so the queued tasks remain. A running
-encode keeps running while its worker reconnects. An encode that a worker had
-taken and not started waits one day, as the table above shows. Pass the broker
-URL from `/etc/cinematacms/app.env` to each `redis-cli` command
-(`redis-cli -u <CELERY_BROKER_URL, or REDIS_LOCATION when that is unset>`) when
-Redis does not listen on its default local port.
+- Turn on its append-only file (`appendonly yes`), so a restart keeps the
+  queued messages. Turn it on in the running Redis first
+  (`CONFIG SET appendonly yes`) and wait until `INFO persistence` shows the
+  rewrite finished, then add it to the configuration file. Redis that starts
+  with `appendonly yes` and no append-only file ignores its snapshot and
+  starts empty.
+- Keep queued messages from eviction. Use `maxmemory-policy noeviction`, or a
+  separate Redis for the broker. Under `noeviction`, Redis rejects cache and
+  session writes too once it reaches `maxmemory`. The stock Ubuntu Redis sets
+  no `maxmemory`, so it evicts nothing.
 
 ### Resend encodes after a broker purge
 
 A purge of the Celery queues removes the messages of encodes that were waiting.
 Their rows stay pending and dispatched, so nothing sends them again. Follow
 [Resend lost encodes after a broker purge](../docs/admin-guides/lost-encode-resend.md)
-after every deliberate purge, and after a power loss or a killed Redis, which
-can drop the messages of its last second.
+in a maintenance window after every deliberate purge, and after Redis stops
+uncleanly.
 
 ## Upgrade a server from Ubuntu 22.04 to 24.04
 
