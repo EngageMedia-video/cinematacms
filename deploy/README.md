@@ -779,8 +779,11 @@ Choose another one.
    running a task, which `as_app celery -A cms inspect active` names. Run the
    `timeout` line again until no line says `active`. A line
    `has no Celery process` means that the PID file names no process of that
-   unit: read the Celery PID from `systemctl status <unit>` and run
-   `kill -TERM <PID>`.
+   unit. When the unit is `inactive` or `failed`, nothing is left to do. When
+   it is `active`, `systemctl status <unit>` shows its process tree. Send
+   `kill -TERM` to the Celery process only: the main PID of `celery_long`, and
+   in the other three units the single child of the main PID, which is a
+   shell. A signal to the shell or to a pool process ends the running tasks.
 
    Each line of `count_tasks` must then end in `holds 0 tasks`. A task that
    was waiting for its countdown returns to its queue, and so does an encode
