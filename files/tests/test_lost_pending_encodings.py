@@ -1,6 +1,3 @@
-import base64
-import json
-import uuid
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
@@ -22,87 +19,39 @@ PRIORITY_STEPS = (9, 6, 3, 0)
 PUBLISHERS_STOPPED = "--web-beat-and-workers-stopped"
 
 
-def encode_message(task_id, args, kwargs=None, priority=0, task="encode_media"):
-    """Build a task message as kombu's Redis transport stores it (kombu 5.6, task protocol 2)."""
-    body = json.dumps([args, kwargs or {"force": True}, {"callbacks": None, "errbacks": None}])
-    return {
-        "body": base64.b64encode(body.encode()).decode(),
-        "content-encoding": "utf-8",
-        "content-type": "application/json",
-        "headers": {"lang": "py", "task": task, "id": task_id, "retries": 0, "root_id": task_id},
-        "properties": {
-            "correlation_id": task_id,
-            "delivery_info": {"exchange": "", "routing_key": "long_tasks"},
-            "priority": priority,
-            "body_encoding": "base64",
-            "delivery_tag": uuid.uuid4().hex,
-        },
-    }
-
-
 class BrokerStub:
-    """The broker's Redis: one list per priority step of long_tasks, and the hash of delivered, unacked messages."""
+    """The broker's Redis: one list of task ids per queue and priority step, and the hash of unacked deliveries."""
 
     def __init__(self):
         self.lists = {}
         self.unacked = {}
         self.unreadable = False
-        self.transferred_deliveries = 0
-        self.transferred_queued_messages = 0
 
-    def publish(self, args, kwargs=None, task_id=None, priority=0, task="encode_media", **options):
+    def publish(self, args=None, kwargs=None, task_id=None, priority=0, queue="long_tasks", **options):
         step = next(step for step in PRIORITY_STEPS if step <= priority)
-        name = f"long_tasks\x06\x16{step}" if step else "long_tasks"
-        self.lists.setdefault(name, []).insert(0, json.dumps(encode_message(task_id, args, kwargs, priority, task)))
+        name = f"{queue}\x06\x16{step}" if step else queue
+        self.lists.setdefault(name, []).insert(0, task_id)
+
+    def llen(self, name):
+        if self.unreadable:
+            raise BrokerConnectionError("broker unavailable")
+        return len(self.lists.get(name, []))
+
+    def hlen(self, name):
+        if self.unreadable:
+            raise BrokerConnectionError("broker unavailable")
+        return len(self.unacked) if name == "unacked" else 0
 
     def purge(self):
         self.lists.clear()
 
     def queued_task_ids(self):
-        return [json.loads(message)["headers"]["id"] for messages in self.lists.values() for message in messages]
+        return [task_id for task_ids in self.lists.values() for task_id in task_ids]
 
     def deliver_every_message_to_a_worker(self):
         for name in list(self.lists):
-            for message in self.lists.pop(name):
-                self.unacked[uuid.uuid4().hex] = json.dumps([json.loads(message), "", "long_tasks"])
-
-    def transaction(self, read, *watched):
-        """Run read as redis-py does: commands before multi() answer at once, those after it in one MULTI."""
-        if self.unreadable:
-            raise BrokerConnectionError("broker unavailable")
-        if "unacked" not in watched:
-            raise AssertionError("a delivery changes the hash between its count and its read; WATCH it")
-        transaction = _BrokerTransaction(self)
-        read(transaction)
-        return transaction.replies
-
-
-class _BrokerTransaction:
-    def __init__(self, broker):
-        self.broker = broker
-        self.replies = None
-
-    def hlen(self, name):
-        return len(self.broker.unacked) if name == "unacked" else 0
-
-    def multi(self):
-        self.replies = []
-
-    def lrange(self, name, start, end):
-        messages = self.broker.lists.get(name, [])
-        reply = messages[start:] if end == -1 else messages[start : end + 1]
-        self.broker.transferred_queued_messages += len(reply)
-        self._queue(reply)
-
-    def hvals(self, name):
-        delivered = list(self.broker.unacked.values()) if name == "unacked" else []
-        self.broker.transferred_deliveries += len(delivered)
-        self._queue(delivered)
-
-    def _queue(self, reply):
-        if self.replies is None:
-            raise AssertionError("a delivery moves a message between the lists and the hash; read them in one MULTI")
-        self.replies.append(reply)
+            for task_id in self.lists.pop(name):
+                self.unacked[task_id] = name
 
 
 class EncodingRowsMixin:
@@ -311,25 +260,18 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
         self.assertEqual(self._rows(), rows_before)
         self.encode_queue.assert_not_called()
 
-    def test_resends_only_the_encodes_with_no_message_at_the_broker(self, ping):
+    def test_resends_the_dispatched_encodes_and_leaves_deferred_and_running_ones_alone(self, ping):
         other_profiles = [
             EncodeProfile.objects.create(
                 name=f"h264-{resolution}", extension="mp4", codec="h264", resolution=resolution
             )
-            for resolution in (240, 360, 480)
+            for resolution in (240, 360)
         ]
-        delivered_to_a_stopped_worker = self._dispatched_encoding()
-        self.broker.deliver_every_message_to_a_worker()
-        still_queued = self._dispatched_encoding(profile=other_profiles[0])
-        lost = self._dispatched_encoding(profile=other_profiles[1])
-        self.broker.lists = {
-            name: [message for message in messages if lost.task_id not in message]
-            for name, messages in self.broker.lists.items()
-        }
-        deferred = Encoding.objects.create(media=self.media, profile=other_profiles[2], task_dispatched=False)
-        running = self._encoding(status="running", task_id="running-task")
-        untouched = [delivered_to_a_stopped_worker, still_queued, deferred, running]
-        untouched_before = [row for row in self._rows() if row[0] in {encoding.id for encoding in untouched}]
+        lost = self._dispatched_encoding()
+        self.broker.purge()
+        deferred = Encoding.objects.create(media=self.media, profile=other_profiles[0], task_dispatched=False)
+        running = self._encoding(profile=other_profiles[1], status="running", task_id="running-task")
+        untouched_before = [row for row in self._rows() if row[0] in {deferred.id, running.id}]
         self.encode_queue.reset_mock()
 
         output = self._run("--resend")
@@ -368,26 +310,6 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
         self.assertEqual(
             call.kwargs["kwargs"], {"force": True, "chunk": True, "chunk_file_path": "/media/chunks/01_source.mkv"}
         )
-
-    def test_an_encode_dispatched_before_task_ids_were_recorded_is_matched_by_its_encoding_id(self, ping):
-        queued = self._encoding()
-        self.broker.publish([self.media.friendly_token, self.profile.id, queued.id, "url"], task_id="never-recorded")
-        lost = self._encoding(profile=EncodeProfile.objects.create(name="h264-480", extension="mp4", resolution=480))
-
-        self._run("--resend")
-
-        self.assertEqual([encoding_id for encoding_id, _ in self._sent()], [lost.id])
-        self.assertEqual(Encoding.objects.get(pk=queued.pk).task_id, "")
-
-    def test_messages_of_other_long_tasks_do_not_count_as_an_encode(self, ping):
-        lost = self._dispatched_encoding()
-        self.broker.purge()
-        self.broker.publish([self.media.friendly_token], task_id=lost.task_id, task="create_hls")
-        self.encode_queue.reset_mock()
-
-        self._run("--resend")
-
-        self.assertEqual([encoding_id for encoding_id, _ in self._sent()], [lost.id])
 
     @override_settings(MAX_USER_CONCURRENT_ENCODES=1)
     def test_a_lost_encode_over_the_rate_limit_is_left_for_the_drain(self, ping):
@@ -436,24 +358,16 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
         self.assertEqual(sorted(encoding_id for encoding_id, _ in self._sent()), [chunk.id for chunk in chunks])
         self.assertIn("lost=2 dropped=0 resent=2 deferred=0 skipped=0 mode=resend", output)
 
-    def test_a_lost_encode_is_left_alone_while_another_encode_of_its_profile_is_queued_deferred_or_running(self, ping):
+    def test_a_lost_encode_is_left_alone_while_another_encode_of_its_profile_is_deferred_or_running(self, ping):
         """The other encode publishes the profile, and a resent one would publish a second rendition beside it."""
-        low, lower = (
-            EncodeProfile.objects.create(
-                name=f"h264-{resolution}", extension="mp4", codec="h264", resolution=resolution
-            )
-            for resolution in (360, 240)
-        )
-        self._dispatched_encoding()
+        low = EncodeProfile.objects.create(name="h264-360", extension="mp4", codec="h264", resolution=360)
         Encoding.objects.create(media=self.media, profile=low, task_dispatched=False)
-        self._encoding(profile=lower, status="running", task_id="running-task")
+        self._encoding(status="running", task_id="running-task")
         lost = [
             self._encoding(task_id="lost-older"),
             self._encoding(task_id="lost-newer"),
             self._encoding(profile=low, task_id="lost-beside-a-deferred-encode"),
-            self._encoding(profile=lower, task_id="lost-beside-a-running-encode"),
         ]
-        self.encode_queue.reset_mock()
         rows_before = self._rows()
 
         dry_run = self._run()
@@ -468,20 +382,19 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
                     "reason=another_encode_active result=skipped",
                     report,
                 )
-            self.assertIn(f"lost=4 dropped=0 resent=0 deferred=0 skipped=4 mode={mode}", report)
+            self.assertIn(f"lost=3 dropped=0 resent=0 deferred=0 skipped=3 mode={mode}", report)
 
-    def test_a_lost_chunk_is_left_alone_only_while_another_encode_of_the_same_chunk_is_queued(self, ping):
-        lost_beside_a_queued_copy, lost = (
+    def test_a_lost_chunk_is_left_alone_only_while_another_encode_of_the_same_chunk_runs(self, ping):
+        lost_beside_a_running_copy, lost = (
             self._encoding(task_id=f"lost-{part}", chunk=True, chunk_file_path=f"/media/chunks/0{part}_source.mkv")
             for part in (1, 2)
         )
-        queued_copy = self._encoding(task_id="queued", chunk=True, chunk_file_path="/media/chunks/01_source.mkv")
-        self.broker.publish([self.media.friendly_token, self.profile.id, queued_copy.id, "url"], task_id="queued")
+        self._encoding(status="running", task_id="running", chunk=True, chunk_file_path="/media/chunks/01_source.mkv")
 
         output = self._run("--resend")
 
         self.assertEqual([encoding_id for encoding_id, _ in self._sent()], [lost.id])
-        self.assertEqual(Encoding.objects.get(pk=lost_beside_a_queued_copy.pk).task_id, "lost-1")
+        self.assertEqual(Encoding.objects.get(pk=lost_beside_a_running_copy.pk).task_id, "lost-1")
         self.assertIn("lost=2 dropped=0 resent=1 deferred=0 skipped=1 mode=resend", output)
 
     def test_a_lost_encode_of_a_whole_file_is_left_alone_while_its_profile_has_chunks(self, ping):
@@ -537,6 +450,36 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
         self.encode_queue.assert_not_called()
         ping.assert_not_called()
 
+    def test_refuses_until_the_workers_emptied_every_queue_and_acknowledged_every_delivery(self, ping):
+        """A message left at the broker can still create rows a resent encode deletes, such as chunks."""
+        self._encoding(task_id="lost")
+        rows_before = self._rows()
+        leftovers = {
+            "short_tasks": lambda: self.broker.publish(
+                [self.media.friendly_token, [self.profile.id]],
+                task_id="chunkize",
+                task="chunkize_media",
+                queue="short_tasks",
+            ),
+            "whisper_tasks": lambda: self.broker.publish(["token"], task_id="w", priority=6, queue="whisper_tasks"),
+            "unacked": lambda: (
+                self.broker.publish(["token"], task_id="mail", task="send_email", queue="email_tasks"),
+                self.broker.deliver_every_message_to_a_worker(),
+            ),
+        }
+
+        for key, leave_a_message in leftovers.items():
+            with self.subTest(key):
+                self.broker.lists.clear()
+                self.broker.unacked.clear()
+                leave_a_message()
+
+                with self.assertRaisesMessage(CommandError, key):
+                    self._run("--resend")
+
+        self.assertEqual(self._rows(), rows_before)
+        self.encode_queue.assert_not_called()
+
     def test_refuses_while_a_worker_answers(self, ping):
         ping.return_value = [{"long@host": {"ok": "pong"}}]
         self._dispatched_encoding()
@@ -560,56 +503,17 @@ class ResendLostEncodingsCommandTests(EncodingRowsMixin, TestCase):
         def unreadable_broker():
             self.broker.unreadable = True
 
-        def oversized_snapshot():
-            self.broker.unreadable = False
-            self.broker.lists = {"long_tasks": [json.dumps(encode_message("other", ["token", 1, 1, "url"]))] * 3}
-
         def ping_fails():
+            self.broker.unreadable = False
             ping.side_effect = BrokerConnectionError("broker unavailable")
 
-        for make_unreadable in (unreadable_broker, oversized_snapshot, ping_fails):
-            with (
-                self.subTest(make_unreadable.__name__),
-                patch("files.management.commands.resend_lost_encodings.BROKER_MESSAGES_READ", 2),
-            ):
+        for make_unreadable in (unreadable_broker, ping_fails):
+            with self.subTest(make_unreadable.__name__):
                 make_unreadable()
-                with self.assertRaises((CommandError, BrokerConnectionError)):
+                with self.assertRaises(BrokerConnectionError):
                     self._run("--resend")
 
         self.assertEqual(self._rows(), rows_before)
-        self.encode_queue.assert_not_called()
-
-    def test_refuses_without_reading_a_backlog_of_unacknowledged_deliveries(self, ping):
-        self._dispatched_encoding()
-        self.broker.deliver_every_message_to_a_worker()
-        for _ in range(2):
-            self.broker.publish(["token", 1, 1, "url"], task_id="other", task="create_hls")
-        self.broker.deliver_every_message_to_a_worker()
-        self.encode_queue.reset_mock()
-
-        with (
-            patch("files.management.commands.resend_lost_encodings.BROKER_MESSAGES_READ", 2),
-            self.assertRaisesMessage(CommandError, "unacked hash holds more than 2 messages"),
-        ):
-            self._run("--resend")
-
-        self.assertEqual(self.broker.transferred_deliveries, 0)
-        self.encode_queue.assert_not_called()
-
-    def test_refuses_after_reading_one_message_past_the_limit_of_a_queue_backlog(self, ping):
-        self._dispatched_encoding()
-        self.broker.purge()
-        for _ in range(5):
-            self.broker.publish(["token", 1, 1, "url"], task_id="other", task="create_hls")
-        self.encode_queue.reset_mock()
-
-        with (
-            patch("files.management.commands.resend_lost_encodings.BROKER_MESSAGES_READ", 2),
-            self.assertRaisesMessage(CommandError, "holds more than 2 messages"),
-        ):
-            self._run("--resend")
-
-        self.assertEqual(self.broker.transferred_queued_messages, 3)
         self.encode_queue.assert_not_called()
 
 

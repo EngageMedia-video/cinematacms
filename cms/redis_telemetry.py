@@ -7,7 +7,6 @@ keeps those keys and values out of metrics, logs, and spans.
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Callable
 from typing import Any
@@ -210,34 +209,9 @@ class ObservabilityRedisAdapter:
         broker = self._broker()
         return sum(int(broker.llen(name)) for name in _priority_list_names(queue))
 
-    def unacknowledged_messages(self, queue: str, limit: int) -> list[dict]:
-        """Return the messages waiting in a queue and those delivered to a worker but not yet acknowledged.
-
-        A delivery moves a message from a queue list to the transport's unacked hash and a restore
-        moves it back, so one transaction reads both. The hash holds the deliveries of every queue.
-        Raises BrokerSnapshotTooLarge when a list or the hash holds more than limit messages, and
-        never transfers more than limit + 1 messages of a list or limit messages of the hash.
-        """
-        too_large = BrokerSnapshotTooLarge(f"{queue} or the unacked hash holds more than {limit} messages")
-
-        def read_snapshot(transaction):
-            # HVALS has no range, so the hash is counted first. It is watched, so the read runs again if it changed.
-            if transaction.hlen(RedisChannel.unacked_key) > limit:
-                raise too_large
-            transaction.multi()
-            for name in _priority_list_names(queue):
-                transaction.lrange(name, 0, limit)
-            transaction.hvals(RedisChannel.unacked_key)
-
-        *waiting_by_priority, delivered = self._broker().transaction(read_snapshot, RedisChannel.unacked_key)
-        if any(len(messages) > limit for messages in waiting_by_priority):
-            raise too_large
-        waiting = [json.loads(message) for messages in waiting_by_priority for message in messages]
-        return waiting + [json.loads(delivery)[0] for delivery in delivered]
-
-
-class BrokerSnapshotTooLarge(Exception):
-    pass
+    def unacknowledged_count(self) -> int:
+        """Count the messages of every queue that a worker took and has not acknowledged."""
+        return int(self._broker().hlen(RedisChannel.unacked_key))
 
 
 def _priority_list_names(queue: str) -> list[str]:
