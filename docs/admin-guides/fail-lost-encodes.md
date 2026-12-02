@@ -133,7 +133,10 @@ list until an encode of its profile deletes it.
    celery_whisper celery_email`), let them empty the queues, and go back to
    step 3. A count under `unacked` that does not fall while the workers run is
    a message that returns only after one day. Wait for it, or leave the lost
-   encodes pending until the next window.
+   encodes pending until the next window. A count in a queue that no worker
+   reads, such as one left by a stopped event monitor or by a worker that
+   consumed an extra queue, does not fall either. Find out what sent it before
+   you remove it.
 
 5. Review the list, then mark the lost encodes failed:
 
@@ -213,15 +216,18 @@ limit is reached, and the drain task sends it when a slot frees up.
 A re-encode is forced, and a forced encode replaces the other encodes of its
 profile, the current rendition included:
 
-- For a video no longer than `CHUNKIZE_VIDEO_DURATION` (five minutes by
-  default) and for a GIF profile, the encode deletes the current rendition and
-  its file when it starts. If that encode fails, the media no longer plays the
-  profile.
-- For a longer video, the encode replaces the current rendition when its
-  merged result is published.
+- An encode of the whole file deletes the current rendition and its file when
+  it starts. If that encode fails, the media no longer plays the profile. A
+  video no longer than `CHUNKIZE_VIDEO_DURATION` (five minutes by default)
+  and a GIF profile are encoded whole, and so is a longer video whose split
+  into chunks fails.
+- An encode in chunks replaces the current rendition when its merged result
+  is published.
 
 So re-encode a profile under "Already plays" only when you decide to replace
-its rendition.
+its rendition. Until an encode of that profile deletes its failed rows, every
+later run lists the profile under "Already plays" again and counts the rows
+in `failed_earlier`.
 
 ## Known limits
 

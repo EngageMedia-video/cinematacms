@@ -23,6 +23,8 @@ WORKER_PING_TIMEOUT_SECONDS = 2
 # The command adds this line to the log of every row it marks failed. A later run finds those rows by it.
 FAILED_AS_LOST_LOG = "fail_lost_encodings: the broker lost this encode's message before a worker started it.\n"
 REDIS_GLOB_SPECIAL_CHARACTERS = re.compile(r"([*?\[\]\\])")
+# The broker can share its Redis database with the cache and sessions, so the binding scan walks many keys
+SCAN_BATCH_SIZE = 1000
 
 
 class Command(BaseCommand):
@@ -292,7 +294,7 @@ def _bound_queues(role, channel):
     prefix = channel.global_keyprefix
     pattern = REDIS_GLOB_SPECIAL_CHARACTERS.sub(r"\\\1", prefix) + channel.keyprefix_queue % "*"
     queues = set()
-    for key in channel.client.scan_iter(match=pattern):
+    for key in channel.client.scan_iter(match=pattern, count=SCAN_BATCH_SIZE):
         # SCAN returns the full key, but the client adds the prefix to SMEMBERS itself
         bindings_key = bytes_to_str(key)[len(prefix) :]
         for binding in channel.client.smembers(bindings_key):
