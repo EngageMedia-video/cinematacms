@@ -810,6 +810,10 @@ later:
    sudo grep '^CELERY_BROKER_' /etc/cinematacms/app.env.before-broker-change
    ```
 
+   It prints nothing, and exits 1, when the saved file names no broker: the
+   server used the cache's database. Then delete each `CELERY_BROKER_` line
+   from `app.env`.
+
 3. Start the six units without the check of step 4, which fails for a broker
    in the cache's database. `cms.W001` is a warning: the application runs
    with it, and a cache clear deletes the queued tasks again.

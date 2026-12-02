@@ -245,6 +245,20 @@ class CeleryBrokerDrainedTests(TestCase):
                 self.assertIn(shown, str(refused.exception))
                 self.assertTrue(str(refused.exception).replace("\n", " ").isprintable())
 
+    def test_a_queue_that_the_scan_returns_twice_is_reported_once(self):
+        # SCAN can return a key more than once while the database grows.
+        self.database().lists["long_tasks"] = ["task"]
+        scan_once = ReadingRedis.scan_iter
+
+        def scan_twice(client, **options):
+            yield from scan_once(client, **options)
+            yield from scan_once(client, **options)
+
+        with mock.patch.object(ReadingRedis, "scan_iter", scan_twice), self.assertRaises(CommandError) as refused:
+            self.drained()
+
+        self.assertEqual(str(refused.exception).count("queued in long_tasks"), 1)
+
     def test_a_task_that_a_worker_holds_is_reported_with_the_time_it_returns_to_its_queue(self):
         delivered = datetime(2026, 12, 1, 14, 0, tzinfo=UTC).timestamp()
         self.database().hashes["unacked"] = {"first": "task", "second": "task"}

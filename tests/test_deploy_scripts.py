@@ -1521,6 +1521,17 @@ class BrokerChangeRunbookTests(unittest.TestCase):
         # The check of step 4 refuses the old broker, so the return starts the units without it.
         self.assertEqual(commands, [f"systemctl start {self.PRODUCERS} {self.WORKERS}"])
 
+    def test_a_later_return_to_a_server_that_named_no_broker_deletes_the_broker_lines(self):
+        (show,) = self.lines_that_start_with("   sudo grep ")
+        saved = self.server / "app.env.before-broker-change"
+        saved.write_text("SECRET_KEY=kept\n")
+
+        shown, _ = self.run_on_the_server(show.strip().replace(self.SAVED_APP_ENV, str(saved)))
+
+        self.assertEqual((shown.returncode, shown.stdout), (1, ""))
+        self.assertIn("prints nothing, and exits 1, when the saved file names no broker", self.section())
+        self.assertIn("delete each `CELERY_BROKER_` line\n   from `app.env`", self.section())
+
     def test_a_later_return_to_the_old_broker_shows_only_the_broker_lines_of_the_saved_file(self):
         # A deploy after the change can update the other lines, so a later return restores none of them.
         (show,) = self.lines_that_start_with("   sudo grep ")

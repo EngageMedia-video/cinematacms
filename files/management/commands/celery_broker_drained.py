@@ -66,7 +66,8 @@ def tasks_in_broker(channel):
     A worker keeps a task with a start time unacknowledged until that time, so those tasks count as held.
     """
     with channel.conn_or_acquire() as client:
-        list_names = sorted(client.scan_iter(count=LIST_KEYS_PER_SCAN, _type="list"))
+        # SCAN can return a key more than once.
+        list_names = sorted(set(client.scan_iter(count=LIST_KEYS_PER_SCAN, _type="list")))
         with client.pipeline(transaction=True) as reading:
             for list_name in list_names:
                 reading.llen(list_name)
