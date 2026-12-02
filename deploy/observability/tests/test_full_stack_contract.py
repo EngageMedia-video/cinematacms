@@ -764,12 +764,15 @@ class FullStackContractTests(unittest.TestCase):
             (checkout / ".env").write_text(checkout_env)
         venv_bin = directory / "venv" / "bin"
         venv_bin.mkdir(parents=True)
-        # The application imports its other packages from this checkout, and runs as www-data.
+        # The application imports its other packages from this checkout.
         (venv_bin / "python").write_text(f'#!/bin/sh\nPYTHONPATH="{ROOT}" exec "{sys.executable}" "$@"\n')
-        (venv_bin / "runuser").write_text(
-            '#!/bin/sh\n[ "$1 $2 $3" = "-u www-data --" ] || exit 99\nshift 3\nexec "$@"\n'
+        # systemd runs it as www-data, with app.env loaded.
+        system_bin = directory / "bin"
+        system_bin.mkdir()
+        (system_bin / "systemd-run").write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{ROOT / "tests" / "fake_systemd_run.py"}" "$@"\n'
         )
-        for tool in venv_bin.iterdir():
+        for tool in (venv_bin / "python", system_bin / "systemd-run"):
             tool.chmod(0o755)
         environment = {
             name: value
@@ -778,6 +781,7 @@ class FullStackContractTests(unittest.TestCase):
         }
         environment.update(
             {
+                "PATH": f"{system_bin}:{os.environ['PATH']}",
                 "APP_ENV_FILE": str(app_env),
                 "APP_DIR": str(checkout),
                 "APP_VENV": str(directory / "venv"),
@@ -818,6 +822,19 @@ class FullStackContractTests(unittest.TestCase):
 
         self.assertEqual((followed.returncode, followed.stdout), (0, "redis://127.0.0.1:6379/2"), followed.stderr)
         self.assertEqual((explicit.returncode, explicit.stdout), (0, "redis://queues.example:6379/7"), explicit.stderr)
+
+    def test_the_exporters_read_the_application_environment_as_the_services_do(self):
+        # systemd keeps the "&" in this value, where a shell would run the assignment before it in the background.
+        write_url = "redis://127.0.0.1:6379/3?heartbeat=5&login_method=AMQPLAIN"
+        with tempfile.TemporaryDirectory() as directory:
+            app_env = Path(directory) / "app.env"
+            app_env.write_text(
+                f"{self.APPLICATION_KEY}CELERY_BROKER_URL=redis://127.0.0.1:6379/2\nCELERY_BROKER_WRITE_URL={write_url}\n"
+            )
+
+            followed = self.installed_exporter_redis_url(app_env)
+
+        self.assertEqual((followed.returncode, followed.stdout), (0, write_url), followed.stderr)
 
     def test_the_exporters_read_the_broker_that_the_checkout_environment_names(self):
         # The application takes each setting that app.env lacks from the .env of its checkout.
@@ -874,12 +891,12 @@ class FullStackContractTests(unittest.TestCase):
 
                 self.assertEqual((followed.returncode, followed.stdout), (0, expected), followed.stderr)
 
-    def test_the_installer_stops_at_an_application_environment_that_it_cannot_load(self):
+    def test_the_installer_stops_when_the_application_cannot_start_with_its_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             app_env = Path(directory) / "app.env"
             for name, path, lines in (
-                ("a value that the shell runs as a command", app_env, "PORTAL_NAME=Cinemata CMS\n"),
-                ("a quote that never closes", app_env, "PORTAL_NAME='Cinemata\n"),
+                # cms/settings.py stops without a secret key.
+                ("an application environment without a secret key", app_env, "PORTAL_NAME=Cinemata\n"),
                 ("no application environment", Path(directory) / "missing.env", None),
             ):
                 with self.subTest(name):

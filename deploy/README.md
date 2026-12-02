@@ -650,19 +650,23 @@ Switch during a maintenance window. No command moves tasks between databases:
 the workers finish every task of the old broker while no service sends a new
 one, and the services then start on the new broker.
 
-Run the steps in one root shell. The functions below run a command of the
-application as its services do: as `www-data`, with only the settings of
-`app.env`. `count_tasks` asks the application for every broker URL that it
-reads tasks from or sends them to, and prints the tasks in each, as Celery
-reads its lists. `count_new_broker_keys` counts the keys in the database that
-the application connects to for `NEW_BROKER`.
+Run the steps in one root shell. `as_app` runs a program of the application's
+virtual environment as its services do: as `www-data`, in the checkout, with
+only the settings of `app.env`. systemd loads `app.env` for it, as it does for
+the services, so a value such as `redis://...?heartbeat=5&login_method=AMQPLAIN`
+reads the same as in the services, where a shell would split it at the `&`.
+`count_tasks` asks the application for every broker URL that it reads tasks
+from or sends them to, and prints the tasks in each, as Celery reads its lists.
+`count_new_broker_keys` counts the keys in the database that the application
+connects to for `NEW_BROKER`.
 
 ```bash
 sudo -i
 cd /home/cinemata/cinematacms
 as_app() {
-  env -i PATH=/home/cinemata/venv/bin:/usr/sbin:/usr/bin:/sbin:/bin NEW_BROKER="${NEW_BROKER:-}" \
-    bash -c 'set -ea; . /etc/cinematacms/app.env; set +a; exec runuser -u www-data -- "$@"' bash "$@"
+  systemd-run --quiet --collect --pipe --wait -p User=www-data -p Group=www-data \
+    -p WorkingDirectory=/home/cinemata/cinematacms -p EnvironmentFile=/etc/cinematacms/app.env \
+    --setenv=NEW_BROKER="${NEW_BROKER:-}" "/home/cinemata/venv/bin/$1" "${@:2}"
 }
 count_tasks() {
   as_app python manage.py shell --no-imports -c '

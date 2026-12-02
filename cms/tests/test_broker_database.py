@@ -165,6 +165,17 @@ class CacheDatabaseTests(SimpleTestCase):
                     int(database_that_the_cache_connects_to(cache).number), database, "the backend connects elsewhere"
                 )
 
+    def test_each_backend_splits_a_cache_location_into_servers_by_its_own_rule(self):
+        # django-redis splits at "," only, and Django splits at "," and ";".
+        location = "redis://127.0.0.1:6379/0?client_name=cache;node&db=2"
+        for backend, database in ((DJANGO_REDIS, 2), (DJANGO_BUILT_IN_REDIS, 0)):
+            cache = {"BACKEND": backend, "LOCATION": location}
+            with self.subTest(backend=backend):
+                self.assertEqual(cache_databases({"default": cache}), {RedisDatabase("127.0.0.1:6379", database)})
+                self.assertEqual(
+                    int(database_that_the_cache_connects_to(cache).number), database, "the backend connects elsewhere"
+                )
+
 
 class OneServerTests(SimpleTestCase):
     def test_one_server_is_recognized_under_each_of_its_local_names(self):
@@ -282,11 +293,21 @@ class BrokerDatabaseCheckTests(SimpleTestCase):
                 self.assertEqual(len(warnings), 1)
 
     def test_every_server_of_a_cache_location_in_one_string_is_compared(self):
-        for separator in (",", ";"):
-            with self.subTest(separator=separator):
-                cache = f"redis://127.0.0.1:6379/6{separator}{CACHE_URL}"
+        for backend, separator in ((DJANGO_REDIS, ","), (DJANGO_BUILT_IN_REDIS, ","), (DJANGO_BUILT_IN_REDIS, ";")):
+            with self.subTest(backend=backend, separator=separator):
+                caches = {
+                    "default": {"BACKEND": backend, "LOCATION": f"redis://127.0.0.1:6379/6{separator}{CACHE_URL}"}
+                }
 
-                self.assertEqual(len(broker_database_warnings(CACHE_URL, cache=cache)), 1)
+                self.assertEqual(len(broker_database_warnings(CACHE_URL, caches=caches)), 1)
+
+    def test_a_broker_in_the_database_that_the_query_of_a_django_redis_location_names_is_reported(self):
+        # django-redis splits a location at "," only, so it connects to database 2 of this one.
+        cache = "redis://127.0.0.1:6379/0?client_name=cache;node&db=2"
+
+        warnings = broker_database_warnings("redis://127.0.0.1:6379/2", cache=cache)
+
+        self.assertEqual([warning.id for warning in warnings], ["cms.W001"])
 
     def test_a_cache_that_is_not_redis_is_not_reported_whatever_its_location_looks_like(self):
         for backend, location in (

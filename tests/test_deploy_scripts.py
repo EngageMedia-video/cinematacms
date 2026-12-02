@@ -39,6 +39,7 @@ RESTART_SCRIPT = PROJECT_ROOT / "restart_script.sh"
 DEPLOY_README = PROJECT_ROOT / "deploy" / "README.md"
 CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
 APP_ENV_RENDERER = PROJECT_ROOT / "deploy" / "render-app-env.py"
+FAKE_SYSTEMD_RUN = PROJECT_ROOT / "tests" / "fake_systemd_run.py"
 NODE_INSTALLER = PROJECT_ROOT / "install-nodejs.sh"
 FRONTEND_ARTIFACT_TOOL = PROJECT_ROOT / "deploy" / "frontend-artifact.py"
 PATH_EXCHANGE_TOOL = PROJECT_ROOT / "deploy" / "exchange-paths.py"
@@ -54,9 +55,15 @@ GIT_ENVIRONMENT = {name: value for name, value in os.environ.items() if not name
     "GIT_COMMITTER_NAME": "Deployer",
     "GIT_COMMITTER_EMAIL": "deployer@example.org",
 }
-# The installer and the renderer read these from their environment, so the shell of a test run must not set them.
-ENVIRONMENT_WITHOUT_REDIS_SETTINGS = {
-    name: value for name, value in os.environ.items() if name not in {"REDIS_LOCATION", "CELERY_BROKER_URL"}
+# The renderer takes each of these settings from its environment over the file, so the shell of a test run, such as
+# the SECRET_KEY that CI exports, must not set them.
+SETTINGS_THAT_THE_RENDERER_READS = {
+    *runpy.run_path(str(APP_ENV_RENDERER))["DIRECT_SETTINGS"],
+    "CINEMATACMS_APP_PORTAL_NAME",
+    "CINEMATACMS_APP_FRONTEND_HOST",
+}
+ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS = {
+    name: value for name, value in os.environ.items() if name not in SETTINGS_THAT_THE_RENDERER_READS
 }
 
 
@@ -976,7 +983,7 @@ class InstallScriptTests(unittest.TestCase):
         result = self.run_installer_function(
             steps,
             env={
-                **ENVIRONMENT_WITHOUT_REDIS_SETTINGS,
+                **ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS,
                 # The installer runs these steps inside the virtual environment of the application.
                 "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
                 "FRONTEND_DOMAIN": "video.example.org",
@@ -1186,7 +1193,7 @@ class InstallScriptTests(unittest.TestCase):
         return self.run_installer_function(
             f'mkdir -p logs && create_runtime_environment "{app_env}"',
             env={
-                **ENVIRONMENT_WITHOUT_REDIS_SETTINGS,
+                **ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS,
                 # The installer runs this step inside the virtual environment of the application.
                 "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
                 "FRONTEND_DOMAIN": "video.example.org",
@@ -1229,6 +1236,19 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertIn(report, failed.stderr)
                 self.assertEqual(rerun.returncode, 0, rerun.stderr)
                 self.assertIn(f"CELERY_BROKER_URL={redis.url(2)}\n", app_env.read_text())
+
+    def test_a_new_server_gets_no_runtime_environment_while_its_broker_is_in_the_database_of_a_cache_query(self):
+        # django-redis keeps the ";" in the URL, so the cache connects to database 2, and a cache clear empties it.
+        redis = FakeRedisServer(self, {0: {}, 2: {}})
+        app_env = self.test_root / "etc" / "app.env"
+
+        result = self.create_runtime_environment(
+            app_env, REDIS_LOCATION=f"{redis.url(0)}?client_name=cache;node&db=2", CELERY_BROKER_URL=redis.url(2)
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cms.W001", result.stderr)
+        self.assertFalse(app_env.exists())
 
     def test_an_installer_run_on_an_existing_server_keeps_the_broker_of_its_runtime_environment(self):
         # The queued tasks of the server are in the database that its file names or implies.
@@ -1481,19 +1501,22 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         app_env = directory / "app.env"
         app_env.write_text(f"SECRET_KEY=test-key\n{app_env_lines}")
-        runuser = directory / "runuser"
-        runuser.write_text('#!/bin/sh\n[ "$1 $2 $3" = "-u www-data --" ] || exit 99\nshift 3\nexec "$@"\n')
-        runuser.chmod(0o755)
+        systemd_run = directory / "systemd-run"
+        systemd_run.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_SYSTEMD_RUN}" "$@"\n')
+        systemd_run.chmod(0o755)
         definitions = "".join(re.findall(r"^\w+\(\) \{\n.*?^\}\n", self.section(), re.M | re.S))
-        definitions = definitions.replace("/etc/cinematacms/app.env", str(app_env)).replace(
-            "/home/cinemata/venv/bin", f"{directory}:{Path(sys.executable).parent}"
+        definitions = (
+            definitions.replace("/etc/cinematacms/app.env", str(app_env))
+            .replace("/home/cinemata/venv/bin", str(Path(sys.executable).parent))
+            .replace("/home/cinemata/cinematacms", str(PROJECT_ROOT))
         )
         # The application opens logs/app.json.log when it starts.
         (PROJECT_ROOT / "logs").mkdir(exist_ok=True)
         result = subprocess.run(
             ["bash", "-c", f"{definitions}\n{call}"],
-            cwd=PROJECT_ROOT,
-            env={"PATH": os.environ["PATH"], "NEW_BROKER": new_broker},
+            # as_app runs the application in its checkout, wherever root's shell is.
+            cwd=directory,
+            env={"PATH": f"{directory}:{os.environ['PATH']}", "NEW_BROKER": new_broker},
             capture_output=True,
             text=True,
             check=False,
@@ -1529,6 +1552,18 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
                 counted = self.run_runbook_function("count_tasks", f"{settings}\n")
 
                 self.assertEqual(counted, sorted(f"{server.url(3)} holds {every_task} tasks" for server in expected))
+
+    def test_the_task_count_reads_app_env_as_the_services_do(self):
+        # systemd keeps the "&" in this value, where a shell would run the assignment before it in the background.
+        broker = FakeRedisServer(self, {0: {}})
+        writes = FakeRedisServer(self, {3: {"email_tasks": 1}})
+
+        counted = self.run_runbook_function(
+            "count_tasks",
+            f"CELERY_BROKER_URL={broker.url(0)}\nCELERY_BROKER_WRITE_URL={writes.url(3)}?heartbeat=5&login_method=AMQPLAIN\n",
+        )
+
+        self.assertEqual(counted, sorted([f"{broker.url(0)} holds 0 tasks", f"{writes.url(3)} holds 1 tasks"]))
 
     def test_the_key_count_reads_the_database_that_the_application_connects_to(self):
         # Kombu reads %32 as database 2.
@@ -2181,7 +2216,7 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         app_env.parent.mkdir(parents=True, exist_ok=True)
         cache = "REDIS_LOCATION=redis://127.0.0.1:6379/1\n"
         for name, broker in (("without a broker setting", ""), ("with one", "CELERY_BROKER_URL=redis://q.example/5\n")):
-            with self.subTest(name), mock.patch.dict(os.environ, ENVIRONMENT_WITHOUT_REDIS_SETTINGS, clear=True):
+            with self.subTest(name), mock.patch.dict(os.environ, ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS, clear=True):
                 app_env.write_text(cache + broker)
 
                 result = self.run_updater(

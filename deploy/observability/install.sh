@@ -377,11 +377,11 @@ follow_application_broker() {
   local remedy="set REDIS_URL in the observability environment file to the Redis database that holds the Celery queues"
   [[ -r "$app_env" ]] || fail "cannot read ${app_env} to find the Celery broker; ${remedy}"
   # The services get app.env, and the application takes each setting that it lacks from the .env of its checkout,
-  # so the application itself names the broker, as its services run. A shell of its own stops at the first line of
-  # app.env that fails; a subshell of this script would not, left of the "||".
-  REDIS_URL="$(cd "$app_dir" && env -i PATH="${app_venv}/bin:/usr/sbin:/usr/bin:/sbin:/bin" bash -c \
-    'set -ea; . "$1"; set +a; exec runuser -u www-data -- python -c "$2"' \
-    bash "$app_env" 'from cms.celery import app; print(app.conf.broker_write_url)')" \
+  # so the application itself names the broker, as its services run. systemd loads app.env, as for the services,
+  # because a shell reads some values differently, such as one with an unquoted "&".
+  REDIS_URL="$(systemd-run --quiet --collect --pipe --wait -p User=www-data -p Group=www-data \
+    -p WorkingDirectory="$app_dir" -p EnvironmentFile="$app_env" \
+    "${app_venv}/bin/python" -c 'from cms.celery import app; print(app.conf.broker_write_url)')" \
     || fail "the application in ${app_dir} cannot report its Celery broker; correct ${app_env} or ${remedy}"
   [[ "$REDIS_URL" =~ ^[^[:space:]]+$ ]] \
     || fail "the application in ${app_dir} reported no single Celery broker URL; ${remedy}"

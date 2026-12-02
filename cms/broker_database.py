@@ -11,10 +11,11 @@ backend other than the two Redis backends below are not compared.
 from __future__ import annotations
 
 import ipaddress
-import re
 from collections.abc import Callable
 from typing import NamedTuple
 
+from django.core.cache.backends.base import BaseCache
+from django.utils.module_loading import import_string
 from kombu import Connection
 from kombu.transport.redis import DEFAULT_DB, DEFAULT_PORT
 from kombu.utils.url import url_to_parts
@@ -22,7 +23,6 @@ from redis import ConnectionPool
 
 LOCAL_HOST = "127.0.0.1"
 KOMBU_REDIS_TRANSPORTS = {"redis", "rediss"}
-SEVERAL_CACHE_SERVERS = re.compile("[;,]")
 
 
 class RedisDatabase(NamedTuple):
@@ -34,6 +34,12 @@ class RedisDatabase(NamedTuple):
 REDIS_CACHE_POOL_OPTIONS: dict[str, Callable[[dict], dict]] = {
     "django_redis.cache.RedisCache": lambda options: options.get("CONNECTION_POOL_KWARGS") or {},
     "django.core.cache.backends.redis.RedisCache": lambda options: options,
+}
+# The server URLs that each backend, once built, connects to. Neither backend has a public name for the list, and
+# cms/tests/test_broker_database.py checks each against the connection that the backend opens.
+REDIS_CACHE_SERVERS: dict[str, Callable[[BaseCache], list[str]]] = {
+    "django_redis.cache.RedisCache": lambda backend: backend.client._server,
+    "django.core.cache.backends.redis.RedisCache": lambda backend: backend._servers,
 }
 
 
@@ -79,10 +85,24 @@ def cache_databases(caches: dict) -> set[RedisDatabase]:
         served_by_sentinel = "SENTINELS" in options
         if pool_options is None or served_by_sentinel:
             continue
-        location = cache.get("LOCATION") or ()
-        urls = SEVERAL_CACHE_SERVERS.split(location) if isinstance(location, str) else location
-        databases.update(cache_database(url, pool_options(options)) for url in urls)
+        databases.update(cache_database(url, pool_options(options)) for url in _cache_servers(cache))
     return databases - {None}
+
+
+def _cache_servers(cache: dict) -> list[str]:
+    """Return the server URLs of a cache as its backend splits its LOCATION, without connecting to a server.
+
+    django-redis splits a LOCATION at "," only and Django at "," and ";", so a ";" in a query is part of the URL for
+    one backend and a split for the other. The backend is built as django.core.cache.CacheHandler builds it.
+    """
+    params = dict(cache)
+    backend_path = params.pop("BACKEND")
+    location = params.pop("LOCATION", "")
+    try:
+        backend = import_string(backend_path)(location, params)
+        return list(REDIS_CACHE_SERVERS[backend_path](backend))
+    except Exception:
+        return []
 
 
 def _kombu_number(virtual_host: str | None) -> int:
