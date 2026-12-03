@@ -279,6 +279,36 @@ the `sudo` `PATH` holds an old Node.js. Remove that install before you deploy.
 The deploy runs `npm ci`, which installs from the lockfile and does not rewrite
 it, so the npm that the new Node.js bundles is enough.
 
+### Keep the Celery queues across a Redis restart
+
+Celery keeps its queues in the same Redis as Django's cache and sessions. The
+stock Ubuntu Redis saves them in snapshots only, so a Redis that stops
+uncleanly loses the messages queued since its last snapshot. The installer
+does not change this.
+
+We recommend two settings for the Redis that `CELERY_BROKER_URL` names (or
+`REDIS_LOCATION` when that is unset):
+
+- Turn on its append-only file (`appendonly yes`), so a restart keeps the
+  queued messages. Turn it on in the running Redis first
+  (`CONFIG SET appendonly yes`) and wait until `INFO persistence` shows the
+  rewrite finished, then add it to the configuration file. Redis that starts
+  with `appendonly yes` and no append-only file ignores its snapshot and
+  starts empty.
+- Keep queued messages from eviction. Use `maxmemory-policy noeviction`, or a
+  separate Redis for the broker. Under `noeviction`, Redis rejects cache and
+  session writes too once it reaches `maxmemory`. The stock Ubuntu Redis sets
+  no `maxmemory`, so it evicts nothing.
+
+### Mark lost encodes failed after a broker purge
+
+A purge of the Celery queues removes the messages of encodes that were waiting.
+Their rows stay pending and dispatched, so nothing sends them again, and they
+hold their uploader's encode slots. Follow
+[Mark lost encodes failed after a broker purge](../docs/admin-guides/fail-lost-encodes.md)
+in a maintenance window after every deliberate purge, and after Redis stops
+uncleanly. Then encode the listed media again.
+
 ## Upgrade a server from Ubuntu 22.04 to 24.04
 
 This procedure moves an existing server to Ubuntu 24.04 with

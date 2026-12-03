@@ -355,6 +355,7 @@
         "scheduled.apply_visibility_schedules",
         "scheduled.recover_stalled_chunk_groups",
         "scheduled.check_running_states",
+        "scheduled.get_list_of_popular_media",
         "other"
       ],
       "description": "Application-owned domain operations."
@@ -514,6 +515,7 @@
         "apply_visibility_schedules",
         "recover_stalled_chunk_groups",
         "check_running_states",
+        "get_list_of_popular_media",
         "cleanup_media_action_ips"
       ],
       "description": "Registered scheduled jobs."
@@ -2092,6 +2094,7 @@
           "scheduled.apply_visibility_schedules",
           "scheduled.recover_stalled_chunk_groups",
           "scheduled.check_running_states",
+          "scheduled.get_list_of_popular_media",
           "other",
           "scheduled.cleanup_media_action_ips"
         ],
@@ -2370,6 +2373,7 @@
           "apply_visibility_schedules",
           "recover_stalled_chunk_groups",
           "check_running_states",
+          "get_list_of_popular_media",
           "cleanup_media_action_ips"
         ],
         "scheduled_outcomes": [

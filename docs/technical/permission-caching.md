@@ -42,17 +42,21 @@ Cache keys are constructed with a prefix and version to prevent collisions and a
 - **Prefix**: `cinemata` (configurable via `PERMISSION_CACHE_KEY_PREFIX` in `settings.py`)
 - **Versioning**: Enabled via `django-redis` versioning support (configurable via `PERMISSION_CACHE_VERSION`)
 
-- **Elevated Access**: `{prefix}:elevated_access:{user_id}:{media_uid}`
-- **Permission Results**: `{prefix}:media_permission:{user_id}:{media_uid}[:{data_hash}]`
-- **Anonymous Users**: `user_id` is set to `'anonymous'`
+- **Elevated Access**: `{prefix}:elevated_access:{user_id}:{role_token}:{media_uid}`
+- **Permission Results**: `{prefix}:media_permission:{user_id}:{role_token}:{media_uid}[:{data_hash}]`
+- **Anonymous Users**: `anonymous` replaces `{user_id}:{role_token}`
+
+The role token has one `0` or `1` per field in `MEDIA_ACCESS_ROLE_FIELDS`
+(`is_superuser`, `is_manager`, `is_editor`, `is_curator`, in that order). A
+manager's token is `0100`.
 
 ### Examples
 
 ```
-cinemata:elevated_access:42:a1b2c3d4e5f6...
-cinemata:media_permission:42:a1b2c3d4e5f6...
+cinemata:elevated_access:42:0100:a1b2c3d4e5f6...
+cinemata:media_permission:42:0100:a1b2c3d4e5f6...
 cinemata:media_permission:anonymous:a1b2c3d4e5f6...
-cinemata:media_permission:42:a1b2c3d4e5f6...:a9b8c7d6e5f4
+cinemata:media_permission:42:0000:a1b2c3d4e5f6...:a9b8c7d6e5f4
 ```
 
 ## Cache Timeouts
@@ -73,7 +77,6 @@ Cache is automatically invalidated when media permissions change:
 1. **Media state changes** (public ↔ private ↔ restricted ↔ unlisted)
 2. **Media password changes** (for restricted content)
 3. **Comment workflow changes** (unlisted → public when comments added)
-4. **User permission changes** (when someone becomes editor/manager)
 
 ### Implementation
 
@@ -87,6 +90,16 @@ def _invalidate_permission_cache(self):
     from .cache_utils import clear_media_permission_cache
     clear_media_permission_cache(self.uid)
 ```
+
+### User role changes
+
+A role change needs no invalidation. Each authenticated key carries the role
+token of the user the request loaded, so the next request after a role change
+reads a different key and computes a fresh decision. This holds however the role
+is written: `save()`, `QuerySet.update()`, a fixture load, or raw SQL. A request
+that loaded the user before the change can still finish and cache a decision,
+but it caches it under the old token, which no request under the new role reads.
+Entries under the old token expire after their timeout.
 
 ## Manual Cache Management
 
@@ -149,11 +162,11 @@ The `files/cache_utils.py` module provides centralized cache management function
 
 #### `clear_media_permission_cache(media_uid, user_id=None)`
 - Clears permission cache for a specific media.
-- If `user_id` is specified, it attempts to clear all related entries for that user/media pair. It uses pattern deletion if available (`django-redis`), otherwise it clears only non-restricted keys.
+- If `user_id` is specified, it attempts to clear all related entries for that user/media pair under every role token. It uses pattern deletion if available (`django-redis`), otherwise it clears the non-restricted keys for each of the 16 role tokens.
 - If `user_id` is not specified, it requires pattern deletion to clear cache for all users of a media.
 
 #### `clear_user_permission_cache(user_id)`
-- Clears all permission cache entries for a specific user.
+- Clears all permission cache entries for a specific user, under every role token.
 - This function requires pattern-based deletion (`django-redis`) to be effective.
 
 #### `invalidate_all_permission_cache()`
