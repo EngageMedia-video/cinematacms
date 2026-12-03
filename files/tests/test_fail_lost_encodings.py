@@ -52,16 +52,11 @@ class FailLostEncodingsCommandTests(TestCase):
 
     def _use_broker(self, read_url, write_url=None):
         """Point the Celery app at the given broker databases, and delete the keys this test wrote there."""
-        conf = celery_app.conf
-        previous = (conf.broker_read_url, conf.broker_write_url, conf.broker_transport_options)
-
-        def restore():
-            conf.broker_read_url, conf.broker_write_url, conf.broker_transport_options = previous
-
-        self.addCleanup(restore)
-        conf.broker_read_url = read_url
-        conf.broker_write_url = write_url or read_url
-        conf.broker_transport_options = {**previous[2], "global_keyprefix": self.key_prefix}
+        self._override_celery_conf(
+            broker_read_url=read_url,
+            broker_write_url=write_url or read_url,
+            broker_transport_options={**celery_app.conf.broker_transport_options, "global_keyprefix": self.key_prefix},
+        )
         test_databases = {_broker_url(READ_BROKER_DB), _broker_url(WRITE_BROKER_DB)}
         for url in {read_url, write_url or read_url} & test_databases:
             client = Redis.from_url(url)
@@ -456,9 +451,14 @@ class FailLostEncodingsCommandTests(TestCase):
         self._assert_refuses("cannot list")
 
     def _route_tasks(self, routes):
-        previous = celery_app.conf.task_routes
-        self.addCleanup(setattr, celery_app.conf, "task_routes", previous)
-        celery_app.conf.task_routes = routes
+        self._override_celery_conf(task_routes=routes)
+
+    def _override_celery_conf(self, **settings_for_this_test):
+        # Patch the app's overrides: writing back a value read from conf would pin it, so a later test that
+        # changes CELERY_BROKER_URL would still read this test's broker.
+        patcher = patch.dict(celery_app.conf.changes, settings_for_this_test)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_refuses_while_a_lower_priority_list_holds_a_message(self, ping):
         self._leave_message("whisper_tasks", priority=6)
