@@ -31,6 +31,8 @@ SCHEDULED_JOBS = {
         ScheduledJob("apply_visibility_schedules", 60, "files", 180),
         ScheduledJob("recover_stalled_chunk_groups", 1800, "files", 5400),
         ScheduledJob("check_running_states", 600, "files", 1800),
+        # Alerts once the cached list it writes (files.tasks.POPULAR_MEDIA_CACHE_SECONDS) can have expired.
+        ScheduledJob("get_list_of_popular_media", 36000, "files", 43200),
     )
 }
 

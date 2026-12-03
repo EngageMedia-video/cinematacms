@@ -254,6 +254,7 @@ DOMAIN_OPERATIONS = frozenset(
         "scheduled.apply_visibility_schedules",
         "scheduled.recover_stalled_chunk_groups",
         "scheduled.check_running_states",
+        "scheduled.get_list_of_popular_media",
         "other",
     }
 )

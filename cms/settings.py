@@ -425,6 +425,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "update_listings_thumbnails",
         "schedule": crontab(minute="*/30"),
     },
+    # Recompute the list behind /recommended and /popular before its cache entry expires
+    "get_list_of_popular_media": {
+        "task": "get_list_of_popular_media",
+        "schedule": crontab(minute="0", hour="*/10"),
+    },
     # Clean up orphaned upload files daily at 2:00 AM
     "cleanup_orphaned_uploads": {
         "task": "cleanup_orphaned_uploads",
