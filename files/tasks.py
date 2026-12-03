@@ -1436,6 +1436,11 @@ def update_listings_thumbnails():
         # Update thumbnail
         language_code = language_code_dict.get(object.title)
         if not language_code:
+            if object.listings_thumbnail:
+                # No film can match a language without a code, so drop its old cover.
+                object.listings_thumbnail = ""
+                object.save(update_fields=["listings_thumbnail"])
+                saved += 1
             continue
         listed_media = Media.objects.listed().filter(media_language=language_code)
         media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()
@@ -1467,6 +1472,11 @@ def update_listings_thumbnails():
         # Update thumbnail
         country_code = video_countries_dict.get(object.title)
         if not country_code:
+            if object.listings_thumbnail:
+                # No film can match a country missing from the list, so drop its old cover.
+                object.listings_thumbnail = ""
+                object.save(update_fields=["listings_thumbnail"])
+                saved += 1
             continue
         listed_media = Media.objects.listed().filter(media_country=country_code)
         media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()

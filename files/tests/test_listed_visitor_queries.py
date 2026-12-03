@@ -138,6 +138,21 @@ class ListedVisitorQueryTests(TestCase):
                 listing.refresh_from_db()
                 self.assertEqual(listing.listings_thumbnail, "")
 
+    def test_unmapped_language_and_unknown_country_lose_their_stored_thumbnail(self):
+        # No Media can match a title without a language code or a known country.
+        stale = {"listings_thumbnail": "/media/thumbnails/stale.jpg"}
+        listings = [
+            MediaLanguage.objects.create(title="Language without a code", **stale),
+            MediaCountry.objects.create(title="Country not in the list", **stale),
+        ]
+
+        update_listings_thumbnails()
+
+        for listing in listings:
+            with self.subTest(type(listing).__name__):
+                listing.refresh_from_db()
+                self.assertEqual(listing.listings_thumbnail, "")
+
     def test_listing_keeps_its_thumbnail_when_an_earlier_listing_used_its_listed_film(self):
         shared = Tag.objects.create(title="shared-tag", listings_thumbnail="/media/thumbnails/kept.jpg")
         self.listed.tags.add(shared)
