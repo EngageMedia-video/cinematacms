@@ -24,17 +24,25 @@ export const UPLOAD_STATUS = Object.freeze({
 	UPLOADING: 'uploading',
 	PAUSED: 'paused',
 	AWAITING_SIGN_IN: 'awaiting-sign-in',
+	// The browser can no longer read the file; selectFileAgain continues the same upload.
+	FILE_NEEDED: 'file-needed',
 	EXPIRED: 'expired',
 	FAILED: 'failed',
 	COMPLETE: 'complete',
 });
 
 export const SIGN_IN_MESSAGE = 'Your session ended. Sign in again in another tab, then continue this upload.';
+export const FILE_NEEDED_MESSAGE = 'The browser can no longer read this file. Select it again to continue the upload.';
 export const EXPIRED_MESSAGE = 'This upload expired. Retry to send the file again.';
 export const UNKNOWN_RESULT_MESSAGE =
 	'This file may already be uploaded. Check your media, then retry only if it is missing.';
 
 const MEDIA_URL_HEADER = 'X-Media-Url';
+// The page's account, percent-encoded. A request from another signed-in account gets 401, not 404,
+// with SIGN_IN_HEADER set to SIGN_IN_OTHER_ACCOUNT.
+const ACCOUNT_HEADER = 'X-Upload-Account';
+const SIGN_IN_HEADER = 'X-Upload-Sign-In';
+const SIGN_IN_OTHER_ACCOUNT = 'other-account';
 // Set by the server on the 410 of an upload whose completion failed after it may have saved a media.
 const RESULT_HEADER = 'X-Upload-Result';
 const RESULT_UNKNOWN = 'unknown';
@@ -43,7 +51,13 @@ const PENDING_UPLOAD_PREFIX = 'cinemata-upload:';
 export const REMEMBER_UPLOAD_MS = 24 * 60 * 60 * 1000;
 const FINGERPRINT_SAMPLE_BYTES = 1024 * 1024;
 
-class SignInRequired extends Error {}
+class SignInRequired extends Error {
+	/** `otherAccount`: an account other than the page's is signed in. */
+	constructor(otherAccount = false) {
+		super('Sign-in required.');
+		this.otherAccount = otherAccount;
+	}
+}
 class UploadGone extends Error {
 	/** `resultUnknown`: the upload ended on the server and its media may already exist. */
 	constructor(resultUnknown = false) {
@@ -71,6 +85,16 @@ export async function fileFingerprint(file) {
 		offset += part.length;
 	}
 	return toHex(await subtle.digest('SHA-256', bytes));
+}
+
+// A file moved or deleted on disk keeps its File object; only reading it shows the loss.
+async function isReadable(file) {
+	try {
+		await file.slice(0, 1).arrayBuffer();
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 function browserStorage() {
@@ -139,12 +163,23 @@ export function createTusUploader({
 	retryDelays = RETRY_DELAYS_MS,
 	fetchImpl = (...args) => globalThis.fetch(...args),
 	storage = browserStorage(),
-	// Whose uploads this engine remembers; another account on the same browser has its own entries.
+	// The page's account: the uploads this engine remembers, and the account it names in ACCOUNT_HEADER.
+	// Another account on the same browser has its own entries.
 	account = globalThis.MediaCMS?.user?.username ?? '',
 	httpStack,
 }) {
 	const items = new Map();
 	let nextId = 0;
+	const accountHeaders = account ? { [ACCOUNT_HEADER]: encodeURIComponent(account) } : {};
+	const requestHeaders = (item) => ({
+		...getHeaders(),
+		...accountHeaders,
+		...(item?.uuid ? { [UPLOAD_ID_HEADER]: item.uuid } : {}),
+	});
+	const signInMessage = (cause) =>
+		cause.otherAccount
+			? `You are signed in to another account. Sign in again as ${account} in another tab, then continue this upload.`
+			: SIGN_IN_MESSAGE;
 
 	// The URL of an upload whose completion this browser has not seen. If the response to the
 	// last byte is lost and the page reloads, the server no longer lists the upload as
@@ -206,7 +241,7 @@ export function createTusUploader({
 	// server may hold fewer. A stopped upload shows the server's offset instead. A refused chunk
 	// stores nothing, so these statuses show the last offset the server reported. A paused upload
 	// is different: see reportStoredBytesAfterPause.
-	const STOPPED_STATUSES = [UPLOAD_STATUS.AWAITING_SIGN_IN, UPLOAD_STATUS.FAILED];
+	const STOPPED_STATUSES = [UPLOAD_STATUS.AWAITING_SIGN_IN, UPLOAD_STATUS.FILE_NEEDED, UPLOAD_STATUS.FAILED];
 
 	function reportStoredBytes(item) {
 		if (item.acceptedBytes != null) {
@@ -219,6 +254,11 @@ export function createTusUploader({
 		// Before the status, so a caller that derives a status from the progress ends on the real one.
 		if (STOPPED_STATUSES.includes(status)) reportStoredBytes(item);
 		notify('onStatusChange', item.id, status, message);
+	}
+
+	function fail(item, message) {
+		setStatus(item, UPLOAD_STATUS.FAILED, message);
+		notify('onError', item.id, item.file.name, message);
 	}
 
 	function refusal(file) {
@@ -253,14 +293,16 @@ export function createTusUploader({
 		try {
 			response = await fetchImpl(`${endpoint}?${query}`, {
 				credentials: 'same-origin',
-				headers: { Accept: 'application/json' },
+				headers: { Accept: 'application/json', ...accountHeaders },
 			});
 		} catch {
 			// Without an answer the file uploads from the start.
 			return null;
 		}
 		// Starting a new upload now would abandon the bytes the server holds for this file.
-		if (response.status === 401) throw new SignInRequired();
+		if (response.status === 401) {
+			throw new SignInRequired(response.headers?.get?.(SIGN_IN_HEADER) === SIGN_IN_OTHER_ACCOUNT);
+		}
 		if (!response.ok) return null;
 		try {
 			const found = (await response.json())?.uploads?.[0];
@@ -306,14 +348,15 @@ export function createTusUploader({
 			},
 			...(httpStack ? { httpStack } : {}),
 			onBeforeRequest(request) {
-				const headers = { ...getHeaders(), ...(item.uuid ? { [UPLOAD_ID_HEADER]: item.uuid } : {}) };
-				Object.entries(headers).forEach(([name, value]) => request.setHeader(name, value));
+				Object.entries(requestHeaders(item)).forEach(([name, value]) => request.setHeader(name, value));
 			},
 			onAfterResponse(request, response) {
 				const status = response.getStatus();
 				const mediaUrl = response.getHeader(MEDIA_URL_HEADER);
 				if (mediaUrl) item.mediaUrl = mediaUrl;
-				if (status === 401) throw new SignInRequired();
+				if (status === 401) {
+					throw new SignInRequired(response.getHeader(SIGN_IN_HEADER) === SIGN_IN_OTHER_ACCOUNT);
+				}
 				// A created upload holds nothing yet, and its response carries no offset.
 				if (request.getMethod() === 'POST' && status < 400) item.acceptedBytes = 0;
 				const offset = Number.parseInt(response.getHeader('Upload-Offset'), 10);
@@ -349,7 +392,7 @@ export function createTusUploader({
 			onError(error) {
 				const cause = error instanceof DetailedError ? error.causingError : null;
 				if (cause instanceof SignInRequired) {
-					setStatus(item, UPLOAD_STATUS.AWAITING_SIGN_IN, SIGN_IN_MESSAGE);
+					setStatus(item, UPLOAD_STATUS.AWAITING_SIGN_IN, signInMessage(cause));
 				} else if (cause instanceof UploadGone) {
 					setPendingUrl(item, null);
 					item.upload = null;
@@ -359,13 +402,32 @@ export function createTusUploader({
 					const unknown = item.recalled || cause.resultUnknown;
 					setStatus(item, UPLOAD_STATUS.EXPIRED, unknown ? UNKNOWN_RESULT_MESSAGE : EXPIRED_MESSAGE);
 					item.recalled = false;
+				} else if (error?.originalResponse) {
+					fail(item, serverMessage(error) || 'Upload failed.');
 				} else {
-					const message = serverMessage(error) || 'Upload failed.';
-					setStatus(item, UPLOAD_STATUS.FAILED, message);
-					notify('onError', item.id, item.file.name, message);
+					// In a browser a lost file fails its requests like a lost connection.
+					const failedWith = item.upload;
+					// Pausing and continuing during the check starts another transfer of the same Upload.
+					const failedStart = item.startToken;
+					isReadable(item.file).then((readable) => {
+						if (items.get(item.id) !== item || item.upload !== failedWith) return;
+						if (item.startToken !== failedStart || item.status !== UPLOAD_STATUS.UPLOADING) return;
+						if (readable) fail(item, 'Upload failed.');
+						else setStatus(item, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE);
+					});
 				}
 			},
 		});
+	}
+
+	/** The server's offset of the upload at `url`, or null when it does not give one. */
+	async function askStoredBytes(item, url) {
+		const request = (httpStack ?? new DefaultHttpStack()).createRequest('HEAD', url);
+		const headers = { 'Tus-Resumable': '1.0.0', ...requestHeaders(item) };
+		Object.entries(headers).forEach(([name, value]) => request.setHeader(name, value));
+		const response = await request.send();
+		const offset = Number.parseInt(response.getHeader('Upload-Offset'), 10);
+		return response.getStatus() < 400 && !Number.isNaN(offset) ? offset : null;
 	}
 
 	// How much of an interrupted chunk the server keeps depends on what sits in front of it: a
@@ -380,16 +442,8 @@ export function createTusUploader({
 			// The server stops writing the interrupted chunk once the request is gone.
 			await aborted;
 			if (upload?.url && !stale()) {
-				const request = (httpStack ?? new DefaultHttpStack()).createRequest('HEAD', upload.url);
-				const headers = {
-					'Tus-Resumable': '1.0.0',
-					...getHeaders(),
-					...(item.uuid ? { [UPLOAD_ID_HEADER]: item.uuid } : {}),
-				};
-				Object.entries(headers).forEach(([name, value]) => request.setHeader(name, value));
-				const response = await request.send();
-				const offset = Number.parseInt(response.getHeader('Upload-Offset'), 10);
-				if (response.getStatus() < 400 && !Number.isNaN(offset) && !stale()) item.acceptedBytes = offset;
+				const offset = await askStoredBytes(item, upload.url);
+				if (offset != null && !stale()) item.acceptedBytes = offset;
 			}
 		} catch {
 			// Continue asks the server again before it sends anything.
@@ -397,22 +451,25 @@ export function createTusUploader({
 		if (!stale()) reportStoredBytes(item);
 	}
 
-	async function begin(item) {
-		// Cancelling, pausing, or beginning again while the fingerprint and the lookup run makes
-		// this start stale, so a file never ends up with two transfers.
+	// Cancelling, pausing, or starting again while a start waits makes that start stale, so a file
+	// never ends up with two transfers. Returns the start's staleness check.
+	function claimStart(item) {
 		const token = {};
 		item.startToken = token;
-		const stale = () =>
+		return () =>
 			items.get(item.id) !== item || item.startToken !== token || item.status !== UPLOAD_STATUS.UPLOADING;
+	}
 
+	async function begin(item) {
+		const stale = claimStart(item);
 		item.fingerprint = item.fingerprint ?? (await fileFingerprint(item.file).catch(() => null));
 		item.pendingKey = item.pendingKey ?? (await pendingKeyOf(item).catch(() => null));
 		let unfinished;
 		try {
 			unfinished = await findUpload(item);
-		} catch {
+		} catch (cause) {
 			// The lookup needs a sign-in; Continue repeats it, so the unfinished upload is still found.
-			if (!stale()) setStatus(item, UPLOAD_STATUS.AWAITING_SIGN_IN, SIGN_IN_MESSAGE);
+			if (!stale()) setStatus(item, UPLOAD_STATUS.AWAITING_SIGN_IN, signInMessage(cause));
 			return;
 		}
 		if (stale()) return;
@@ -441,6 +498,48 @@ export function createTusUploader({
 		item.upload.start();
 	}
 
+	// An upload the server holds in full, such as one whose last response was lost, needs no more bytes.
+	async function heldInFull(item) {
+		if (!item.upload?.url) return false;
+		try {
+			return (await askStoredBytes(item, item.upload.url)) === item.file.size;
+		} catch {
+			return false;
+		}
+	}
+
+	// Without this check a lost file fails every request as a network error, and its retries with it.
+	async function restart(item) {
+		const stale = claimStart(item);
+		const needsFile = !(await isReadable(item.file)) && !(await heldInFull(item));
+		if (stale()) return;
+		if (needsFile) setStatus(item, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE);
+		else if (item.upload) item.upload.start();
+		else begin(item);
+	}
+
+	// The bytes of another file would join the stored part, so only the same file continues the upload.
+	async function continueWithFile(item, file) {
+		const stale = claimStart(item);
+		const fingerprint = await fileFingerprint(file).catch(() => null);
+		if (stale()) return;
+		if (!item.fingerprint) {
+			// Name, size and date do not show that the content is the same.
+			const message = `This browser cannot check that the selected file is ${item.file.name}. Cancel this upload, then upload the file again.`;
+			setStatus(item, UPLOAD_STATUS.FILE_NEEDED, message);
+			return;
+		}
+		if (fingerprint !== item.fingerprint) {
+			const message = `This is not the file the upload started with. Select ${item.file.name} again to continue the upload.`;
+			setStatus(item, UPLOAD_STATUS.FILE_NEEDED, message);
+			return;
+		}
+		item.file = file;
+		// A transfer keeps the File it was built with.
+		if (item.upload) item.upload = buildUpload(item, item.upload.url);
+		restart(item);
+	}
+
 	function discard(item) {
 		items.delete(item.id);
 		item.startToken = null;
@@ -454,7 +553,7 @@ export function createTusUploader({
 				retryDelays: [...retryDelays],
 				...(httpStack ? { httpStack } : {}),
 				onBeforeRequest(request) {
-					Object.entries(getHeaders()).forEach(([name, value]) => request.setHeader(name, value));
+					Object.entries(requestHeaders()).forEach(([name, value]) => request.setHeader(name, value));
 				},
 			}).catch(() => {});
 			item.resumeUrl = null;
@@ -490,8 +589,15 @@ export function createTusUploader({
 			const item = items.get(id);
 			if (![UPLOAD_STATUS.PAUSED, UPLOAD_STATUS.AWAITING_SIGN_IN].includes(item?.status)) return false;
 			setStatus(item, UPLOAD_STATUS.UPLOADING);
-			if (item.upload) item.upload.start();
-			else begin(item);
+			restart(item);
+			return true;
+		},
+		/** Continues an upload that waits for its file (FILE_NEEDED) with that file selected again. */
+		selectFileAgain(id, file) {
+			const item = items.get(id);
+			if (item?.status !== UPLOAD_STATUS.FILE_NEEDED || !file) return false;
+			setStatus(item, UPLOAD_STATUS.UPLOADING);
+			continueWithFile(item, file);
 			return true;
 		},
 		/** Starts an upload that waits after onResumeFound. */

@@ -29,8 +29,18 @@ READ_SIZE = 64 * 1024
 # upload ended without a known result: its media may exist, and sending the file again may duplicate it.
 RESULT_HEADER = "X-Upload-Result"
 RESULT_UNKNOWN = "unknown"
+# Not part of tus. The page names its account, percent-encoded, so a request made after signing in to
+# another account gets 401 with SIGN_IN_HEADER, and the browser waits instead of starting over.
+ACCOUNT_HEADER = "X-Upload-Account"
+SIGN_IN_HEADER = "X-Upload-Sign-In"
+SIGN_IN_OTHER_ACCOUNT = "other-account"
 
 SIGN_IN_MESSAGE = "Sign in again to continue this upload."
+OTHER_ACCOUNT_MESSAGE = "You are signed in to another account. Sign in to the account that started this upload."
+# Upload pages issue the CSRF cookie, and the browser reads it before every request.
+CSRF_MESSAGE = (
+    "The security token of this page is no longer valid. Open this page again in another tab, then retry the upload."
+)
 NOT_FOUND_MESSAGE = "This upload was not found. Select the file again to start a new upload."
 LOCKED_MESSAGE = "This upload is already in progress. Try again in a few seconds."
 

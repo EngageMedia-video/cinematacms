@@ -281,6 +281,19 @@ class CompletionTests(TusTestCase):
         with media.media_file.open("rb") as stored:
             self.assertEqual(stored.read(), CONTENT)
 
+    def test_signed_out_head_leaves_a_received_upload_for_its_owner_to_finish(self):
+        url = self.received_but_not_completed()
+        self.client.logout()
+
+        signed_out = self.head(url)
+        self.client.force_login(self.owner)
+        finished = self.head(url)
+
+        self.assertEqual(signed_out.status_code, 401)
+        media = Media.objects.get()
+        self.assertEqual(media.user, self.owner)
+        self.assertEqual(finished["X-Media-Url"], media.get_absolute_url())
+
     def test_upload_being_assembled_answers_locked(self):
         url = self.created_url()
         self.patch_bytes(url, 0, CONTENT)
@@ -514,7 +527,7 @@ class OwnershipTests(TusTestCase):
 
     def test_signed_out_request_passes_csrf_and_gets_401_so_the_browser_waits_for_sign_in(self):
         # In the browser CSRF runs before the view. The engine waits for a sign-in on 401 and gives
-        # up on 403, so a signed-out request that still carries its CSRF token must reach the view.
+        # up on 403, so a signed-out request gets 401 with or without its CSRF token.
         secret = "a" * 32
         client = Client(enforce_csrf_checks=True)
         csrf = {"HTTP_X_CSRFTOKEN": secret}
@@ -535,9 +548,51 @@ class OwnershipTests(TusTestCase):
         resumed = client.patch(url, CONTENT, **send, **csrf)
 
         self.assertEqual(signed_out.status_code, 401)
-        self.assertEqual(without_token.status_code, 403)
+        self.assertEqual(without_token.status_code, 401)
         self.assertEqual(resumed.status_code, 204)
         self.assertEqual(Media.objects.filter(user=self.owner).count(), 1)
+
+    def test_signed_out_request_without_a_csrf_cookie_gets_401_not_a_csrf_refusal(self):
+        # Clearing the site's cookies ends the session and removes the CSRF cookie together.
+        # The browser must still learn that signing in again helps.
+        url = self.created_url()
+        self.patch_bytes(url, 0, CONTENT[:4])
+        signed_out = Client(enforce_csrf_checks=True)
+        send = {"content_type": OFFSET_TYPE, "HTTP_UPLOAD_OFFSET": "4", **TUS}
+
+        responses = {
+            "POST": signed_out.post(
+                self.endpoint, HTTP_UPLOAD_LENGTH="10", HTTP_UPLOAD_METADATA=metadata(filename="clip.mp4"), **TUS
+            ),
+            "PATCH": signed_out.patch(url, CONTENT[4:], **send),
+            "DELETE": signed_out.delete(url, **TUS),
+        }
+
+        for method, response in responses.items():
+            with self.subTest(method=method):
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.json(), {"error": "Sign in again to continue this upload."})
+                self.assertEqual(response["Tus-Resumable"], "1.0.0")
+        self.assertEqual(self.stored_bytes(url), b"0123")
+        self.assertEqual(UploadSession.objects.count(), 1)
+
+    def test_signed_in_request_without_its_csrf_token_gets_a_csrf_message_not_a_permission_denial(self):
+        url = self.created_url()
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.owner)
+
+        response = client.patch(url, CONTENT[:4], content_type=OFFSET_TYPE, HTTP_UPLOAD_OFFSET="0", **TUS)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.json(),
+            {
+                "error": "The security token of this page is no longer valid. "
+                "Open this page again in another tab, then retry the upload."
+            },
+        )
+        self.assertEqual(response["Tus-Resumable"], "1.0.0")
+        self.assertEqual(self.stored_bytes(url), b"")
 
     def test_owner_resumes_after_signing_in_again(self):
         url = self.created_url()
@@ -560,6 +615,44 @@ class OwnershipTests(TusTestCase):
         self.assertEqual([response.status_code for response in responses], [404, 404, 404])
         self.assertEqual(self.stored_bytes(url), b"0123")
         self.assertEqual(self.session(url).status, UploadSession.Status.OPEN)
+
+    def test_page_of_one_account_asks_another_signed_in_account_to_sign_in_again(self):
+        # Signing in again in another tab may pick another account. The page names the account it
+        # belongs to, so the browser waits for that account instead of reporting the upload as gone.
+        url = self.created_url()
+        self.patch_bytes(url, 0, CONTENT[:4])
+        page = {**TUS, "HTTP_X_UPLOAD_ACCOUNT": "owner"}
+        self.client.force_login(self.other)
+
+        responses = {
+            "HEAD": self.client.head(url, **page),
+            "PATCH": self.patch_bytes(url, 4, CONTENT[4:], headers=page),
+            "GET": self.client.get(self.endpoint, LOOKUP, **page),
+            "POST": self.create(headers=page),
+        }
+
+        for method, response in responses.items():
+            with self.subTest(method=method):
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response["X-Upload-Sign-In"], "other-account")
+        self.assertEqual(
+            responses["PATCH"].json(),
+            {"error": "You are signed in to another account. Sign in to the account that started this upload."},
+        )
+        self.assertEqual(self.stored_bytes(url), b"0123")
+        self.assertEqual(UploadSession.objects.count(), 1)
+        self.client.force_login(self.owner)
+        self.assertEqual(self.patch_bytes(url, 4, CONTENT[4:], headers=page).status_code, 204)
+
+    def test_page_account_is_percent_encoded_so_any_username_fits_in_a_header(self):
+        member = User.objects.create_user(username="zoë", email="zoe@example.org")
+        member.advancedUser = True
+        member.save()
+        self.client.force_login(member)
+
+        response = self.create(headers={**TUS, "HTTP_X_UPLOAD_ACCOUNT": "zo%C3%AB"})
+
+        self.assertEqual(response.status_code, 201, response.content)
 
     def test_account_that_may_not_upload_gets_403(self):
         self.owner.advancedUser = False
