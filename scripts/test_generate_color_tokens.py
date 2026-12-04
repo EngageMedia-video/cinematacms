@@ -43,6 +43,11 @@ class GenerateColorTokensTests(unittest.TestCase):
         once = generate(document)
         self.assertEqual(build(json.dumps(document), PALETTE, once), once)
 
+    def test_reads_a_last_palette_declaration_without_a_semicolon(self):
+        document = {"semantic": {"text": {"default": color("{palette.white}")}}}
+        css = build(json.dumps(document), ":root { --cinemata-white: #fff }", CSS)
+        self.assertIn("--text: var(--cinemata-white);", css)
+
     def test_rejects_a_palette_step_that_does_not_exist(self):
         with self.assertRaisesRegex(TokenError, "no --cinemata-red-500"):
             generate({"semantic": {"bg": {"danger": color("{palette.red-500}")}}})

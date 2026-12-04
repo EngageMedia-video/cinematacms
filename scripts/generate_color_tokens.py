@@ -46,7 +46,7 @@ class Token:
 
 def read_palette(scss_text):
     """Map each `--cinemata-<step>` to its CSS value."""
-    return {step: value.strip() for step, value in re.findall(r"--cinemata-([a-z0-9-]+):([^;]+);", scss_text)}
+    return {step: value.strip() for step, value in re.findall(r"--cinemata-([a-z0-9-]+):([^;}]+)", scss_text)}
 
 
 def walk(node, path=()):
