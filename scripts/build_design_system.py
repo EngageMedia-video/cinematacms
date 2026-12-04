@@ -47,6 +47,7 @@ REPOSITORY = "EngageMedia-video/cinematacms"
 THEMES = ("dark", "light")
 CONTRAST_GROUNDS = ("bg-page", "bg-surface")
 MIN_TEXT_CONTRAST = 4.5
+MIN_LARGE_TEXT_CONTRAST = 3
 TEMPLATES = {"PageShell": "page-shell", "FilmPage": "film-page"}
 TEMPLATE_CARD_HEIGHT = 780
 COVER_CARD = "Cover"
@@ -90,18 +91,22 @@ def is_text_on_ground(name):
 
 
 def contrast_note(name, values):
-    failures = [
-        f"{ratio:.1f}:1 on {ground} ({theme})"
+    ratios = [
+        (ratio, f"{ratio:.1f}:1 on {ground} ({theme})")
         for theme in THEMES
         for ground in CONTRAST_GROUNDS
         if (ratio := contrast_ratio(values[name][theme], values[ground][theme])) < MIN_TEXT_CONTRAST
     ]
-    if not failures:
+    if not ratios:
         return ""
-    return (
-        f" Contrast below {MIN_TEXT_CONTRAST}:1: {', '.join(failures)};"
-        " use 24px+ or bold 18px+, or another token, there."
+    failures = ", ".join(label for _, label in ratios)
+    fails_large_text = min(ratio for ratio, _ in ratios) < MIN_LARGE_TEXT_CONTRAST
+    advice = (
+        f"below {MIN_LARGE_TEXT_CONTRAST}:1 even large text fails, so use another token for text there."
+        if fails_large_text
+        else "use 24px+ or bold 18px+, or another token, there."
     )
+    return f" Contrast below {MIN_TEXT_CONTRAST}:1: {failures}; {advice}"
 
 
 def color_tokens(tokens_text, palette_text, usage_notes):

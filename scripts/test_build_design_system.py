@@ -5,7 +5,7 @@ from scripts.build_design_system import ExportError, build_tokens, export_files
 from scripts.generate_color_tokens import TokenError
 
 PALETTE = (
-    "body {\n\t--cinemata-white: #FFF;\n\t--cinemata-grey-400: #9aa5b1;\n\t--cinemata-pacific-deep-900: #011c34;\n}\n"
+    "body {\n\t--cinemata-white: #FFF;\n\t--cinemata-grey-400: #9aa5b1;\n\t--cinemata-grey-500: #888888;\n\t--cinemata-pacific-deep-900: #011c34;\n}\n"
 )
 SCALES = ":root {\n\t--space-xs: 4px;\n\t--size-8: 8px;\n\t--radius-4: 4px;\n}\n"
 TEXT_STYLES = (
@@ -112,6 +112,15 @@ class TokenExportTests(unittest.TestCase):
         self.assertIn("Contrast below 4.5:1", colors["text-muted"]["usage"])
         self.assertIn("(light)", colors["text-muted"]["usage"])
         self.assertEqual(colors["text-primary"]["usage"], "Described.")
+
+    def test_text_below_large_text_contrast_is_not_advised_for_large_text(self):
+        document = semantic()
+        document["semantic"]["text"]["subtle"] = {"default": color("{palette.grey-500}", "{palette.white}")}
+        colors = by_name(tokens_for(document))
+
+        self.assertIn("use 24px+ or bold 18px+", colors["text-subtle"]["usage"])
+        self.assertNotIn("24px+", colors["text-muted"]["usage"])
+        self.assertIn("below 3:1 even large text fails", colors["text-muted"]["usage"])
 
     def test_unknown_palette_step_fails(self):
         document = semantic(ring={"focus": color("{palette.nope-100}", "{palette.white}")})

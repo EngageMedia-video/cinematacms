@@ -8,7 +8,7 @@ Everything here is generated from the cinematacms repository by `make design-sys
 
 A design for a page that already exists starts from that page as it renders today, and changes only the part the work is about. Reviewers rejected a first set of Screening Room boards drawn from tokens alone because the header, sidebar and layout were invented. So:
 
-1. **Page mockups start from a template.** `templates/page-shell.html` is the real Cinemata page with its content area emptied: replace the element marked `data-cm-slot` with the new content. `templates/film-page.html` is the real film page: add the new part to it. Both are 1440×1024, dark, self-contained (see the PageShell and FilmPage cards).
+1. **Page mockups start from a template**, when the export has the PageShell and FilmPage cards (they come from an optional snapshot; without them, ask for one to be taken with `scripts/snapshot_design_templates.py`). `templates/page-shell.html` is the real Cinemata page with its content area emptied: replace the element marked `data-cm-slot` with the new content. `templates/film-page.html` is the real film page: add the new part to it. Both are 1440×1024, dark, self-contained (see the PageShell and FilmPage cards).
 2. **New UI inside the template uses this system:** the semantic colour tokens, the text-style classes, and the components in `window.Cinemata`.
 3. **Don't redraw what the template already has.** No new header, no new sidebar, no new logo, no different page background.
 4. **For a phone layout,** keep the same tokens and components at 390 px wide.
@@ -38,7 +38,7 @@ Use the **semantic tokens**; their names are the site's own CSS variables (`--bg
 
 Notes:
 - Names follow the code, and the code's names cross over: `bg-secondary` is orange and `bg-primary` is blue. The Button variant `primary` uses the orange one.
-- The orange text tokens (`text-accent`, `text-secondary`) are below 4.5:1 on the light page. This is a known, accepted gap until the post-Figma redesign; their usage notes give the ratios. In light mode keep orange text large or bold.
+- The orange text tokens (`text-accent`, `text-secondary`) fail contrast in light mode, below 3:1 on the light page, so even large or bold orange text fails there. This is a known, accepted gap until the post-Figma redesign; their usage notes give the ratios. In light mode use another text token for words a reader needs and keep orange text for decoration.
 - `bg-surface-inverse` is white in dark mode.
 
 ## Type
