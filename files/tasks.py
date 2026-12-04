@@ -60,6 +60,7 @@ from .models import (
     Tag,
     Topic,
     TranscriptionRequest,
+    _retire_superseded_encodings,
     chunk_finalisation_cache,
     chunk_finalize_lock_key,
     chunk_groups_awaiting_merge,
@@ -400,7 +401,11 @@ def encode_media(
             try:
                 encoding = Encoding.objects.get(id=encoding_id)
                 encoding.status = "running"
-                Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id).delete()
+                replaced = Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id)
+                if profile.extension != "gif":
+                    # Keep the playable rendition until this encode succeeds, so the media stays Listed meanwhile.
+                    replaced = replaced.exclude(status="success")
+                replaced.delete()
             except Encoding.DoesNotExist:
                 encoding = Encoding(media=media, profile=profile, status="running")
 
@@ -626,6 +631,9 @@ def encode_media(
             logger.warning(
                 f"Failed to save final encoding state for encoding {encoding.id}: {e}. Media may have been deleted."
             )
+        else:
+            if success and not chunk:
+                _retire_superseded_encodings(encoding)
 
         record_encoding_outcome(success)
         return success
@@ -1355,16 +1363,17 @@ def update_listings_thumbnails():
     saved = 0
     qs = Category.objects.filter().order_by("-media_count")
     for object in qs:
-        media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(category=object, state="public", is_reviewed=True)
-            .order_by("-views")
-            .first()
-        )
+        listed_media = Media.objects.listed().filter(category=object)
+        media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()
         if media:
             object.listings_thumbnail = media.thumbnail_url
             object.save(update_fields=["listings_thumbnail"])
             used_media.append(media.friendly_token)
+            saved += 1
+        elif object.listings_thumbnail and not listed_media.exists():
+            # No Listed film is left, so drop a cover that could show a film visitors cannot open.
+            object.listings_thumbnail = ""
+            object.save(update_fields=["listings_thumbnail"])
             saved += 1
     logger.info(f"updated {saved} categories")
     total_changed += saved
@@ -1374,16 +1383,17 @@ def update_listings_thumbnails():
     saved = 0
     qs = Tag.objects.filter().order_by("-media_count")
     for object in qs:
-        media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(tags=object, state="public", is_reviewed=True)
-            .order_by("-views")
-            .first()
-        )
+        listed_media = Media.objects.listed().filter(tags=object)
+        media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()
         if media:
             object.listings_thumbnail = media.thumbnail_url
             object.save(update_fields=["listings_thumbnail"])
             used_media.append(media.friendly_token)
+            saved += 1
+        elif object.listings_thumbnail and not listed_media.exists():
+            # No Listed film is left, so drop a cover that could show a film visitors cannot open.
+            object.listings_thumbnail = ""
+            object.save(update_fields=["listings_thumbnail"])
             saved += 1
     logger.info(f"updated {saved} tags")
     total_changed += saved
@@ -1393,16 +1403,17 @@ def update_listings_thumbnails():
     saved = 0
     qs = Topic.objects.filter().order_by("title")
     for object in qs:
-        media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(topics=object, state="public", is_reviewed=True)
-            .order_by("-views")
-            .first()
-        )
+        listed_media = Media.objects.listed().filter(topics=object)
+        media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()
         if media:
             object.listings_thumbnail = media.thumbnail_url
             object.save(update_fields=["listings_thumbnail"])
             used_media.append(media.friendly_token)
+            saved += 1
+        elif object.listings_thumbnail and not listed_media.exists():
+            # No Listed film is left, so drop a cover that could show a film visitors cannot open.
+            object.listings_thumbnail = ""
+            object.save(update_fields=["listings_thumbnail"])
             saved += 1
     logger.info(f"updated {saved} topics")
     total_changed += saved
@@ -1425,17 +1436,23 @@ def update_listings_thumbnails():
         # Update thumbnail
         language_code = language_code_dict.get(object.title)
         if not language_code:
+            if object.listings_thumbnail:
+                # No film can match a language without a code, so drop its old cover.
+                object.listings_thumbnail = ""
+                object.save(update_fields=["listings_thumbnail"])
+                saved += 1
             continue
-        media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(media_language=language_code, state="public", is_reviewed=True)
-            .order_by("-views")
-            .first()
-        )
+        listed_media = Media.objects.listed().filter(media_language=language_code)
+        media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()
         if media:
             object.listings_thumbnail = media.thumbnail_url
             object.save(update_fields=["listings_thumbnail"])
             used_media.append(media.friendly_token)
+            saved += 1
+        elif object.listings_thumbnail and not listed_media.exists():
+            # No Listed film is left, so drop a cover that could show a film visitors cannot open.
+            object.listings_thumbnail = ""
+            object.save(update_fields=["listings_thumbnail"])
             saved += 1
     logger.info(f"updated {saved} language thumbnails and {updated_counts} language counts")
     total_changed += saved + updated_counts
@@ -1455,17 +1472,23 @@ def update_listings_thumbnails():
         # Update thumbnail
         country_code = video_countries_dict.get(object.title)
         if not country_code:
+            if object.listings_thumbnail:
+                # No film can match a country missing from the list, so drop its old cover.
+                object.listings_thumbnail = ""
+                object.save(update_fields=["listings_thumbnail"])
+                saved += 1
             continue
-        media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(media_country=country_code, state="public", is_reviewed=True)
-            .order_by("-views")
-            .first()
-        )
+        listed_media = Media.objects.listed().filter(media_country=country_code)
+        media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()
         if media:
             object.listings_thumbnail = media.thumbnail_url
             object.save(update_fields=["listings_thumbnail"])
             used_media.append(media.friendly_token)
+            saved += 1
+        elif object.listings_thumbnail and not listed_media.exists():
+            # No Listed film is left, so drop a cover that could show a film visitors cannot open.
+            object.listings_thumbnail = ""
+            object.save(update_fields=["listings_thumbnail"])
             saved += 1
     logger.info(f"updated {saved} country thumbnails and {updated_counts} country counts")
     total_changed += saved + updated_counts

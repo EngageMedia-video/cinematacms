@@ -1630,8 +1630,8 @@ class MediaList(APIView):
                     # Owners, managers, curators, and superusers see ALL videos (including private, unlisted, restricted)
                     basic_query = Q(user=user)
                 else:
-                    # Everyone else sees only public, reviewed videos
-                    basic_query = Q(state="public", is_reviewed=True, user=user)
+                    # Everyone else sees only the user's Listed media
+                    basic_query = Q(listed_q(), user=user)
             else:
                 basic_query = listed_q()
 
@@ -2250,7 +2250,7 @@ class MediaSearch(APIView):
             ret = {}
             return Response(ret, status=status.HTTP_200_OK)
 
-        media = Media.objects.filter(state="public", is_reviewed=True)
+        media = Media.objects.listed()
 
         exact_query = None
         if query:
@@ -3093,7 +3093,7 @@ class MediaLanguageList(APIView):
 class MediaCountryList(APIView):
     def get(self, request, format=None):
         country_counts = dict(
-            Media.objects.filter(state="public", is_reviewed=True)
+            Media.objects.listed()
             .exclude(media_country__isnull=True)
             .exclude(media_country="")
             .values("media_country")
