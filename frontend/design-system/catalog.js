@@ -22,8 +22,11 @@ export const catalog = [
 	{ name: 'Switch', story: 'Switch/Switch.stories.jsx', group: 'Inputs', height: 420 },
 	{ name: 'TabView', story: 'TabView/TabView.stories.jsx', group: 'Inputs', height: 640 },
 	{ name: 'MediaDropzone', story: 'MediaDropzone/MediaDropzone.stories.jsx', group: 'Inputs', height: 640 },
+	{ name: 'YearChooserField', story: 'YearChooserField/YearChooserField.stories.jsx', group: 'Inputs', height: 1100 },
+	{ name: 'UploadMedia', story: 'UploadMedia/UploadMedia.stories.jsx', group: 'Inputs', height: 2500 },
 
 	{ name: 'Text', story: 'Text/Text.stories.jsx', group: 'Typography', height: 900 },
+	{ name: 'LinkifiedText', story: 'LinkifiedText/LinkifiedText.stories.jsx', group: 'Typography', height: 320 },
 
 	{ name: 'Avatar', story: 'Avatar/Avatar.stories.jsx', group: 'Display', height: 480 },
 	{ name: 'Badge', story: 'Badge/Badge.stories.jsx', group: 'Display', height: 260 },
@@ -37,6 +40,7 @@ export const catalog = [
 	{ name: 'SquareImage', story: 'SquareImage/SquareImage.stories.jsx', group: 'Display', height: 520 },
 	{ name: 'Statistic', story: 'Statistic/Statistic.stories.jsx', group: 'Display', height: 420 },
 	{ name: 'TextAlert', story: 'TextAlert/TextAlert.stories.jsx', group: 'Display', height: 200 },
+	{ name: 'UserRoleBadge', story: 'UserRoleBadge/UserRoleBadge.stories.jsx', group: 'Display', height: 260 },
 
 	{ name: 'Breadcrumbs', story: 'Breadcrumbs/Breadcrumbs.stories.jsx', group: 'Navigation', height: 160 },
 	{ name: 'Pagination', story: 'Pagination/Pagination.stories.jsx', group: 'Navigation', height: 260 },
@@ -56,6 +60,33 @@ export const catalog = [
 		group: 'Overlays',
 		height: 420,
 		stories: ['OpenPreview'],
+	},
+	{
+		name: 'UnsavedChangesDialog',
+		story: 'UnsavedChangesDialog/UnsavedChangesDialog.stories.jsx',
+		group: 'Overlays',
+		height: 420,
+		stories: ['OpenPreview'],
+	},
+	{
+		name: 'ResumeUploadDialog',
+		story: 'ResumeUploadDialog/ResumeUploadDialog.stories.jsx',
+		group: 'Overlays',
+		height: 420,
+		stories: ['OpenPreview'],
+	},
+	{
+		name: 'PasswordDialog',
+		story: 'PasswordDialog/PasswordDialog.stories.jsx',
+		group: 'Overlays',
+		height: 520,
+		stories: ['OpenPreview'],
+	},
+	{
+		name: 'RestrictedMediaGate',
+		story: 'RestrictedMediaGate/RestrictedMediaGate.stories.jsx',
+		group: 'Overlays',
+		height: 520,
 	},
 	{ name: 'Popup', story: 'Popup/Popup.stories.jsx', group: 'Overlays', height: 480 },
 	{ name: 'Tooltip', story: 'Tooltip/Tooltip.stories.jsx', group: 'Overlays', height: 360 },
