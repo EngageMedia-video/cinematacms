@@ -30,15 +30,9 @@ def _preference_allows(spec: dict | None) -> bool:
     if not spec:
         return True
     if spec.get("kind") == "notification":
-        from notifications.models import Notification, NotificationChannel
-        from notifications.services import NotificationService
+        from notifications.channels import email_allowed
 
-        notification = Notification.objects.select_related("recipient").filter(pk=spec.get("id")).first()
-        return bool(
-            notification
-            and NotificationService._get_channel(notification.recipient, notification.notification_type)
-            == NotificationChannel.EMAIL
-        )
+        return email_allowed(spec.get("id"))
     return True
 
 

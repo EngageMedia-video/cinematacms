@@ -1,21 +1,12 @@
 from django.conf import settings
 from django.db import models
 
+from . import catalog  # noqa: F401  (defines every type before the choices are built)
+from .registry import all_specs, get_spec
 
-class NotificationType(models.TextChoices):
-    COMMENT = "comment", "New comment on your media"
-    REPLY = "reply", "Reply to your comment"
-    LIKE = "like", "Someone liked your media"
-    FOLLOW = "follow", "Someone followed you"
-    MENTION = "mention", "You were mentioned in a comment"
-    NEW_MEDIA = "new_media", "New upload from someone you follow"
-    ADDED_TO_PLAYLIST = "added_to_playlist", "Your media was added to a playlist"
-
-
-class NotificationChannel(models.TextChoices):
-    IN_APP = "in_app", "In-App Only"
-    EMAIL = "email", "In-App + Email"
-    NONE = "none", "Disabled"
+NotificationType = models.TextChoices(
+    "NotificationType", [(spec.key.upper(), (spec.key, spec.label)) for spec in all_specs()]
+)
 
 
 class Notification(models.Model):
@@ -41,6 +32,8 @@ class Notification(models.Model):
     action_url = models.CharField(max_length=500, blank=True)
     is_read = models.BooleanField(default=False, db_index=True)
     metadata = models.JSONField(default=dict, blank=True)
+    # The domain fact this notification is about, such as ``comment:42``. Rows from before #1148 have none.
+    source_key = models.CharField(max_length=200, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     read_at = models.DateTimeField(null=True, blank=True)
 
@@ -60,6 +53,14 @@ class Notification(models.Model):
                 name="notif_dedup_check",
             ),
         ]
+        constraints = [
+            # Makes notify() idempotent: a handler that runs twice for one event creates each notification once.
+            models.UniqueConstraint(
+                fields=["recipient", "notification_type", "source_key"],
+                condition=models.Q(source_key__isnull=False),
+                name="notif_unique_source",
+            ),
+        ]
 
     def __str__(self):
         return f"[{self.notification_type}] {self.message} → {self.recipient.username}"
@@ -77,55 +78,18 @@ class NotificationPreference(models.Model):
         on_delete=models.CASCADE,
         related_name="notification_preferences",
     )
-    on_comment = models.CharField(
-        max_length=10,
-        choices=NotificationChannel,
-        default=NotificationChannel.EMAIL,
-    )
-    on_reply = models.CharField(
-        max_length=10,
-        choices=NotificationChannel,
-        default=NotificationChannel.EMAIL,
-    )
-    on_like = models.CharField(
-        max_length=10,
-        choices=NotificationChannel,
-        default=NotificationChannel.IN_APP,
-    )
-    on_follow = models.CharField(
-        max_length=10,
-        choices=NotificationChannel,
-        default=NotificationChannel.EMAIL,
-    )
-    on_mention = models.CharField(
-        max_length=10,
-        choices=NotificationChannel,
-        default=NotificationChannel.EMAIL,
-    )
-    on_new_media_from_following = models.CharField(
-        max_length=10,
-        choices=NotificationChannel,
-        default=NotificationChannel.IN_APP,
-    )
-    on_added_to_playlist = models.CharField(
-        max_length=10,
-        choices=NotificationChannel,
-        default=NotificationChannel.IN_APP,
-    )
+    # The user's overrides, per type: a list of Delivery channels, such as {"comment": ["in_app", "email"]}.
+    # An empty list means off. A type that is missing follows its registry default.
+    channels_by_type = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return f"NotificationPreference for {self.user.username}"
 
-    def get_channel_for_type(self, notification_type):
-        channel_map = {
-            NotificationType.COMMENT: self.on_comment,
-            NotificationType.REPLY: self.on_reply,
-            NotificationType.LIKE: self.on_like,
-            NotificationType.FOLLOW: self.on_follow,
-            NotificationType.MENTION: self.on_mention,
-            NotificationType.NEW_MEDIA: self.on_new_media_from_following,
-            NotificationType.ADDED_TO_PLAYLIST: self.on_added_to_playlist,
-        }
-        return channel_map.get(notification_type, NotificationChannel.IN_APP)
+    def channels_for(self, notification_type) -> tuple[str, ...]:
+        return get_spec(notification_type).resolve_channels(self.channels_by_type.get(notification_type))
+
+    def set_channels(self, notification_type, channels) -> None:
+        get_spec(notification_type)
+        self.channels_by_type = {**self.channels_by_type, notification_type: list(channels)}
