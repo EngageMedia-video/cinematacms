@@ -19,8 +19,8 @@ const FIELD_LABELS = {
 	logo: 'Profile photo or logo',
 };
 
+// Comment notifications live on the notification preferences page, so the profile keeps only privacy settings.
 const SETTINGS = [
-	['notification_on_comments', 'Comment notifications', 'Email me when someone comments on my media.'],
 	['allow_contact', 'Contact form', 'Show a contact form on my public profile.'],
 	['allow_mentions', 'Mentions', 'Let other members @mention me in comments.'],
 	['disable_activity_logging', 'Pause activity history', 'Views, likes and watch history are not recorded.'],
@@ -287,7 +287,7 @@ function EditProfileForm({ config }) {
 					) : null}
 				</FieldGroup>
 
-				<FieldGroup title="Notifications and privacy">
+				<FieldGroup title="Privacy">
 					<div className="flex flex-col gap-5">
 						{SETTINGS.map(([name, title, description]) => (
 							<SettingCheckbox

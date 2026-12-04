@@ -158,6 +158,16 @@ class EditProfileBackgroundSaveTests(EditProfilePageTestCase):
             ["https://www.instagram.com/: Link to your Instagram profile, not the Instagram home page."],
         )
 
+    def test_a_background_save_leaves_comment_notifications_to_the_preferences_page(self):
+        # The v2 page has no comment-notification checkbox, so a save must not switch it off.
+        User.objects.filter(pk=self.user.pk).update(notification_on_comments=True)
+
+        response = self.save()
+
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.notification_on_comments)
+
     def test_a_form_post_with_errors_shows_them_on_the_v1_form_while_the_flag_is_on(self):
         # A v1 form opened before the flag changed still posts without fetch.
         self.turn_on_v2()

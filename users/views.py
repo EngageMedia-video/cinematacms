@@ -623,6 +623,9 @@ def edit_user(request, username):
         form = UserForm(request.user, request.POST, request.FILES, instance=user)
         # The v2 page saves in the background and shows the result itself.
         in_background = request.headers.get("x-requested-with") == "XMLHttpRequest"
+        if in_background:
+            # The notification preferences page owns comment notifications, so the v2 page has no checkbox for them.
+            form.fields.pop("notification_on_comments")
         if form.is_valid():
             user = form.save(commit=False)
             user.save()
@@ -648,7 +651,7 @@ def edit_user(request, username):
 
 
 ROLE_FIELDS = ("advancedUser", "is_curator", "is_editor", "is_manager")
-PROFILE_SETTINGS = ("notification_on_comments", "allow_contact", "allow_mentions", "disable_activity_logging")
+PROFILE_SETTINGS = ("allow_contact", "allow_mentions", "disable_activity_logging")
 
 
 def _edit_profile_page_config(user, form):

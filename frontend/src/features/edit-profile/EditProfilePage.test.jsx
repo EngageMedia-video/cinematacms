@@ -29,7 +29,6 @@ function pageConfig(overrides = {}) {
 			email: 'rivers@example.org',
 			location_country: 'KH',
 			home_page: '',
-			notification_on_comments: true,
 			allow_contact: true,
 			allow_mentions: true,
 			disable_activity_logging: false,
@@ -72,7 +71,7 @@ describe('EditProfilePage', () => {
 	it('groups the settings into the cards of the design', () => {
 		render(<EditProfilePage config={pageConfig()} />);
 
-		for (const title of ['Profile', 'Contact and location', 'Links', 'Notifications and privacy', 'Password']) {
+		for (const title of ['Profile', 'Contact and location', 'Links', 'Privacy', 'Password']) {
 			expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
 		}
 		expect(screen.queryByRole('heading', { name: 'Roles' })).toBeNull();
@@ -81,6 +80,14 @@ describe('EditProfilePage', () => {
 			'/accounts/password/change/'
 		);
 		expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', '/user/rivers/');
+	});
+
+	it('leaves comment notifications to the notification preferences page', () => {
+		render(<EditProfilePage config={pageConfig()} />);
+
+		expect(screen.queryByRole('checkbox', { name: /Comment notifications/ })).toBeNull();
+		expect(screen.getByRole('checkbox', { name: /Mentions/ })).toBeChecked();
+		expect(screen.getByRole('checkbox', { name: /Contact form/ })).toBeChecked();
 	});
 
 	it('shows the roles to an administrator', () => {
@@ -151,6 +158,7 @@ describe('EditProfilePage', () => {
 		expect(request.body.get('social_media_links')).toBe('https://www.instagram.com/rivers.sample/');
 		expect(request.body.get('allow_contact')).toBe('on');
 		expect(request.body.get('disable_activity_logging')).toBeNull();
+		expect(request.body.has('notification_on_comments')).toBe(false);
 		expect(window.CinemataAnalytics.trackEvents).toHaveBeenCalledWith([{ name: 'profile_update' }]);
 	});
 

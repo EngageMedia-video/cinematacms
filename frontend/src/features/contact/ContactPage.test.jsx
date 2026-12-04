@@ -23,11 +23,13 @@ describe('ContactPage', () => {
 		document.head.querySelectorAll('script[data-recaptcha-api]').forEach((script) => script.remove());
 	});
 
-	it('asks a visitor for an email address and points password trouble to the curators', () => {
+	it('asks a visitor for a name, an email and a message, and names the curators address', () => {
 		render(<ContactPage config={SIGNED_OUT} />);
 
-		expect(screen.getByRole('textbox', { name: 'Your name (optional)' })).toBeInTheDocument();
-		expect(screen.getByRole('textbox', { name: 'Your email' })).toBeInTheDocument();
+		expect(screen.getByRole('heading', { name: 'Contact Us' })).toBeInTheDocument();
+		expect(screen.getByText(/Send a message to the Cinemata team\. Or write to us at/)).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Name' })).toBeRequired();
+		expect(screen.getByRole('textbox', { name: 'Email' })).toBeRequired();
 		expect(screen.getByRole('textbox', { name: 'Message' })).toBeInTheDocument();
 		expect(screen.getByRole('link', { name: 'curators@cinemata.org' })).toHaveAttribute(
 			'href',
@@ -38,9 +40,10 @@ describe('ContactPage', () => {
 	it('shows a member which account the message comes from', () => {
 		render(<ContactPage config={SIGNED_IN} />);
 
-		expect(screen.queryByRole('textbox', { name: 'Your email' })).toBeNull();
+		expect(screen.queryByRole('textbox', { name: 'Email' })).toBeNull();
+		expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
 		expect(screen.getByText(/^Sending as/)).toHaveTextContent(
-			'Sending as Rivers Collective (rivers@example.org). We reply to this address.'
+			'Sending as Rivers Collective (rivers@example.org). We will respond to this address.'
 		);
 	});
 
@@ -50,11 +53,12 @@ describe('ContactPage', () => {
 		const user = userEvent.setup();
 		render(<ContactPage config={SIGNED_OUT} />);
 
-		await user.click(screen.getByRole('button', { name: 'Send message' }));
+		await user.click(screen.getByRole('button', { name: 'Submit' }));
 
 		const alert = screen.getByRole('alert');
 		expect(alert).toHaveTextContent('Your message wasn’t sent. Fix these and try again:');
-		expect(alert).toHaveTextContent('Your email: Enter an email address, such as name@example.org.');
+		expect(alert).toHaveTextContent('Name: Enter your name.');
+		expect(alert).toHaveTextContent('Email: Enter an email address, such as name@example.org.');
 		expect(alert).toHaveTextContent('Message: Write a message.');
 		expect(fetch).not.toHaveBeenCalled();
 	});
@@ -69,9 +73,10 @@ describe('ContactPage', () => {
 		const user = userEvent.setup();
 		render(<ContactPage config={SIGNED_OUT} />);
 
-		await user.type(screen.getByRole('textbox', { name: 'Your email' }), 'dara@example.org');
+		await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Dara');
+		await user.type(screen.getByRole('textbox', { name: 'Email' }), 'dara@example.org');
 		await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello Cinemata');
-		await user.click(screen.getByRole('button', { name: 'Send message' }));
+		await user.click(screen.getByRole('button', { name: 'Submit' }));
 
 		expect(await screen.findByRole('heading', { name: 'Message sent' })).toBeInTheDocument();
 		expect(screen.getByText(/Thanks for contacting us/)).toHaveTextContent(
@@ -80,6 +85,7 @@ describe('ContactPage', () => {
 		const [url, request] = fetch.mock.calls[0];
 		expect(url).toBe('/contact');
 		expect(request.headers['X-Requested-With']).toBe('XMLHttpRequest');
+		expect(request.body.get('name')).toBe('Dara');
 		expect(request.body.get('from_email')).toBe('dara@example.org');
 		expect(request.body.get('message')).toBe('Hello Cinemata');
 		expect(window.CinemataAnalytics.trackEvents).toHaveBeenCalledWith([{ name: 'contact_form_accepted' }]);
@@ -87,7 +93,7 @@ describe('ContactPage', () => {
 		await user.click(screen.getByRole('button', { name: 'Send another message' }));
 
 		expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
-		expect(screen.getByRole('textbox', { name: 'Your email' })).toHaveValue('dara@example.org');
+		expect(screen.getByRole('textbox', { name: 'Email' })).toHaveValue('dara@example.org');
 	});
 
 	it('locks the message while it is sending', async () => {
@@ -99,7 +105,7 @@ describe('ContactPage', () => {
 		render(<ContactPage config={SIGNED_IN} />);
 
 		await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello Cinemata');
-		await user.click(screen.getByRole('button', { name: 'Send message' }));
+		await user.click(screen.getByRole('button', { name: 'Submit' }));
 
 		expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled();
 	});
@@ -107,11 +113,11 @@ describe('ContactPage', () => {
 	it('keeps sending off until reCAPTCHA is ready', async () => {
 		render(<ContactPage config={{ ...SIGNED_IN, recaptchaSiteKey: 'sample-site-key' }} />);
 
-		expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
 		window.grecaptcha = { render: vi.fn(() => 3), getResponse: vi.fn(), reset: vi.fn() };
 		act(() => window.cmsRecaptchaApiReady());
 
-		await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled());
 		expect(window.grecaptcha.render).toHaveBeenCalledWith(expect.any(HTMLElement), { sitekey: 'sample-site-key' });
 	});
 
@@ -127,7 +133,7 @@ describe('ContactPage', () => {
 		const scripts = document.head.querySelectorAll('script[data-recaptcha-api]');
 		expect(scripts).toHaveLength(1);
 		expect(scripts[0]).not.toBe(failed);
-		expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
 	});
 
 	it('lists the errors the server returns', async () => {
@@ -139,9 +145,9 @@ describe('ContactPage', () => {
 		render(<ContactPage config={SIGNED_IN} />);
 
 		await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello Cinemata');
-		await user.click(screen.getByRole('button', { name: 'Send message' }));
+		await user.click(screen.getByRole('button', { name: 'Submit' }));
 
-		expect(await screen.findByRole('alert')).toHaveTextContent('Your email: Enter a valid email address.');
+		expect(await screen.findByRole('alert')).toHaveTextContent('Email: Enter a valid email address.');
 	});
 
 	it('sends the reCAPTCHA answer when the site uses reCAPTCHA', async () => {
@@ -157,7 +163,7 @@ describe('ContactPage', () => {
 		render(<ContactPage config={{ ...SIGNED_IN, recaptchaSiteKey: 'sample-site-key' }} />);
 
 		await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello Cinemata');
-		await user.click(screen.getByRole('button', { name: 'Send message' }));
+		await user.click(screen.getByRole('button', { name: 'Submit' }));
 
 		await screen.findByRole('heading', { name: 'Message sent' });
 		expect(window.grecaptcha.render).toHaveBeenCalledWith(expect.any(HTMLElement), { sitekey: 'sample-site-key' });
