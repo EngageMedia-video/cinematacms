@@ -66,6 +66,7 @@ from .helpers import (
     produce_ffmpeg_commands,
     rm_file,
 )
+from .media_operations import review, set_encoding_status
 from .methods import (
     can_manage_film_impact,
     can_manage_uploads,
@@ -1294,7 +1295,6 @@ def edit_media(request):
                     try:
                         with transaction.atomic():
                             # Reset encoding-related fields and save the new media_file
-                            media.encoding_status = "pending"
                             media.hls_file = ""
                             media.preview_file_path = ""
                             # Bump edit_date to invalidate caches/CDNs
@@ -1302,12 +1302,12 @@ def edit_media(request):
                             media.save(
                                 update_fields=[
                                     "media_file",  # Save the new media file
-                                    "encoding_status",
                                     "hls_file",
                                     "preview_file_path",
                                     "edit_date",
                                 ]
                             )
+                            set_encoding_status(media, "pending")
 
                             # Now trigger re-encoding
                             from files import tasks
@@ -1814,11 +1814,7 @@ class MediaDetail(APIView):
             media.encode(profiles=valid_profiles)
             return Response({"detail": "media will be encoded"}, status=status.HTTP_201_CREATED)
         elif action == "review":
-            if result:
-                media.is_reviewed = True
-            elif not result:
-                media.is_reviewed = False
-            media.save(update_fields=["is_reviewed"])
+            review(media, bool(result), request.user)
             return Response({"detail": "media reviewed set"}, status=status.HTTP_201_CREATED)
         return Response(
             {"detail": "not valid action or no action specified"},

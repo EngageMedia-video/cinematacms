@@ -11,6 +11,7 @@ from tinymce.widgets import TinyMCE
 from users.models import User
 from users.validators import validate_internal_html
 
+from .media_operations import LISTING_FIELDS, change_visibility, review, set_encoding_status
 from .models import (
     Category,
     Comment,
@@ -47,8 +48,24 @@ class CommentAdmin(admin.ModelAdmin):
     readonly_fields = ("user", "media", "parent")
 
 
+class MediaAdminForm(forms.ModelForm):
+    # Declared here and listed in MediaAdmin.exclude, so the form shows them but never
+    # writes them to the instance: MediaAdmin.save_model changes them through
+    # files.media_operations.
+    state = Media._meta.get_field("state").formfield()
+    is_reviewed = Media._meta.get_field("is_reviewed").formfield()
+    encoding_status = Media._meta.get_field("encoding_status").formfield()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name in LISTING_FIELDS:
+            self.initial.setdefault(name, getattr(self.instance, name))
+
+
 @admin.register(Media)
 class MediaAdmin(admin.ModelAdmin):
+    form = MediaAdminForm
+    exclude = LISTING_FIELDS
     search_fields = ["title"]
     list_display = [
         "title",
@@ -105,6 +122,17 @@ class MediaAdmin(admin.ModelAdmin):
         form = super(MediaAdmin, self).get_form(request, obj, **kwargs)
         form.base_fields["user"].queryset = User.objects.filter().order_by("username")
         return form
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        # Adding a media keeps the owner's default Visibility, as Media.save() always
+        # gave it, and the encoding status media_init gave it unless the editor chose one.
+        if change and "state" in form.changed_data:
+            change_visibility(obj, form.cleaned_data["state"], request.user)
+        if "is_reviewed" in form.changed_data:
+            review(obj, form.cleaned_data["is_reviewed"], request.user)
+        if "encoding_status" in form.changed_data:
+            set_encoding_status(obj, form.cleaned_data["encoding_status"])
 
 
 @admin.register(Encoding)

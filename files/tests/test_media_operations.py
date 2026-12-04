@@ -1,0 +1,297 @@
+"""Visibility, review and encoding change only through files.media_operations (#1147, ADR 0002)."""
+
+import json
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.apps import apps
+from django.contrib.auth.models import AnonymousUser
+from django.db import transaction
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from files.media_operations import change_visibility, prepare_new_media, review, set_encoding_status
+from files.models import Category, EncodeProfile, Encoding, Language, Media
+from files.tests.helpers import create_test_media, create_test_user
+from files.tests.test_media_forms import _admin_change_form_data
+
+backfill_migration = __import__("files.migrations.0040_backfill_media_published", fromlist=["backfill_published"])
+
+NOT_LISTED_CASES = [
+    ("public, encoded, not reviewed", {"is_reviewed": False}, lambda media: change_visibility(media, "public", None)),
+    (
+        "public, reviewed, encoding",
+        {"encoding_status": "running"},
+        lambda media: change_visibility(media, "public", None),
+    ),
+    ("unlisted, reviewed, encoded", {}, lambda media: change_visibility(media, "unlisted", None)),
+    ("restricted, reviewed, encoded", {}, lambda media: change_visibility(media, "restricted", None)),
+    ("encoded while private", {"encoding_status": "running"}, lambda media: set_encoding_status(media, "success")),
+    ("reviewed while private", {"is_reviewed": False}, lambda media: review(media, True, None)),
+]
+
+
+def stored(media):
+    return Media.objects.values("state", "is_reviewed", "encoding_status", "published_at", "published_by").get(
+        pk=media.pk
+    )
+
+
+class PublishedRecordTests(TestCase):
+    def setUp(self):
+        self.owner = create_test_user()
+        self.staff = create_test_user(is_editor=True)
+
+    def test_each_operation_records_published_with_its_actor_when_it_completes_listed(self):
+        cases = [
+            (
+                "visibility",
+                {"state": "private"},
+                lambda media: change_visibility(media, "public", self.owner),
+                self.owner,
+            ),
+            ("review", {"is_reviewed": False}, lambda media: review(media, True, self.staff), self.staff),
+            ("encoding", {"encoding_status": "running"}, lambda media: set_encoding_status(media, "success"), None),
+        ]
+        for label, fields, operation, actor in cases:
+            with self.subTest(label):
+                media = create_test_media(self.owner, **{"state": "public", **fields})
+                before = timezone.now()
+
+                self.assertTrue(operation(media))
+
+                row = stored(media)
+                self.assertGreaterEqual(row["published_at"], before)
+                self.assertEqual(row["published_by"], actor.pk if actor else None)
+                self.assertEqual((media.published_at, media.published_by), (row["published_at"], actor))
+
+    def test_a_change_that_leaves_the_media_unlisted_records_nothing(self):
+        for label, fields, operation in NOT_LISTED_CASES:
+            with self.subTest(label):
+                media = create_test_media(self.owner, **{"state": "private", **fields})
+
+                operation(media)
+
+                self.assertIsNone(stored(media)["published_at"])
+
+    def test_leaving_and_reentering_the_listings_keeps_the_first_record(self):
+        media = create_test_media(self.owner, state="private")
+        change_visibility(media, "public", self.owner)
+        first = stored(media)
+
+        change_visibility(media, "private", self.staff)
+        change_visibility(media, "public", self.staff)
+        review(media, False, self.staff)
+        review(media, True, self.staff)
+
+        self.assertEqual(stored(media), first)
+
+    def test_an_anonymous_actor_counts_as_the_system(self):
+        media = create_test_media(self.owner, state="private")
+
+        change_visibility(media, "public", AnonymousUser())
+
+        self.assertIsNone(stored(media)["published_by"])
+        self.assertIsNotNone(stored(media)["published_at"])
+
+    def test_setting_the_stored_value_again_writes_nothing(self):
+        media = create_test_media(self.owner, state="public")
+        media.state = "private"  # stale in memory; the row holds public
+
+        with patch.object(Media, "save") as save:
+            changed = change_visibility(media, "public", self.owner)
+
+        self.assertFalse(changed)
+        save.assert_not_called()
+        self.assertEqual(media.state, "public")
+        self.assertIsNone(stored(media)["published_at"])
+
+    def test_a_failure_later_in_the_transaction_rolls_back_the_change_and_its_record(self):
+        media = create_test_media(self.owner, state="private")
+
+        with self.assertRaises(RuntimeError), transaction.atomic():
+            change_visibility(media, "public", self.owner)
+            raise RuntimeError("the caller's next write failed")
+
+        self.assertEqual(stored(media)["state"], "private")
+        self.assertIsNone(stored(media)["published_at"])
+
+    def test_a_deleted_media_raises(self):
+        media = create_test_media(self.owner, state="private")
+        Media.objects.filter(pk=media.pk).delete()
+
+        with self.assertRaises(Media.DoesNotExist):
+            change_visibility(media, "public", self.owner)
+
+    def test_prepare_new_media_refuses_a_stored_media(self):
+        media = create_test_media(self.owner, state="private")
+
+        with self.assertRaises(ValueError):
+            prepare_new_media(media, visibility="public")
+
+
+class PublishedEmailTests(TestCase):
+    """The legacy "published" email is unchanged until Part 3 (#1149) moves it onto events."""
+
+    def test_only_a_move_to_public_sends_it(self):
+        cases = [
+            ("private to public", "private", "public", {}, 1),
+            ("unlisted to public", "unlisted", "public", {}, 1),
+            ("public to private", "public", "private", {}, 0),
+            ("private to unlisted", "private", "unlisted", {}, 0),
+            ("public again", "public", "public", {}, 0),
+            ("a change that never sent it", "private", "public", {"send_published_email": False}, 0),
+        ]
+        for label, before, after, options, expected in cases:
+            with self.subTest(label):
+                media = create_test_media(create_test_user(), state=before)
+
+                with patch("files.methods.notify_users") as notify_users:
+                    change_visibility(media, after, None, **options)
+
+                published_calls = [
+                    call for call in notify_users.call_args_list if call.kwargs.get("action") == "media_published"
+                ]
+                self.assertEqual(len(published_calls), expected)
+
+
+@override_settings(MFA_REQUIRED_ROLES=[])
+class PublishedThroughTheSitesTests(TestCase):
+    def setUp(self):
+        self.owner = create_test_user(advancedUser=True)
+        self.category = Category.objects.first() or Category.objects.create(
+            title="Test Category", user=self.owner, is_global=True
+        )
+        Language.objects.get_or_create(code="en", defaults={"title": "English"})
+
+    def _edit_page_post(self, media, **overrides):
+        data = {
+            "title": "Film",
+            "state": "public",
+            "summary": "summary",
+            "description": "description",
+            "media_language": "en",
+            "media_country": "AU",
+            "category": [self.category.id],
+            "new_tags": "",
+            "year_produced": "2025",
+            **overrides,
+        }
+        return self.client.post(f"{reverse('edit_media')}?m={media.friendly_token}", data)
+
+    def test_owner_sets_public_while_encoding_runs_then_encoding_publishes_with_no_actor(self):
+        media = create_test_media(self.owner, state="private", encoding_status="running")
+        self.client.force_login(self.owner)
+
+        with patch("files.methods.notify_users"):
+            response = self._edit_page_post(media)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(stored(media)["state"], "public")
+        self.assertIsNone(stored(media)["published_at"])
+
+        profile, _ = EncodeProfile.objects.get_or_create(
+            name="720p", defaults={"extension": "mp4", "codec": "h264", "resolution": 720}
+        )
+        with (
+            patch("files.tasks.create_hls.delay"),
+            patch("files.models._schedule_storage_usage_refresh_for_media"),
+        ):
+            Encoding.objects.create(media=media, profile=profile, status="success", chunk=False)
+
+        row = stored(media)
+        self.assertEqual(row["encoding_status"], "success")
+        self.assertIsNotNone(row["published_at"])
+        self.assertIsNone(row["published_by"])
+
+    def test_owner_publishing_an_encoded_media_records_the_owner(self):
+        media = create_test_media(self.owner, state="private")
+        self.client.force_login(self.owner)
+
+        with patch("files.methods.notify_users") as notify_users:
+            self._edit_page_post(media)
+
+        self.assertEqual(stored(media)["published_by"], self.owner.pk)
+        notify_users.assert_any_call(friendly_token=media.friendly_token, action="media_published")
+
+    def test_bulk_state_change_records_each_media_and_sends_no_published_email(self):
+        medias = [create_test_media(self.owner, state="private") for _ in range(2)]
+        already_public = create_test_media(self.owner, state="public")
+        self.client.force_login(self.owner)
+
+        with patch("files.methods.notify_users") as notify_users:
+            response = self.client.post(
+                "/api/v1/my_uploads/bulk_state",
+                data=json.dumps({"tokens": [m.friendly_token for m in [*medias, already_public]], "state": "public"}),
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.json(), {"updated": 3})
+        for media in medias:
+            row = stored(media)
+            self.assertEqual((row["state"], row["published_by"]), ("public", self.owner.pk))
+            self.assertIsNotNone(row["published_at"])
+        self.assertIsNone(stored(already_public)["published_at"])
+        self.assertNotIn("media_published", [call.kwargs.get("action") for call in notify_users.call_args_list])
+
+    def test_staff_approving_the_review_records_the_staff_member(self):
+        staff = create_test_user(is_editor=True)
+        media = create_test_media(self.owner, state="public", is_reviewed=False)
+        self.client.force_login(staff)
+
+        response = self.client.post(
+            f"/api/v1/media/{media.friendly_token}",
+            data=json.dumps({"type": "review", "result": True}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        row = stored(media)
+        self.assertEqual((row["is_reviewed"], row["published_by"]), (True, staff.pk))
+
+    def test_admin_review_change_records_the_admin(self):
+        superuser = create_test_user(is_superuser=True, is_staff=True)
+        media = create_test_media(self.owner, state="public", is_reviewed=False, summary="summary")
+        Media.objects.filter(pk=media.pk).update(media_file="original/test.mp4")
+        self.client.force_login(superuser)
+        change_url = reverse("admin:files_media_change", args=[media.pk])
+        data = _admin_change_form_data(self.client.get(change_url))
+        self.assertEqual((data["state"], data.get("is_reviewed"), data["encoding_status"]), ("public", None, "success"))
+        data["is_reviewed"] = "on"
+
+        with patch.object(Media, "media_init", return_value=None):
+            response = self.client.post(change_url, data)
+
+        self.assertRedirects(response, reverse("admin:files_media_changelist"), fetch_redirect_response=False)
+        row = stored(media)
+        self.assertEqual((row["state"], row["is_reviewed"], row["published_by"]), ("public", True, superuser.pk))
+
+
+class BackfillPublishedTests(TestCase):
+    def test_backfill_records_every_listed_media_and_no_other(self):
+        owner = create_test_user()
+        add_date = timezone.now() - timedelta(days=30)
+        listed = create_test_media(owner, state="public", add_date=add_date)
+        listed_without_date = create_test_media(owner, state="public")
+        Media.objects.filter(pk=listed_without_date.pk).update(add_date=None)
+        earlier = timezone.now() - timedelta(days=3)
+        already_recorded = create_test_media(owner, state="public")
+        Media.objects.filter(pk=already_recorded.pk).update(published_at=earlier)
+        not_listed = [
+            create_test_media(owner, state="private"),
+            create_test_media(owner, state="unlisted"),
+            create_test_media(owner, state="public", is_reviewed=False),
+            create_test_media(owner, state="public", encoding_status="pending"),
+        ]
+
+        with patch("builtins.print"):
+            backfill_migration.backfill_published(apps, None)
+
+        self.assertEqual(stored(listed)["published_at"], add_date)
+        self.assertIsNotNone(stored(listed_without_date)["published_at"])
+        self.assertEqual(stored(already_recorded)["published_at"], earlier)
+        for media in not_listed:
+            self.assertIsNone(stored(media)["published_at"])
+        self.assertFalse(Media.objects.listed().filter(published_at__isnull=True).exists())
+        self.assertFalse(Media.objects.exclude(pk__in=Media.objects.listed()).exclude(published_at=None).exists())
