@@ -118,7 +118,35 @@ describe('ContactPage', () => {
 		act(() => window.cmsRecaptchaApiReady());
 
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled());
-		expect(window.grecaptcha.render).toHaveBeenCalledWith(expect.any(HTMLElement), { sitekey: 'sample-site-key' });
+		expect(window.grecaptcha.render).toHaveBeenCalledWith(expect.any(HTMLElement), {
+			sitekey: 'sample-site-key',
+			size: 'normal',
+		});
+	});
+
+	it('uses the compact reCAPTCHA widget when the form is narrower than the normal one', async () => {
+		// At a 320px viewport the form is 256px wide; the normal widget needs 304px.
+		const clientWidth = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth');
+		Object.defineProperty(HTMLFormElement.prototype, 'clientWidth', { configurable: true, get: () => 256 });
+		window.grecaptcha = {
+			ready: (callback) => callback(),
+			render: vi.fn(() => 1),
+			getResponse: vi.fn(),
+			reset: vi.fn(),
+		};
+		try {
+			render(<ContactPage config={{ ...SIGNED_IN, recaptchaSiteKey: 'sample-site-key' }} />);
+
+			await waitFor(() =>
+				expect(window.grecaptcha.render).toHaveBeenCalledWith(expect.any(HTMLElement), {
+					sitekey: 'sample-site-key',
+					size: 'compact',
+				})
+			);
+		} finally {
+			delete HTMLFormElement.prototype.clientWidth;
+			if (clientWidth) Object.defineProperty(Element.prototype, 'clientWidth', clientWidth);
+		}
 	});
 
 	it('offers a retry when reCAPTCHA does not load', async () => {
@@ -166,7 +194,10 @@ describe('ContactPage', () => {
 		await user.click(screen.getByRole('button', { name: 'Submit' }));
 
 		await screen.findByRole('heading', { name: 'Message sent' });
-		expect(window.grecaptcha.render).toHaveBeenCalledWith(expect.any(HTMLElement), { sitekey: 'sample-site-key' });
+		expect(window.grecaptcha.render).toHaveBeenCalledWith(expect.any(HTMLElement), {
+			sitekey: 'sample-site-key',
+			size: 'normal',
+		});
 		expect(window.grecaptcha.getResponse).toHaveBeenCalledWith(7);
 		expect(fetch.mock.calls[0][1].body.get('g-recaptcha-response')).toBe('sample-answer');
 	});

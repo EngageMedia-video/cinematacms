@@ -3,6 +3,8 @@ import { Button } from '../../shared/components';
 
 // cms/csp.py allows scripts from www.google.com/recaptcha/, so the page can load the API itself.
 // With render=explicit, the API calls the onload function once grecaptcha.render can be used.
+// The normal widget is 304px wide; a narrower form gets the compact one, so the panel does not clip it.
+const NORMAL_WIDGET_WIDTH = 304;
 const READY_CALLBACK = 'cmsRecaptchaApiReady';
 const RECAPTCHA_SCRIPT = `https://www.google.com/recaptcha/api.js?onload=${READY_CALLBACK}&render=explicit`;
 
@@ -43,7 +45,9 @@ export function RecaptchaField({ siteKey, widgetRef, onReadyChange }) {
 			(grecaptcha) => {
 				if (cancelled || !containerRef.current) return;
 				if (!containerRef.current.childElementCount) {
-					widgetRef.current = grecaptcha.render(containerRef.current, { sitekey: siteKey });
+					const formWidth = containerRef.current.closest('form')?.clientWidth || window.innerWidth;
+					const size = formWidth < NORMAL_WIDGET_WIDTH ? 'compact' : 'normal';
+					widgetRef.current = grecaptcha.render(containerRef.current, { sitekey: siteKey, size });
 				}
 				onReadyChange(true);
 			},

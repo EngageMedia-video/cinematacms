@@ -157,6 +157,12 @@ describe('checkSocialLinks', () => {
 		]);
 	});
 
+	it('refuses a comma, which separates links in the saved value', () => {
+		expect(check('https://festival.example.org/programme?days=1,2')[0].error).toBe(
+			'Remove the comma. Commas separate links, so put each link in its own row.'
+		);
+	});
+
 	it('treats an empty row as empty, not as an error', () => {
 		expect(check('   ')[0]).toEqual({ empty: true });
 	});

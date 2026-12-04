@@ -124,6 +124,14 @@ class ContactBackgroundSendTests(ContactPageTestCase):
         self.assertTemplateUsed(response, "cms/contact.html")
         self.assertContains(response, "Message was queued. Thanks for contacting us.")
 
+    def test_a_form_post_without_a_name_shows_the_v1_form_with_its_error(self):
+        response = self.client.post(self.url, {"from_email": "dara@example.org", "message": "Hello Cinemata"})
+
+        self.assertTemplateUsed(response, "cms/contact.html")
+        self.assertContains(response, 'name="name"')
+        self.assertContains(response, "This field is required.")
+        self.assertContains(response, "Hello Cinemata")
+
     @override_settings(ANALYTICS_ENABLED=True)
     def test_a_sent_message_reports_the_contact_form_event(self):
         response = self.send(name="Dara", from_email="dara@example.org", message="Hello Cinemata")

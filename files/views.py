@@ -586,6 +586,8 @@ def contact(request):
 
     else:
         form = ContactForm(request.user, request.POST)
+        # The v1 template shows the submitted values and the errors from the bound form.
+        context["form"] = form
 
         if form.is_valid():
             if request.user.is_authenticated:

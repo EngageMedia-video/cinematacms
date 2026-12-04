@@ -5,6 +5,8 @@ const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 // "festival.example.org:8443/programme" also matches SCHEME, but the part after ":" is a port.
 const HOST_AND_PORT = /^[a-z0-9.-]+:[0-9]+(?:[/?#]|$)/i;
 const FULL_LINK = 'Enter a full link, such as https://instagram.com/your-name';
+// The rows are saved as one comma-separated value, so a comma inside a link would split it in two.
+const COMMA = 'Remove the comma. Commas separate links, so put each link in its own row.';
 
 function platformFor(host, platforms) {
 	return platforms.find((platform) =>
@@ -31,6 +33,7 @@ function handleFor(platform, url) {
 function checkSocialLink(text, platforms) {
 	const trimmed = (text || '').trim();
 	if (!trimmed) return { empty: true };
+	if (trimmed.includes(',')) return { error: COMMA };
 	const withScheme = HOST_AND_PORT.test(trimmed) || !SCHEME.test(trimmed) ? `https://${trimmed}` : trimmed;
 	// The profile opens every link over https. Switching before parsing keeps an explicit ":80", as the server does.
 	const httpsText = withScheme.replace(/^http:/i, 'https:');
