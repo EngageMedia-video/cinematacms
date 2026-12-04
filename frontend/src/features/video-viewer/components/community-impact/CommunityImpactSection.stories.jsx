@@ -121,7 +121,13 @@ const VIEWER_RULES = {
 	public: () => null,
 	contributor: (item) =>
 		item.author_name === CONTRIBUTOR
-			? { sees: true, edit: item.status === 'waiting_approval', remove: true, review: false }
+			? {
+					sees: true,
+					// An author's edit of an approved entry sends it back to review.
+					edit: item.status === 'approved' || item.status === 'waiting_approval',
+					remove: true,
+					review: false,
+				}
 			: null,
 	admin: (item) => ({
 		sees: true,

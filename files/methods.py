@@ -362,7 +362,9 @@ def community_impact_viewer_flags(user, impact, media_owner_id):
     The entry's author, the film's owner, and film impact managers see the
     review status. Each of them may delete the entry. The owner may edit any
     entry, a manager may edit an approved one (a waiting entry goes through
-    review instead), and the author may edit it while it waits for review.
+    review instead), and the author may edit it while it waits for review or
+    after it is approved. Whether an edit sends the entry back to review is
+    decided where the edit is saved.
     """
     authenticated = bool(user is not None and getattr(user, "is_authenticated", False))
     is_manager = authenticated and can_manage_film_impact(user)
@@ -374,7 +376,7 @@ def community_impact_viewer_flags(user, impact, media_owner_id):
     return {
         "viewer_sees_status": bool(is_manager or is_owner or is_author),
         "viewer_can_delete": bool(is_manager or is_owner or is_author),
-        "viewer_can_edit": bool(is_owner or (is_manager and approved) or (is_author and waiting)),
+        "viewer_can_edit": bool(is_owner or (is_manager and approved) or (is_author and (approved or waiting))),
         "viewer_review_url": (
             reverse("manage_film_impact_review", args=[impact.uid]) if is_manager and waiting else ""
         ),

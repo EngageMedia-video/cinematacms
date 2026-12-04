@@ -302,6 +302,33 @@ class CommunityImpactEndpointTests(TestCase):
         self.assertEqual(impact.status, CommunityImpact.WAITING_APPROVAL)
         self.assertEqual(response.json()["status"], CommunityImpact.WAITING_APPROVAL)
 
+    def test_regular_user_submission_waits_for_approval_even_on_own_media(self):
+        other_user = create_test_user(username="regularotherimpact", password="testpass123")
+        cases = [
+            ("film owner", "impactuser"),
+            ("another member", other_user.username),
+        ]
+
+        for label, username in cases:
+            with self.subTest(label):
+                self.client.logout()
+                self.client.login(username=username, password="testpass123")
+                response = self.client.post(
+                    self.url,
+                    data={
+                        **SCREENING_DETAILS,
+                        "category": CommunityImpact.SCREENING,
+                        "title": f"Community screening by {label}",
+                        "url": "",
+                    },
+                    content_type="application/json",
+                )
+
+                self.assertEqual(response.status_code, 201)
+                self.assertEqual(response.json()["status"], CommunityImpact.WAITING_APPROVAL)
+                impact = CommunityImpact.objects.get(media=self.media, title=f"Community screening by {label}")
+                self.assertEqual(impact.status, CommunityImpact.WAITING_APPROVAL)
+
     def test_trusted_user_auto_approves_own_media_submission(self):
         trusted_user = create_test_user(username="trustedownerimpact", password="testpass123", advancedUser=True)
         trusted_media = create_test_media(trusted_user)
