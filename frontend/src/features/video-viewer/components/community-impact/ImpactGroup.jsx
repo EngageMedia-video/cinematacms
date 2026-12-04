@@ -41,7 +41,7 @@ export function ImpactGroup({
 						<h3 id={headingId} className="body-body-14-medium m-0 uppercase text-text-subtle">
 							{title}
 						</h3>
-						<span className="caption-caption-10-semibold inline-flex h-[18px] min-w-[23px] shrink-0 items-center justify-center rounded-full bg-bg-count px-1.5 text-text-on-count">
+						<span className="caption-caption-10-semibold inline-flex h-[18px] min-w-[23px] shrink-0 items-center justify-center rounded-full bg-bg-count px-1.5 tabular-nums text-text-on-count">
 							{count.toLocaleString()}
 						</span>
 					</div>

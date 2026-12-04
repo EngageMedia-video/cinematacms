@@ -13,6 +13,15 @@
 		border-bottom-width: 1px;
 	}
 
+	/* Figma draws the details box four 24px lines tall, and the Recognition citation three. EditorField keeps at least five rows, so set the height here; longer text scrolls. */
+	.impact-add-form .impact-details-field textarea {
+		height: 96px;
+	}
+
+	.impact-add-form .impact-details-field-compact textarea {
+		height: 72px;
+	}
+
 	.impact-add-form .impact-add-field [role='menu'] {
 		border-color: var(--border) !important;
 		background-color: var(--bg-surface) !important;
