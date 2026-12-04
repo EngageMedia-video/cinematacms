@@ -61,7 +61,7 @@ export function PasswordDialog({ open, onOpenChange, friendlyToken, ownerName, o
 	return (
 		<Dialog open={open} onOpenChange={handleOpenChange}>
 			<DialogContent
-				ariaLabel="Enter password to view media"
+				aria-label="Enter password to view media"
 				className="max-w-[560px] min-w-[320px] bg-transparent p-0 text-left shadow-none"
 				closeOnOverlayClick={false}
 			>
