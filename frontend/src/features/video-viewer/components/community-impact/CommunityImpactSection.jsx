@@ -1,6 +1,6 @@
 import PropTypes from 'prop-types';
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Button, ConfirmationDialogContent, Dialog, DialogClose, Text } from '../../../shared/components';
+import { Button, ConfirmationDialogContent, Dialog, DialogClose } from '../../../shared/components';
 import { AddImpactDialog } from './AddImpactDialog';
 import { ImpactEmptyState } from './ImpactEmptyState';
 import { ImpactEntry } from './ImpactEntry';
@@ -23,7 +23,6 @@ export function CommunityImpactSection({
 	onEditImpact,
 	onSubmitErrorClear,
 	submitError = null,
-	submitMessage = '',
 	submitStatus = 'idle',
 	title = "Film's Impact",
 }) {
@@ -115,12 +114,6 @@ export function CommunityImpactSection({
 					</Button>
 				) : null}
 			</div>
-
-			{submitMessage ? (
-				<Text as="p" variant="body-14-bold" color="accent" className="m-0" aria-live="polite">
-					{submitMessage}
-				</Text>
-			) : null}
 
 			<hr className="m-0 border-0 border-t border-border" />
 
@@ -269,6 +262,5 @@ CommunityImpactSection.propTypes = {
 		field: PropTypes.string,
 		message: PropTypes.string.isRequired,
 	}),
-	submitMessage: PropTypes.string,
 	submitStatus: PropTypes.oneOf(['idle', 'submitting', 'success', 'error']),
 };

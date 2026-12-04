@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as PageActions from '../../../../static/js/pages/_PageActions';
 import ViewerInfoContent from './ViewerInfoContent.jsx';
 
 const storeMocks = vi.hoisted(() => {
@@ -128,9 +129,45 @@ function renderViewerInfoContent(overrides = {}) {
 	);
 }
 
+function emitMediaPageEvent(eventName, ...args) {
+	const handler = storeMocks.mediaPageStore.on.mock.calls.findLast(([name]) => name === eventName)?.[1];
+
+	act(() => handler(...args));
+}
+
 describe('ViewerInfoContent', () => {
 	beforeEach(() => {
 		storeMocks.reset();
+		vi.mocked(PageActions.addNotification).mockClear();
+	});
+
+	describe('community impact feedback', () => {
+		it.each([
+			['community_impact_submit', 'approved', 'Impact added.', 'communityImpactSubmit'],
+			['community_impact_submit', 'waiting_approval', 'Impact submitted for review.', 'communityImpactSubmit'],
+			['community_impact_update', 'approved', 'Changes saved.', 'communityImpactUpdate'],
+			[
+				'community_impact_update',
+				'waiting_approval',
+				'Changes saved and sent for review.',
+				'communityImpactUpdate',
+			],
+		])('shows a toast after %s leaves the impact %s', (eventName, status, message, notificationId) => {
+			renderViewerInfoContent();
+
+			emitMediaPageEvent(eventName, 'impact-uid', status);
+
+			expect(PageActions.addNotification).toHaveBeenCalledWith(message, notificationId);
+			expect(screen.queryByText(message)).not.toBeInTheDocument();
+		});
+
+		it('shows a toast after an impact is deleted', () => {
+			renderViewerInfoContent();
+
+			emitMediaPageEvent('community_impact_delete', 'impact-uid');
+
+			expect(PageActions.addNotification).toHaveBeenCalledWith('Impact deleted.', 'communityImpactDelete');
+		});
 	});
 
 	it('shows content sensitivity below topic metadata when present', () => {
