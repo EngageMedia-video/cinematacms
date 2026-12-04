@@ -84,7 +84,6 @@ describe('FilmImpactReviewPage', () => {
 		expect(JSON.parse(options.body)).toEqual({
 			category: 'award',
 			title: 'Honorable Mention',
-			award_result: 'special_mention',
 			organiser: 'ABC Independent Film Awards',
 			year: 2024,
 			details: '',

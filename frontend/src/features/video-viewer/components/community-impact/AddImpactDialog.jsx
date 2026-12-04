@@ -220,7 +220,10 @@ function ImpactField({ error, field, onChange, value }) {
 	if (field.type === 'textarea') {
 		return (
 			<EditorField
-				className="impact-add-field impact-details-field w-full"
+				className={cn(
+					'impact-add-field impact-details-field w-full',
+					field.compact ? 'impact-details-field-compact' : ''
+				)}
 				label={field.label}
 				name={field.name}
 				placeholder={field.placeholder}
@@ -229,7 +232,6 @@ function ImpactField({ error, field, onChange, value }) {
 				helperText={helperText}
 				invalid={invalid}
 				maxWordsLength={IMPACT_DETAILS_MAX_WORDS}
-				rows={4}
 			/>
 		);
 	}
@@ -255,6 +257,7 @@ function ImpactField({ error, field, onChange, value }) {
 ImpactField.propTypes = {
 	error: PropTypes.string,
 	field: PropTypes.shape({
+		compact: PropTypes.bool,
 		description: PropTypes.string,
 		helperText: PropTypes.string,
 		label: PropTypes.string.isRequired,

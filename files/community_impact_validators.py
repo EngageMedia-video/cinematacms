@@ -40,9 +40,10 @@ IMPACT_CATEGORY_FIELDS = {
         "required": ("year", "creator", "medium"),
         "optional": (),
     },
+    # The submission form no longer asks for a result; entries that have one keep it.
     CommunityImpact.AWARD: {
-        "required": ("year", "organiser", "award_result"),
-        "optional": (),
+        "required": ("year", "organiser"),
+        "optional": ("award_result",),
     },
     CommunityImpact.TEACHING: {
         "required": ("year", "organiser", "country"),

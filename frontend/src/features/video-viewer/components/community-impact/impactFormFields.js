@@ -30,7 +30,7 @@ export const IMPACT_FORM_CATEGORIES = [
 	},
 ];
 
-// Mirrors CommunityImpact.MEDIUM_CHOICES and AWARD_RESULT_CHOICES in files/models.py.
+// Mirrors CommunityImpact.MEDIUM_CHOICES in files/models.py.
 export const IMPACT_MEDIUM_OPTIONS = [
 	{ value: 'film', label: 'Film' },
 	{ value: 'artwork', label: 'Artwork' },
@@ -38,12 +38,6 @@ export const IMPACT_MEDIUM_OPTIONS = [
 	{ value: 'performance', label: 'Performance' },
 	{ value: 'writing', label: 'Writing' },
 	{ value: 'other', label: 'Other' },
-];
-
-export const IMPACT_AWARD_RESULT_OPTIONS = [
-	{ value: 'won', label: 'Won' },
-	{ value: 'nominated', label: 'Nominated' },
-	{ value: 'special_mention', label: 'Special Mention' },
 ];
 
 // Mirrors lists.video_countries in files/lists.py; the server rejects any other code.
@@ -108,8 +102,7 @@ const linkField = (placeholder) => ({ name: 'url', type: 'url', label: 'Link (op
 
 // Field order and copy follow the Figma "Impact Form" variants. Where a variant
 // repeats another category's hint (details and link), the hint is written for
-// the category instead. Award keeps a Result select, which the design leaves
-// out but the server requires.
+// the category instead.
 export const IMPACT_FORM_FIELDS = {
 	award: [
 		{
@@ -117,13 +110,6 @@ export const IMPACT_FORM_FIELDS = {
 			type: 'text',
 			label: 'Recognition',
 			placeholder: 'Example: Winner for Best Documentary, Nominated for Best Editing',
-			required: true,
-		},
-		{
-			name: 'award_result',
-			type: 'select',
-			label: 'Result',
-			options: IMPACT_AWARD_RESULT_OPTIONS,
 			required: true,
 		},
 		{
@@ -139,6 +125,8 @@ export const IMPACT_FORM_FIELDS = {
 			type: 'textarea',
 			label: 'Citation (optional)',
 			placeholder: 'The jury’s statement, if there is one',
+			// Figma draws this box three lines tall; other categories' details boxes are four.
+			compact: true,
 		},
 		linkField('Announcement or festival page (https://...)'),
 	],

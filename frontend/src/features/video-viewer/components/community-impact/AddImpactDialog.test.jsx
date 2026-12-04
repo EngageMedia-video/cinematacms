@@ -73,7 +73,7 @@ describe('AddImpactDialog', () => {
 
 		await chooseCategory(user, 'Recognition');
 		expect(fieldsPanel().getByLabelText('Recognition')).toBeVisible();
-		expect(fieldsPanel().getByText('Result')).toBeVisible();
+		expect(fieldsPanel().queryByText('Result')).not.toBeInTheDocument();
 		expect(fieldsPanel().getByLabelText('Given by')).toBeVisible();
 		expect(fieldsPanel().getByLabelText('Citation (optional)')).toBeVisible();
 		expect(fieldsPanel().queryByLabelText('City')).not.toBeInTheDocument();
@@ -201,7 +201,7 @@ describe('AddImpactDialog', () => {
 		expect(payload).not.toHaveProperty('country');
 	});
 
-	it('submits an award with its result and giver', async () => {
+	it('submits an award with its giver and no result', async () => {
 		const user = userEvent.setup();
 		const onSubmit = vi.fn();
 
@@ -209,7 +209,6 @@ describe('AddImpactDialog', () => {
 
 		await chooseCategory(user, 'Recognition');
 		await user.type(fieldsPanel().getByLabelText('Recognition'), 'Best Documentary');
-		await chooseOption(user, 'Special Mention');
 		await user.type(screen.getByLabelText('Given by'), 'Jogja-NETPAC');
 		await user.type(screen.getByLabelText('Year'), '2021');
 		await user.click(screen.getByRole('button', { name: 'ADD IMPACT' }));
@@ -217,7 +216,6 @@ describe('AddImpactDialog', () => {
 		expect(onSubmit).toHaveBeenCalledWith({
 			category: 'award',
 			title: 'Best Documentary',
-			award_result: 'special_mention',
 			organiser: 'Jogja-NETPAC',
 			year: 2021,
 			details: '',
@@ -437,13 +435,14 @@ describe('AddImpactDialog error reveal', () => {
 
 		render(<AddImpactDialog open />);
 
-		await chooseCategory(user, 'Recognition');
-		await user.type(fieldsPanel().getByLabelText('Recognition'), 'Best Documentary');
+		await chooseCategory(user, 'Teaching or Research');
+		await user.type(fieldsPanel().getByLabelText('Course or Class Name'), 'Media and Climate Justice');
+		await user.type(fieldsPanel().getByLabelText('School or University'), 'University of the Philippines');
 		await user.click(screen.getByRole('button', { name: 'ADD IMPACT' }));
 
-		const result = screen.getByRole('button', { name: 'Choose one' });
-		expect(result).toHaveFocus();
-		expect(lastScrolledElement()).toContainElement(result);
+		const country = screen.getByRole('button', { name: 'Choose one' });
+		expect(country).toHaveFocus();
+		expect(lastScrolledElement()).toContainElement(country);
 	});
 
 	it('reveals the field a server error points at', async () => {

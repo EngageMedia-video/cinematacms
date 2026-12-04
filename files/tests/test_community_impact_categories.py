@@ -127,10 +127,16 @@ class CommunityImpactCategoryValidationTests(TestCase):
     def test_referenced_work_rejects_unknown_medium(self):
         self.assert_invalid(build_payload(REFERENCED_PAYLOAD, medium="hologram"), "medium")
 
-    def test_award_requires_name_result_giver_and_year(self):
-        for field in ("title", "award_result", "organiser", "year"):
+    def test_award_requires_name_giver_and_year(self):
+        for field in ("title", "organiser", "year"):
             with self.subTest(field=field):
                 self.assert_invalid(build_payload(AWARD_PAYLOAD, **{field: None}), field)
+
+    def test_award_result_is_optional(self):
+        data = self.assert_valid(build_payload(AWARD_PAYLOAD, award_result=None))
+
+        self.assertNotIn("award_result", data)
+        self.assert_valid(build_payload(AWARD_PAYLOAD, award_result="nominated"))
 
     def test_award_rejects_unknown_result(self):
         self.assert_invalid(build_payload(AWARD_PAYLOAD, award_result="shortlisted"), "award_result")
@@ -435,10 +441,10 @@ class ManageCommunityImpactCategoryTests(TestCase):
     def test_changing_to_a_new_category_requires_its_fields(self):
         impact = self.create_impact(city="Hanoi", country="VN", organiser="Youth Collective", year=2024)
 
-        serializer = ManageCommunityImpactSerializer(impact, data={"category": "award"}, partial=True)
+        serializer = ManageCommunityImpactSerializer(impact, data={"category": "article"}, partial=True)
 
         self.assertFalse(serializer.is_valid())
-        self.assertIn("award_result", serializer.errors)
+        self.assertIn("creator", serializer.errors)
 
     def test_changing_category_drops_the_old_category_fields(self):
         impact = self.create_impact(city="Hanoi", country="VN", organiser="Youth Collective", year=2024)
@@ -471,7 +477,7 @@ class ManageCommunityImpactCategoryTests(TestCase):
         self.assert_rejected(self.complete_screening(), {"organiser": ""}, "organiser")
 
         award = self.create_impact(category=CommunityImpact.AWARD, year=2021, organiser="Busan IFF", award_result="won")
-        self.assert_rejected(award, {"category": "award", "award_result": ""}, "award_result")
+        self.assert_rejected(award, {"category": "award", "organiser": ""}, "organiser")
 
     def test_moving_an_online_screening_in_person_needs_a_place(self):
         impact = self.create_impact(year=2024, is_online=True, organiser="Youth Collective")
