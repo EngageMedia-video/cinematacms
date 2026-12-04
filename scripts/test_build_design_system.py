@@ -4,9 +4,7 @@ import unittest
 from scripts.build_design_system import ExportError, build_tokens, export_files
 from scripts.generate_color_tokens import TokenError
 
-PALETTE = (
-    "body {\n\t--cinemata-white: #FFF;\n\t--cinemata-grey-400: #9aa5b1;\n\t--cinemata-grey-500: #888888;\n\t--cinemata-pacific-deep-900: #011c34;\n}\n"
-)
+PALETTE = "body {\n\t--cinemata-white: #FFF;\n\t--cinemata-grey-400: #9aa5b1;\n\t--cinemata-grey-500: #888888;\n\t--cinemata-pacific-deep-900: #011c34;\n}\n"
 SCALES = ":root {\n\t--space-xs: 4px;\n\t--size-8: 8px;\n\t--radius-4: 4px;\n}\n"
 TEXT_STYLES = (
     "$text-style-font-family-inter: 'Inter', sans-serif;\n"
