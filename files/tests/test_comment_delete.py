@@ -168,7 +168,7 @@ class CommentMultilineTextTest(TestCase):
         self.client = Client()
         self.client.login(username="multiline_owner", password=PASSWORD)
 
-    @patch("notifications.tasks.send_notification_email.delay")
+    @patch("notifications.channels.EmailChannel.deliver")
     def test_posted_line_breaks_survive_the_round_trip(self, _):
         response = self.client.post(
             self.url,
