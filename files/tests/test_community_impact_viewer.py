@@ -112,7 +112,7 @@ class CommunityImpactViewerVisibilityTests(CommunityImpactViewerTestCase):
         )
         self.assertFalse(entries[str(self.approved.uid)]["viewer_sees_status"])
 
-    def test_author_may_delete_but_not_edit_an_approved_entry(self):
+    def test_author_may_edit_and_delete_their_approved_entry(self):
         entries = self.entries_by_uid(self.author)
 
         self.assertEqual(set(entries), {str(self.approved.uid), str(self.author_waiting.uid)})
@@ -120,7 +120,7 @@ class CommunityImpactViewerVisibilityTests(CommunityImpactViewerTestCase):
         self.assertEqual(approved["status"], CommunityImpact.APPROVED)
         self.assertTrue(approved["viewer_sees_status"])
         self.assertTrue(approved["viewer_can_delete"])
-        self.assertFalse(approved["viewer_can_edit"])
+        self.assertTrue(approved["viewer_can_edit"])
         self.assertTrue(entries[str(self.author_waiting.uid)]["viewer_can_edit"])
 
     def test_owner_sees_every_waiting_entry_and_may_edit_and_delete_all(self):
@@ -248,12 +248,74 @@ class CommunityImpactDetailApiTests(CommunityImpactViewerTestCase):
         self.assertEqual(self.author_waiting.status, CommunityImpact.WAITING_APPROVAL)
         self.assertTrue(response.json()["viewer_can_edit"])
 
-    def test_author_cannot_edit_an_approved_entry(self):
-        response = self.patch(self.author, self.approved, {"title": "Sneaky change"})
+    def test_editing_an_award_without_a_result_keeps_the_stored_result(self):
+        award = CommunityImpact.objects.create(
+            media=self.media,
+            user=self.author,
+            status=CommunityImpact.WAITING_APPROVAL,
+            category=CommunityImpact.AWARD,
+            title="Best Documentary",
+            event_date=date(2026, 5, 29),
+            year=2021,
+            organiser="Busan IFF",
+            award_result="won",
+        )
+
+        # The form sends only the fields it shows, and it no longer shows a result.
+        response = self.patch(
+            self.author,
+            award,
+            {"category": "award", "title": "Best Documentary", "organiser": "Busan IFF", "year": 2022},
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        award.refresh_from_db()
+        self.assertEqual(award.year, 2022)
+        self.assertEqual(award.award_result, "won")
+
+    def test_author_edit_sends_an_approved_entry_back_to_review(self):
+        response = self.patch(self.author, self.approved, {"title": "Hanoi Doc Week 2024"})
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.approved.refresh_from_db()
+        self.assertEqual(self.approved.title, "Hanoi Doc Week 2024")
+        self.assertEqual(self.approved.status, CommunityImpact.WAITING_APPROVAL)
+        self.assertEqual(response.json()["status"], CommunityImpact.WAITING_APPROVAL)
+        self.assertTrue(response.json()["viewer_can_edit"])
+
+    def test_trusted_author_edit_on_another_film_sends_an_approved_entry_back_to_review(self):
+        self.author.advancedUser = True
+        self.author.save(update_fields=["advancedUser"])
+
+        response = self.patch(self.author, self.approved, {"title": "Hanoi Doc Week 2024"})
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.approved.refresh_from_db()
+        self.assertEqual(self.approved.status, CommunityImpact.WAITING_APPROVAL)
+
+    def test_trusted_owner_edit_of_their_own_entry_keeps_it_approved(self):
+        self.owner.advancedUser = True
+        self.owner.save(update_fields=["advancedUser"])
+        own_entry = CommunityImpact.objects.create(
+            media=self.media,
+            user=self.owner,
+            status=CommunityImpact.APPROVED,
+            **screening_fields(title="Owner's screening"),
+        )
+
+        response = self.patch(self.owner, own_entry, {"title": "Owner's screening 2024"})
+
+        self.assertEqual(response.status_code, 200, response.content)
+        own_entry.refresh_from_db()
+        self.assertEqual(own_entry.title, "Owner's screening 2024")
+        self.assertEqual(own_entry.status, CommunityImpact.APPROVED)
+
+    def test_author_cannot_edit_a_rejected_entry(self):
+        response = self.patch(self.author, self.rejected, {"title": "Second try"})
 
         self.assertEqual(response.status_code, 403)
-        self.approved.refresh_from_db()
-        self.assertEqual(self.approved.title, "Hanoi Doc Week")
+        self.rejected.refresh_from_db()
+        self.assertEqual(self.rejected.title, "Rejected screening")
 
     def test_owner_edit_sends_an_approved_entry_back_to_review(self):
         response = self.patch(self.owner, self.approved, {"title": "Hanoi Doc Week 2024"})
@@ -281,6 +343,21 @@ class CommunityImpactDetailApiTests(CommunityImpactViewerTestCase):
         self.approved.refresh_from_db()
         self.assertEqual(self.approved.city, "Da Nang")
         self.assertEqual(self.approved.status, CommunityImpact.APPROVED)
+
+    def test_admin_and_editor_edits_keep_an_approved_entry_approved(self):
+        cases = [
+            ("admin", create_test_user(is_superuser=True)),
+            ("editor", create_test_user(is_editor=True)),
+        ]
+
+        for label, user in cases:
+            with self.subTest(label):
+                response = self.patch(user, self.approved, {"title": f"Edited by the {label}"})
+
+                self.assertEqual(response.status_code, 200, response.content)
+                self.approved.refresh_from_db()
+                self.assertEqual(self.approved.title, f"Edited by the {label}")
+                self.assertEqual(self.approved.status, CommunityImpact.APPROVED)
 
     def test_manager_reviews_rather_than_edits_a_waiting_entry(self):
         response = self.patch(self.manager, self.other_waiting, {"title": "Changed"})
