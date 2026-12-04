@@ -11,7 +11,7 @@ from tinymce.widgets import TinyMCE
 from users.models import User
 from users.validators import validate_internal_html
 
-from .media_operations import LISTING_FIELDS, change_visibility, review, set_encoding_status
+from .media_operations import LISTING_FIELDS, change_listing
 from .models import (
     Category,
     Comment,
@@ -127,12 +127,18 @@ class MediaAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
         # Adding a media keeps the owner's default Visibility, as Media.save() always
         # gave it, and the encoding status media_init gave it unless the editor chose one.
-        if change and "state" in form.changed_data:
-            change_visibility(obj, form.cleaned_data["state"], request.user)
-        if "is_reviewed" in form.changed_data:
-            review(obj, form.cleaned_data["is_reviewed"], request.user)
-        if "encoding_status" in form.changed_data:
-            set_encoding_status(obj, form.cleaned_data["encoding_status"])
+        changed = {
+            field: form.cleaned_data[field]
+            for field in LISTING_FIELDS
+            if field in form.changed_data and (change or field != "state")
+        }
+        change_listing(
+            obj,
+            request.user,
+            visibility=changed.get("state"),
+            approved=changed.get("is_reviewed"),
+            encoding_status=changed.get("encoding_status"),
+        )
 
 
 @admin.register(Encoding)

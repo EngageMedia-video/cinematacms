@@ -3,14 +3,13 @@ from datetime import datetime, time, timedelta
 from django import forms
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
-from django.db import transaction
 from django.utils import timezone
 from django_recaptcha.fields import ReCaptchaField
 
 from cms.widgets import CSPReCaptchaV2Checkbox
 
 from .helpers import get_default_state
-from .media_operations import change_visibility, review
+from .media_operations import change_listing
 from .methods import is_mediacms_editor
 from .models import Language, Media, Subtitle, get_language_choices
 
@@ -389,11 +388,12 @@ class MediaForm(forms.ModelForm):
         media = super(MediaForm, self).save(*args, **kwargs)
 
         # After the row exists: inserting a new media resets its state to the default.
-        # One transaction, so the form's Visibility and review apply together or not at all.
-        with transaction.atomic(using=media._state.db):
-            change_visibility(media, visibility, self.user)
-            if "is_reviewed" in self.fields:
-                review(media, data.get("is_reviewed"), self.user)
+        change_listing(
+            media,
+            self.user,
+            visibility=visibility,
+            approved=data.get("is_reviewed") if "is_reviewed" in self.fields else None,
+        )
 
         return media
 

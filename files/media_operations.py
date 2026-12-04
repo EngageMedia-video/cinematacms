@@ -41,6 +41,30 @@ def set_encoding_status(media, status):
     return _change(media, "encoding_status", status, None) is not None
 
 
+def change_listing(media, actor, *, visibility=None, approved=None, encoding_status=None):
+    """Apply the listing changes of one edit together. ``None`` leaves that field as it is.
+
+    Changes that take the Media out of the listings run before changes that put it
+    in, so an edit that ends unlisted never passes through Listed on the way and
+    records no Published. Encoding is still a system change, so it has no Actor.
+    """
+    changes = []
+    if visibility is not None:
+        changes.append((visibility != LISTED_CONDITION["state"], lambda: change_visibility(media, visibility, actor)))
+    if approved is not None:
+        changes.append((bool(approved) != LISTED_CONDITION["is_reviewed"], lambda: review(media, approved, actor)))
+    if encoding_status is not None:
+        changes.append(
+            (
+                encoding_status != LISTED_CONDITION["encoding_status"],
+                lambda: set_encoding_status(media, encoding_status),
+            )
+        )
+    with transaction.atomic(using=media._state.db):
+        for _, apply in sorted(changes, key=lambda change: not change[0]):
+            apply()
+
+
 def prepare_new_media(media, *, visibility=None, reviewed=None):
     """Give a Media that has no row yet its starting Visibility or review, whichever is given.
 

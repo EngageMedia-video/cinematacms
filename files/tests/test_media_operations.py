@@ -12,7 +12,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from files.media_operations import change_visibility, prepare_new_media, review, set_encoding_status
+from files.media_operations import change_listing, change_visibility, prepare_new_media, review, set_encoding_status
 from files.models import Category, EncodeProfile, Encoding, Language, Media
 from files.tests.helpers import create_test_media, create_test_user
 from files.tests.test_media_forms import _admin_change_form_data
@@ -157,6 +157,44 @@ class PublishedRecordTests(TestCase):
         self.assertIsNotNone(stored(media)["published_at"])
         self.assertEqual((stored(copy)["published_at"], stored(copy)["published_by"]), (None, None))
 
+    def test_one_edit_records_published_only_if_it_ends_listed(self):
+        cases = [
+            (
+                "public and review cleared",
+                {"state": "private"},
+                {"visibility": "public", "approved": False},
+                False,
+            ),
+            (
+                "public and encoding failed",
+                {"state": "private"},
+                {"visibility": "public", "encoding_status": "fail"},
+                False,
+            ),
+            (
+                "approved and made private",
+                {"state": "public", "is_reviewed": False},
+                {"visibility": "private", "approved": True},
+                False,
+            ),
+            (
+                "public and approved",
+                {"state": "private", "is_reviewed": False},
+                {"visibility": "public", "approved": True},
+                True,
+            ),
+        ]
+        for label, fields, changes, published in cases:
+            with self.subTest(label):
+                media = create_test_media(self.owner, **fields)
+
+                with patch("files.methods.notify_users"):
+                    change_listing(media, self.staff, **changes)
+
+                row = stored(media)
+                expected = (True, self.staff.pk) if published else (False, None)
+                self.assertEqual((row["published_at"] is not None, row["published_by"]), expected)
+
     def test_prepare_new_media_refuses_a_stored_media(self):
         media = create_test_media(self.owner, state="private")
 
@@ -244,7 +282,7 @@ class PublishedThroughTheSitesTests(TestCase):
         self.client.force_login(editor)
 
         with (
-            patch("files.forms.review", side_effect=RuntimeError("review failed")),
+            patch("files.media_operations.review", side_effect=RuntimeError("review failed")),
             patch("files.methods.notify_users"),
             self.assertRaises(RuntimeError),
         ):
@@ -252,6 +290,19 @@ class PublishedThroughTheSitesTests(TestCase):
 
         row = stored(media)
         self.assertEqual((row["state"], row["is_reviewed"], row["published_at"]), ("private", False, None))
+
+    def test_edit_page_setting_public_and_clearing_review_records_nothing(self):
+        editor = create_test_user(is_editor=True)
+        media = create_test_media(self.owner, state="private")
+        self.client.force_login(editor)
+
+        with patch("files.methods.notify_users"):
+            response = self._edit_page_post(media)
+
+        self.assertEqual(response.status_code, 302)
+        row = stored(media)
+        self.assertEqual((row["state"], row["is_reviewed"]), ("public", False))
+        self.assertEqual((row["published_at"], row["published_by"]), (None, None))
 
     def test_owner_publishing_an_encoded_media_records_the_owner(self):
         media = create_test_media(self.owner, state="private")
@@ -314,6 +365,24 @@ class PublishedThroughTheSitesTests(TestCase):
         self.assertRedirects(response, reverse("admin:files_media_changelist"), fetch_redirect_response=False)
         row = stored(media)
         self.assertEqual((row["state"], row["is_reviewed"], row["published_by"]), ("public", True, superuser.pk))
+
+    def test_admin_setting_public_and_clearing_review_records_nothing(self):
+        superuser = create_test_user(is_superuser=True, is_staff=True)
+        media = create_test_media(self.owner, state="private", summary="summary")
+        Media.objects.filter(pk=media.pk).update(media_file="original/test.mp4")
+        self.client.force_login(superuser)
+        change_url = reverse("admin:files_media_change", args=[media.pk])
+        data = _admin_change_form_data(self.client.get(change_url))
+        data["state"] = "public"
+        del data["is_reviewed"]
+
+        with patch.object(Media, "media_init", return_value=None), patch("files.methods.notify_users"):
+            response = self.client.post(change_url, data)
+
+        self.assertRedirects(response, reverse("admin:files_media_changelist"), fetch_redirect_response=False)
+        row = stored(media)
+        self.assertEqual((row["state"], row["is_reviewed"]), ("public", False))
+        self.assertEqual((row["published_at"], row["published_by"]), (None, None))
 
 
 class BackfillPublishedTests(TestCase):
