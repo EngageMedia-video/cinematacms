@@ -3,6 +3,8 @@
 // it differs from the browser default or the inherited value) and every image
 // inlined as a data URL, so the result renders without the site's CSS, scripts
 // or network. Fixed elements become absolute at their on-screen position.
+// Images are read through window.cmFetchImage, which the snapshot script
+// exposes, so the page needs no cross-origin access of its own.
 async ({ inlineMax, largeImageWidth, thumbnailWidth, quality }) => {
 	const INHERITED = new Set([
 		'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-stretch', 'font-variant',
@@ -91,7 +93,10 @@ async ({ inlineMax, largeImageWidth, thumbnailWidth, quality }) => {
 		if (dataUrls.has(url)) return dataUrls.get(url);
 		let dataUrl = null;
 		try {
-			const blob = await (await fetch(url)).blob();
+			const fetched = await window.cmFetchImage(new URL(url, location.href).href);
+			if (!fetched) throw new Error(`not fetched: ${url}`);
+			const bytes = Uint8Array.from(atob(fetched.base64), (character) => character.charCodeAt(0));
+			const blob = new Blob([bytes], { type: fetched.type });
 			if (blob.type === 'image/svg+xml' || blob.size < inlineMax) {
 				dataUrl = await readAsDataUrl(blob);
 			} else {
@@ -217,5 +222,6 @@ async ({ inlineMax, largeImageWidth, thumbnailWidth, quality }) => {
 	}
 	frame.remove();
 	for (const fixed of fixedElements) root.appendChild(fixed);
-	return { html: root.outerHTML, elementCount };
+	const droppedImages = [...dataUrls].filter(([, dataUrl]) => !dataUrl).map(([url]) => url);
+	return { html: root.outerHTML, elementCount, droppedImages };
 };

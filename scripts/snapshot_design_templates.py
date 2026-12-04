@@ -18,7 +18,11 @@ installs it for this run only. The browser is the installed Chrome.
 """
 
 import argparse
+import base64
+import http.client
 import sys
+from http import HTTPStatus
+from urllib.parse import urlsplit
 
 from scripts.build_design_system import ROOT, SNAPSHOT_DIR
 
@@ -29,6 +33,10 @@ PLAYER_POSTER = ".video-js .vjs-poster"
 FLATTEN_OPTIONS = {"inlineMax": 6000, "largeImageWidth": 720, "thumbnailWidth": 336, "quality": 0.7}
 SETTLE_MS = 800
 LOAD_TIMEOUT_MS = 60_000
+IMAGE_TIMEOUT_S = 20
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
+# The site refuses a request with Python's default agent.
+USER_AGENT = "cinematacms-design-snapshot"
 
 # The site's own dark-mode switch (frontend/src/static/js/stores/ThemeStore.js).
 DARK_THEME = """() => {
@@ -59,10 +67,57 @@ def template_document(slug, fragment):
     )
 
 
-def snapshot(browser, url, slug, flatten_js, empty_content):
+def site_host(url):
+    """The host a snapshot may read from: the film page's host without `www.`."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        raise SystemExit(f"{url} is not an https URL")
+    return parts.hostname.removeprefix("www.")
+
+
+def on_site(url, host):
+    parts = urlsplit(url)
+    return parts.scheme == "https" and (parts.hostname == host or (parts.hostname or "").endswith(f".{host}"))
+
+
+def image_fetcher(host):
+    """Fetch an image on the site for flatten_live_page.js, outside the page's origin rules.
+
+    It uses http.client, not Playwright: a Playwright call inside an exposed
+    function blocks the sync API that is waiting on the page. A redirect is
+    not followed, so a fetch never leaves the site.
+    """
+
+    def fetch_image(url):
+        if not on_site(url, host):
+            return None
+        parts = urlsplit(url)
+        path = f"{parts.path or '/'}?{parts.query}" if parts.query else parts.path or "/"
+        connection = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=IMAGE_TIMEOUT_S)
+        try:
+            connection.request("GET", path, headers={"User-Agent": USER_AGENT})
+            response = connection.getresponse()
+            content_type = response.headers.get_content_type()
+            body = response.read(MAX_IMAGE_BYTES + 1)
+        except OSError, http.client.HTTPException:
+            return None
+        finally:
+            connection.close()
+        if response.status != HTTPStatus.OK or not content_type.startswith("image/") or len(body) > MAX_IMAGE_BYTES:
+            return None
+        return {"type": content_type, "base64": base64.b64encode(body).decode()}
+
+    return fetch_image
+
+
+def snapshot(browser, url, flatten_js, empty_content):
+    host = site_host(url)
     page = browser.new_page(viewport=VIEWPORT, device_scale_factor=1, color_scheme="dark")
     try:
+        page.expose_function("cmFetchImage", image_fetcher(host))
         page.goto(url, wait_until="networkidle", timeout=LOAD_TIMEOUT_MS)
+        if not on_site(page.url, host):
+            raise SystemExit(f"{url} redirected off the site to {page.url}")
         page.evaluate(DARK_THEME)
         if empty_content:
             if not page.evaluate(EMPTY_SLOT, CONTENT_AREA):
@@ -73,6 +128,12 @@ def snapshot(browser, url, slug, flatten_js, empty_content):
         result = page.evaluate(flatten_js, FLATTEN_OPTIONS)
     finally:
         page.close()
+    for dropped in result["droppedImages"]:
+        print(f"left out an image that is off {host} or could not be fetched: {dropped}", file=sys.stderr)
+    return result
+
+
+def write_template(slug, result):
     target = SNAPSHOT_DIR / f"{slug}.html"
     target.write_text(template_document(slug, result["html"]))
     print(f"wrote {target.relative_to(ROOT)}: {result['elementCount']} elements, {target.stat().st_size} bytes")
@@ -94,14 +155,15 @@ def main():
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
     flatten_js = FLATTEN.read_text()
     with sync_playwright() as playwright:
-        # Images on the site's media host are inlined with fetch(), which CORS
-        # would block from the page's origin.
-        browser = playwright.chromium.launch(channel="chrome", args=["--disable-web-security"])
+        browser = playwright.chromium.launch(channel="chrome")
         try:
-            snapshot(browser, args.film_page_url, "film-page", flatten_js, empty_content=False)
-            snapshot(browser, args.film_page_url, "page-shell", flatten_js, empty_content=True)
+            film_page = snapshot(browser, args.film_page_url, flatten_js, empty_content=False)
+            page_shell = snapshot(browser, args.film_page_url, flatten_js, empty_content=True)
         finally:
             browser.close()
+    # Both are written only after both captures succeed, so the pair always comes from one run.
+    write_template("film-page", film_page)
+    write_template("page-shell", page_shell)
     print("Run `make design-system` to add them to the export.")
     return 0
 
