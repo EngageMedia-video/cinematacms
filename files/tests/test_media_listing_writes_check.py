@@ -18,6 +18,22 @@ REPORTED = [
         "writes is_reviewed with update_or_create()",
     ),
     ("constructor", "Media(user=user, is_reviewed=True)", "writes is_reviewed with Media()"),
+    (
+        "update(**{...})",
+        'Media.objects.filter(pk=1).update(**{"state": "public"})',
+        "writes state with update() in **{",
+    ),
+    (
+        "get_or_create defaults",
+        'Media.objects.get_or_create(pk=1, defaults={"title": "x", "is_reviewed": True})',
+        "writes is_reviewed with get_or_create() in defaults=",
+    ),
+    (
+        "update_or_create create_defaults",
+        'Media.objects.update_or_create(pk=1, create_defaults={"encoding_status": "success"})',
+        "writes encoding_status with update_or_create() in create_defaults=",
+    ),
+    ("Media(**{...})", 'Media(**{"user": user, "state": "public"})', "writes state with Media() in **{"),
     ("bulk_update", 'Media.objects.bulk_update(rows, ["title", "state"])', "writes state with bulk_update()"),
     ("bulk_update fields=", 'Media.objects.bulk_update(rows, fields=("state",))', "writes state with bulk_update()"),
 ]
@@ -25,6 +41,9 @@ REPORTED = [
 ALLOWED = [
     ("reading", 'if media.state == "public": pass'),
     ("filter", 'Media.objects.filter(state="public", is_reviewed=True)'),
+    ("filter(**{...})", 'Media.objects.filter(**{"state": "public"})'),
+    ("other fields in defaults", 'Media.objects.get_or_create(pk=1, defaults={"title": "x"})'),
+    ("other fields in **{...}", 'Media.objects.filter(pk=1).update(**{"title": "x"})'),
     ("another field", 'media.visibility_window_state = "public"'),
     ("a local name", 'state = "private"'),
     ("setattr of another field", 'setattr(media, "title", "x")'),

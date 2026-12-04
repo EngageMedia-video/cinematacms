@@ -3,6 +3,7 @@ from datetime import datetime, time, timedelta
 from django import forms
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
+from django.db import transaction
 from django.utils import timezone
 from django_recaptcha.fields import ReCaptchaField
 
@@ -388,9 +389,11 @@ class MediaForm(forms.ModelForm):
         media = super(MediaForm, self).save(*args, **kwargs)
 
         # After the row exists: inserting a new media resets its state to the default.
-        change_visibility(media, visibility, self.user)
-        if "is_reviewed" in self.fields:
-            review(media, data.get("is_reviewed"), self.user)
+        # One transaction, so the form's Visibility and review apply together or not at all.
+        with transaction.atomic(using=media._state.db):
+            change_visibility(media, visibility, self.user)
+            if "is_reviewed" in self.fields:
+                review(media, data.get("is_reviewed"), self.user)
 
         return media
 

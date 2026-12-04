@@ -1,6 +1,7 @@
 """Visibility, review and encoding change only through files.media_operations (#1147, ADR 0002)."""
 
 import json
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -124,6 +125,38 @@ class PublishedRecordTests(TestCase):
         with self.assertRaises(Media.DoesNotExist):
             change_visibility(media, "public", self.owner)
 
+    def test_a_full_save_from_a_stale_instance_keeps_the_published_record(self):
+        media = create_test_media(self.owner, state="private")
+        stale = Media.objects.get(pk=media.pk)
+        change_visibility(media, "public", self.owner)
+        first = stored(media)
+
+        stale.title = "Edited elsewhere"
+        stale.save()
+        change_visibility(media, "private", self.staff)
+        change_visibility(media, "public", self.staff)
+
+        self.assertEqual(Media.objects.get(pk=media.pk).title, "Edited elsewhere")
+        self.assertEqual(
+            (stored(media)["published_at"], stored(media)["published_by"]),
+            (first["published_at"], self.owner.pk),
+        )
+
+    def test_a_copy_of_a_published_media_starts_unpublished(self):
+        media = create_test_media(self.owner, state="private")
+        change_visibility(media, "public", self.owner)
+        copy = Media.objects.get(pk=media.pk)
+        copy.pk = None
+        copy._state.adding = True
+        copy.uid = uuid.uuid4()
+        copy.friendly_token = ""
+
+        with patch.object(Media, "media_init", return_value=None), patch("files.models.notify_users"):
+            copy.save()
+
+        self.assertIsNotNone(stored(media)["published_at"])
+        self.assertEqual((stored(copy)["published_at"], stored(copy)["published_by"]), (None, None))
+
     def test_prepare_new_media_refuses_a_stored_media(self):
         media = create_test_media(self.owner, state="private")
 
@@ -204,6 +237,21 @@ class PublishedThroughTheSitesTests(TestCase):
         self.assertEqual(row["encoding_status"], "success")
         self.assertIsNotNone(row["published_at"])
         self.assertIsNone(row["published_by"])
+
+    def test_edit_page_applies_visibility_and_review_together_or_not_at_all(self):
+        editor = create_test_user(is_editor=True)
+        media = create_test_media(self.owner, state="private", is_reviewed=False)
+        self.client.force_login(editor)
+
+        with (
+            patch("files.forms.review", side_effect=RuntimeError("review failed")),
+            patch("files.methods.notify_users"),
+            self.assertRaises(RuntimeError),
+        ):
+            self._edit_page_post(media, is_reviewed="on")
+
+        row = stored(media)
+        self.assertEqual((row["state"], row["is_reviewed"], row["published_at"]), ("private", False, None))
 
     def test_owner_publishing_an_encoded_media_records_the_owner(self):
         media = create_test_media(self.owner, state="private")

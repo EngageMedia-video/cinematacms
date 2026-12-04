@@ -735,18 +735,23 @@ class Media(models.Model):
     # is a CharField with its own version (hls_version), so it is not listed.
     FILE_FIELDS = frozenset({"media_file", "thumbnail", "poster", "uploaded_thumbnail", "uploaded_poster", "sprites"})
 
-    def _columns_except_report_count(self):
-        """Name the loaded columns a full save writes, leaving out reported_times.
+    # Columns that only one writer changes: recount_reported_times() for the count,
+    # files/media_operations.py for the Published record.
+    _SINGLE_WRITER_COLUMNS = frozenset({"reported_times", "published_at", "published_by"})
 
-        recount_reported_times() is the only writer of the count. A full save from an
-        instance loaded before a Report arrived would write the old count back. Deferred
-        columns stay out, as in Django's own deferred save.
+    def _columns_for_full_save(self):
+        """Name the loaded columns a full save writes, leaving out the single-writer columns.
+
+        A full save from an instance loaded before that writer ran would write the old
+        value back: an old report count, or an empty Published record that would let
+        Published be recorded twice. Deferred columns stay out, as in Django's own
+        deferred save.
         """
         deferred = self.get_deferred_fields()
         return frozenset(
             field.name
             for field in self._meta.concrete_fields
-            if not field.primary_key and field.attname not in deferred and field.name != "reported_times"
+            if not field.primary_key and field.attname not in deferred and field.name not in self._SINGLE_WRITER_COLUMNS
         )
 
     def _updates_stored_row(self, force_insert):
@@ -943,10 +948,13 @@ class Media(models.Model):
                 update_fields = frozenset(update_fields) | {"edit_date"}
             written_fields = update_fields
         elif self._updates_stored_row(force_insert):
-            written_fields = self._columns_except_report_count()
+            written_fields = self._columns_for_full_save()
         else:
-            # A new row has no Reports yet, even when copied from a loaded media.
+            # A new row has no Reports and has never been Published, even when
+            # copied from a loaded media.
             self.reported_times = 0
+            self.published_at = None
+            self.published_by = None
             written_fields = None
         django_save_options = {
             "force_insert": force_insert,

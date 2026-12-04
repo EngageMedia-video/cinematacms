@@ -10,7 +10,9 @@ that module, a migration or a test:
   `media.state = "public"`;
 - `setattr(obj, "state", ...)` with the name written out;
 - one of those names as a keyword argument to `update()`, `create()`,
-  `get_or_create()`, `update_or_create()` or `Media(...)`;
+  `get_or_create()`, `update_or_create()` or `Media(...)`, or as a key of a
+  literal dictionary those calls unpack (`update(**{"state": ...})`) or take
+  as `defaults` or `create_defaults`;
 - one of those names in the field list of `bulk_update()`.
 
 Usage:
@@ -26,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OPERATIONS_MODULE = "files/media_operations.py"
 FIELDS = frozenset({"state", "is_reviewed", "encoding_status"})
 WRITING_CALLS = frozenset({"update", "create", "get_or_create", "update_or_create", "Media"})
+DEFAULTS_ARGUMENTS = frozenset({"defaults", "create_defaults"})
 FIX = f"change it through {OPERATIONS_MODULE} (ADR 0002)"
 
 
@@ -58,6 +61,18 @@ def _assigned_attributes(target):
         yield from _assigned_attributes(target.value)
 
 
+def _written_keywords(call):
+    """Yield (name, how) for each field name a write call passes, directly or in a literal dictionary."""
+    for keyword in call.keywords:
+        if keyword.arg in FIELDS:
+            yield keyword.arg, "as a keyword"
+        elif (keyword.arg is None or keyword.arg in DEFAULTS_ARGUMENTS) and isinstance(keyword.value, ast.Dict):
+            how = "in **{...}" if keyword.arg is None else f"in {keyword.arg}="
+            for key in keyword.value.keys:
+                if isinstance(key, ast.Constant) and key.value in FIELDS:
+                    yield key.value, how
+
+
 def violations(source, path="<source>"):
     """Return `(path, line, message)` for each write to a listing field in `source`."""
     found = []
@@ -75,9 +90,8 @@ def violations(source, path="<source>"):
                 if isinstance(field, ast.Constant) and field.value in FIELDS:
                     found.append((path, node.lineno, f"sets {field.value} with setattr(); {FIX}"))
             elif name in WRITING_CALLS:
-                for keyword in node.keywords:
-                    if keyword.arg in FIELDS:
-                        found.append((path, node.lineno, f"writes {keyword.arg} with {name}(); {FIX}"))
+                for field, how in _written_keywords(node):
+                    found.append((path, node.lineno, f"writes {field} with {name}() {how}; {FIX}"))
             elif name == "bulk_update":
                 for argument in [*node.args[1:], *(k.value for k in node.keywords if k.arg == "fields")]:
                     if isinstance(argument, ast.List | ast.Tuple | ast.Set):
