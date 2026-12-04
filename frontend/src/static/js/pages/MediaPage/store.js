@@ -1459,7 +1459,7 @@ class MediaPageStore extends EventEmitter {
 			// The new entry carries the viewer's permissions, so it shows in the section
 			// (with its status) without reloading the media.
 			this.appendCommunityImpact(response.data);
-			this.emit('community_impact_submit', response.data.uid);
+			this.emit('community_impact_submit', response.data.uid, response.data.status);
 		}
 		setTimeout(
 			function (ins) {
@@ -1477,7 +1477,7 @@ class MediaPageStore extends EventEmitter {
 			})
 			.then((response) => {
 				this.appendCommunityImpact(response.data, { keepPosition: true });
-				this.emit('community_impact_update', uid);
+				this.emit('community_impact_update', uid, response.data.status);
 			})
 			.catch((error) => {
 				this.emit('community_impact_update_fail', normalizeCommunityImpactSubmitError(error));

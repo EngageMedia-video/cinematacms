@@ -145,8 +145,6 @@ export default function ViewerInfoContent(props) {
 	const [communityImpacts, setCommunityImpacts] = useState(() => MediaPageStore.get('community-impacts'));
 	const [communityImpactSubmitStatus, setCommunityImpactSubmitStatus] = useState('idle');
 	const [communityImpactSubmitError, setCommunityImpactSubmitError] = useState(null);
-	// Whether the impact dialog last added an entry or edited one, for its success message.
-	const [communityImpactAction, setCommunityImpactAction] = useState('add');
 
 	function proceedMediaRemoval() {
 		MediaPageActions.removeMedia();
@@ -188,10 +186,27 @@ export default function ViewerInfoContent(props) {
 			setCommunityImpacts(MediaPageStore.get('community-impacts'));
 		}
 
-		function onCommunityImpactSubmit() {
+		function onCommunityImpactSaved() {
 			syncCommunityImpacts();
 			setCommunityImpactSubmitStatus('success');
 			setCommunityImpactSubmitError(null);
+		}
+
+		// Film owners and impact managers are approved at once; anyone else's entry waits for review.
+		function onCommunityImpactSubmit(uid, status) {
+			onCommunityImpactSaved();
+			PageActions.addNotification(
+				status === 'approved' ? 'Impact added.' : 'Impact submitted for review.',
+				'communityImpactSubmit'
+			);
+		}
+
+		function onCommunityImpactUpdate(uid, status) {
+			onCommunityImpactSaved();
+			PageActions.addNotification(
+				status === 'waiting_approval' ? 'Changes saved and sent for review.' : 'Changes saved.',
+				'communityImpactUpdate'
+			);
 		}
 
 		function onCommunityImpactSubmitFail(error) {
@@ -213,7 +228,7 @@ export default function ViewerInfoContent(props) {
 
 		MediaPageStore.on('community_impact_submit', onCommunityImpactSubmit);
 		MediaPageStore.on('community_impact_submit_fail', onCommunityImpactSubmitFail);
-		MediaPageStore.on('community_impact_update', onCommunityImpactSubmit);
+		MediaPageStore.on('community_impact_update', onCommunityImpactUpdate);
 		MediaPageStore.on('community_impact_update_fail', onCommunityImpactSubmitFail);
 		MediaPageStore.on('community_impact_delete', onCommunityImpactDelete);
 		MediaPageStore.on('community_impact_delete_fail', onCommunityImpactDeleteFail);
@@ -222,7 +237,7 @@ export default function ViewerInfoContent(props) {
 		return () => {
 			MediaPageStore.removeListener('community_impact_submit', onCommunityImpactSubmit);
 			MediaPageStore.removeListener('community_impact_submit_fail', onCommunityImpactSubmitFail);
-			MediaPageStore.removeListener('community_impact_update', onCommunityImpactSubmit);
+			MediaPageStore.removeListener('community_impact_update', onCommunityImpactUpdate);
 			MediaPageStore.removeListener('community_impact_update_fail', onCommunityImpactSubmitFail);
 			MediaPageStore.removeListener('community_impact_delete', onCommunityImpactDelete);
 			MediaPageStore.removeListener('community_impact_delete_fail', onCommunityImpactDeleteFail);
@@ -518,24 +533,15 @@ export default function ViewerInfoContent(props) {
 								<CommunityImpactSection
 									entries={communityImpacts}
 									canAdd={user?.is?.anonymous === false}
-									submitMessage={
-										communityImpactSubmitStatus === 'success'
-											? communityImpactAction === 'edit'
-												? 'Changes saved.'
-												: 'Submitted for review.'
-											: ''
-									}
 									submitStatus={communityImpactSubmitStatus}
 									submitError={communityImpactSubmitError}
 									onSubmitErrorClear={clearCommunityImpactSubmitError}
 									onAddImpact={(formValues) => {
-										setCommunityImpactAction('add');
 										setCommunityImpactSubmitStatus('submitting');
 										setCommunityImpactSubmitError(null);
 										MediaPageActions.submitCommunityImpact(formValues);
 									}}
 									onEditImpact={(entry, formValues) => {
-										setCommunityImpactAction('edit');
 										setCommunityImpactSubmitStatus('submitting');
 										setCommunityImpactSubmitError(null);
 										MediaPageActions.updateCommunityImpact(entry.uid, formValues);

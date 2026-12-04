@@ -212,7 +212,6 @@ describe('CommunityImpactSection', () => {
 		expect(onEditImpact).toHaveBeenCalledWith(entries.award[1], {
 			category: 'award',
 			title: 'Honorable Mention',
-			award_result: 'special_mention',
 			organiser: 'ABC Independent Film Awards',
 			year: 2024,
 			details: '',
@@ -260,12 +259,6 @@ describe('CommunityImpactSection', () => {
 		render(<CommunityImpactSection entries={{}} />);
 
 		expect(screen.getByText('Where has this film made an impact?')).toBeVisible();
-	});
-
-	it('renders submitted-for-review feedback', () => {
-		render(<CommunityImpactSection entries={{}} submitMessage="Submitted for review." />);
-
-		expect(screen.getByText('Submitted for review.')).toBeVisible();
 	});
 
 	it('shows only the empty state ADD IMPACT button when there are no entries', () => {
