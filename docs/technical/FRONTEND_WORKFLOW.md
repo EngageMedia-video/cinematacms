@@ -96,6 +96,10 @@ npm run test:run
 
 Use this for shared modern-track components such as the SVG icon system. Legacy package subprojects still keep their own build/test setups.
 
+### Design-System Export
+
+`make design-system` builds the files of the Cinemata design system (tokens, fonts, the shared components and their stories, page templates) into `frontend/build/design-system/project/`. See [design-system-export.md](design-system-export.md).
+
 ### Entry Points
 
 Each page type has a corresponding entry file in `frontend/src/entries/`:
@@ -275,6 +279,7 @@ cinematacms/
 | `make frontend-dev`   | Start Vite development server (HMR)            |
 | `make frontend-clean` | Clean all build directories                    |
 | `make quick-build`    | Build main app only (skips packages)           |
+| `make design-system`  | Build the design-system export                 |
 
 ## Configuration
 
