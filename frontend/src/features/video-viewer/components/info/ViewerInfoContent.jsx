@@ -1,6 +1,7 @@
 import React, { useContext, useState, useEffect, useId, useLayoutEffect, useRef } from 'react';
-import { UserConsumer } from '../../../../static/js/contexts/UserContext';
+import UserContext, { UserConsumer } from '../../../../static/js/contexts/UserContext';
 import SiteContext from '../../../../static/js/contexts/SiteContext';
+import PlaylistsContext from '../../../../static/js/contexts/PlaylistsContext';
 import PageStore from '../../../../static/js/pages/_PageStore';
 import * as PageActions from '../../../../static/js/pages/_PageActions';
 import MediaPageStore from '../../../../static/js/pages/MediaPage/store.js';
@@ -9,6 +10,7 @@ import { formatInnerLink } from '../../../../static/js/functions/formatInnerLink
 import { LinkifiedText } from '../../../shared/components/LinkifiedText';
 import { TabContent, TabView } from '../../../shared/components/TabView/TabView.jsx';
 import { Text } from '../../../shared/components/Text/Text.jsx';
+import { SaveToPlaylistDialog } from '../actions/MediaSaveButton';
 import { CommunityImpactSection } from '../community-impact';
 import { MediaAuthorBanner } from './MediaAuthorBanner.jsx';
 import { MediaMetaField } from './MediaMetaField.jsx';
@@ -106,6 +108,15 @@ const COMMUNITY_IMPACT_TAB = 'impact';
 export default function ViewerInfoContent(props) {
 	const description = props.description.trim();
 	const site = useContext(SiteContext);
+	const member = useContext(UserContext);
+	const playlistsConfig = useContext(PlaylistsContext);
+	const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+	// The same people the action bar offers Save To Playlist.
+	const canSaveToPlaylist = Boolean(
+		member?.is?.anonymous === false &&
+			member.can?.saveMedia &&
+			playlistsConfig?.mediaTypes?.includes(MediaPageStore.get('media-type'))
+	);
 	const productionCompanyContent = MediaPageStore.get('media-production-company');
 	const websiteContent = MediaPageStore.get('media-website');
 	const licenseContent = MediaPageStore.get('media-license-info');
@@ -261,6 +272,8 @@ export default function ViewerInfoContent(props) {
 		MediaPageStore.on('community_impact_thank', onCommunityImpactThank);
 		MediaPageStore.on('community_impact_thank_fail', onCommunityImpactThankFail);
 		MediaPageStore.on('loaded_media_data', syncCommunityImpacts);
+		MediaPageStore.on('media_playlist_addition_completed', syncCommunityImpacts);
+		MediaPageStore.on('media_playlist_removal_completed', syncCommunityImpacts);
 
 		return () => {
 			MediaPageStore.removeListener('community_impact_submit', onCommunityImpactSubmit);
@@ -272,6 +285,8 @@ export default function ViewerInfoContent(props) {
 			MediaPageStore.removeListener('community_impact_thank', onCommunityImpactThank);
 			MediaPageStore.removeListener('community_impact_thank_fail', onCommunityImpactThankFail);
 			MediaPageStore.removeListener('loaded_media_data', syncCommunityImpacts);
+			MediaPageStore.removeListener('media_playlist_addition_completed', syncCommunityImpacts);
+			MediaPageStore.removeListener('media_playlist_removal_completed', syncCommunityImpacts);
 		};
 	}, []);
 
@@ -579,10 +594,14 @@ export default function ViewerInfoContent(props) {
 									}}
 									onDeleteImpact={(entry) => MediaPageActions.deleteCommunityImpact(entry.uid)}
 									onThankImpact={(entry) => MediaPageActions.thankCommunityImpact(entry.uid)}
+									onAddToPlaylist={canSaveToPlaylist ? () => setSaveDialogOpen(true) : undefined}
 								/>
 							</div>
 						</TabContent>
 					</TabView>
+					{canSaveToPlaylist ? (
+						<SaveToPlaylistDialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen} />
+					) : null}
 				</div>
 			)}
 		</UserConsumer>

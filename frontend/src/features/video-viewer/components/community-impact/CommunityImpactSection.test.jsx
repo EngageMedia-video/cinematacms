@@ -310,22 +310,45 @@ describe('CommunityImpactSection', () => {
 		expect(within(playlists).getAllByRole('link')).toHaveLength(4);
 	});
 
-	it('renders the empty state when there are no entries', () => {
+	it('shows both empty states side by side when nothing is listed', () => {
 		render(<CommunityImpactSection entries={{}} />);
 
 		expect(screen.getByText('Where has this film made an impact?')).toBeVisible();
+		expect(within(group('Playlists')).getByText('0')).toBeVisible();
+		expect(within(group('Playlists')).getByText('Not in Playlist')).toBeVisible();
+		// The header and the empty impacts card each offer ADD IMPACT, as in the design.
+		expect(screen.getAllByRole('button', { name: 'ADD IMPACT' })).toHaveLength(2);
 	});
 
-	it('shows only the empty state ADD IMPACT button when there are no entries', () => {
-		render(<CommunityImpactSection entries={{}} />);
+	it('keeps the empty PLAYLISTS card beside listed impacts', () => {
+		render(<CommunityImpactSection entries={{ ...entries, saves: undefined }} />);
 
+		expect(group('Recognition')).toBeVisible();
+		expect(within(group('Playlists')).getByText('Not in Playlist')).toBeVisible();
+		expect(screen.queryByText('Where has this film made an impact?')).not.toBeInTheDocument();
 		expect(screen.getAllByRole('button', { name: 'ADD IMPACT' })).toHaveLength(1);
 	});
 
-	it('shows the header ADD IMPACT button once impacts are listed', () => {
-		render(<CommunityImpactSection entries={entries} />);
+	it('shows the impacts empty state beside listed playlists', () => {
+		render(<CommunityImpactSection entries={{ saves: entries.saves }} />);
 
-		expect(screen.getAllByRole('button', { name: 'ADD IMPACT' })).toHaveLength(1);
+		expect(screen.getByText('Where has this film made an impact?')).toBeVisible();
+		expect(within(group('Playlists')).getAllByRole('link')).toHaveLength(3);
+		expect(screen.queryByText('Not in Playlist')).not.toBeInTheDocument();
+	});
+
+	it('offers ADD TO PLAYLIST on the empty PLAYLISTS card only with a handler', async () => {
+		const user = userEvent.setup();
+		const onAddToPlaylist = vi.fn();
+		const { rerender } = render(<CommunityImpactSection entries={{}} onAddToPlaylist={onAddToPlaylist} />);
+
+		await user.click(screen.getByRole('button', { name: 'ADD TO PLAYLIST' }));
+
+		expect(onAddToPlaylist).toHaveBeenCalledTimes(1);
+
+		rerender(<CommunityImpactSection entries={{}} />);
+
+		expect(screen.queryByRole('button', { name: 'ADD TO PLAYLIST' })).not.toBeInTheDocument();
 	});
 
 	it('hides every ADD IMPACT button when adding is not allowed', () => {
@@ -344,7 +367,7 @@ describe('CommunityImpactSection', () => {
 
 		render(<CommunityImpactSection entries={{}} onAddImpact={onAddImpact} />);
 
-		await user.click(screen.getByRole('button', { name: 'ADD IMPACT' }));
+		await user.click(screen.getAllByRole('button', { name: 'ADD IMPACT' })[0]);
 		await user.click(screen.getByRole('radio', { name: /^Article or Review/ }));
 		await user.type(screen.getByLabelText('Title'), 'Films that changed the conversation');
 		await user.type(screen.getByLabelText('Year'), '2023');
@@ -375,7 +398,7 @@ describe('CommunityImpactSection', () => {
 			/>
 		);
 
-		await user.click(screen.getByRole('button', { name: 'ADD IMPACT' }));
+		await user.click(screen.getAllByRole('button', { name: 'ADD IMPACT' })[0]);
 		await user.click(screen.getByRole('button', { name: 'CANCEL' }));
 
 		expect(onSubmitErrorClear).toHaveBeenCalledTimes(1);
@@ -395,7 +418,7 @@ describe('CommunityImpactSection', () => {
 			/>
 		);
 
-		await user.click(screen.getByRole('button', { name: 'ADD IMPACT' }));
+		await user.click(screen.getAllByRole('button', { name: 'ADD IMPACT' })[0]);
 
 		expect(screen.getByText('Link is not trustworthy. Please use a secure HTTPS link.')).toBeVisible();
 	});

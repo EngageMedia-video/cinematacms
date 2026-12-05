@@ -1,14 +1,15 @@
 import PropTypes from 'prop-types';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Button, ConfirmationDialogContent, Dialog, DialogClose } from '../../../shared/components';
+import { cn } from '../../../shared/utils/classNames';
 import { AddImpactDialog } from './AddImpactDialog';
-import { ImpactEmptyState } from './ImpactEmptyState';
+import { ImpactEmptyState, PlaylistsEmptyState } from './ImpactEmptyState';
 import { ImpactEntry } from './ImpactEntry';
 import { IMPACT_GROUP_PREVIEW_COUNT, ImpactGroup, ImpactPlaylistItem } from './ImpactGroup';
 import { getImpactPlaylists, groupImpactEntries } from './utils/groupImpactEntries';
 
 const ADD_BUTTON_CLASSES =
-	'h-10 w-full shrink-0 justify-center bg-bg-secondary px-4 py-0 text-text-on-primary hover:bg-bg-secondary-hover focus-visible:ring-2 focus-visible:ring-ring-focus @lg:w-fit';
+	'h-10 shrink-0 justify-center bg-bg-secondary px-4 py-0 text-text-on-primary hover:bg-bg-secondary-hover focus-visible:ring-2 focus-visible:ring-ring-focus';
 
 function previewOf(items, expanded) {
 	return expanded ? items : items.slice(0, IMPACT_GROUP_PREVIEW_COUNT);
@@ -19,6 +20,7 @@ export function CommunityImpactSection({
 	description = 'For filmmakers & viewers. A list of where the film has been screened, written about, taught, or recognised',
 	entries = {},
 	onAddImpact,
+	onAddToPlaylist,
 	onDeleteImpact,
 	onEditImpact,
 	onSubmitErrorClear,
@@ -35,7 +37,6 @@ export function CommunityImpactSection({
 	const headingId = useId();
 	const groups = useMemo(() => groupImpactEntries(entries), [entries]);
 	const { playlists, count: playlistCount } = useMemo(() => getImpactPlaylists(entries), [entries]);
-	const hasImpact = groups.length > 0 || playlists.length > 0;
 
 	useEffect(() => {
 		if (submitStatus === 'success') {
@@ -88,6 +89,9 @@ export function CommunityImpactSection({
 				title="Playlists"
 				iconKey="saves"
 				count={playlistCount}
+				// An empty card fills its column, so it ends level with the impacts beside it.
+				className={playlists.length ? undefined : 'min-h-[360px] flex-1'}
+				emptyState={playlists.length ? null : <PlaylistsEmptyState onAddToPlaylist={onAddToPlaylist} />}
 				expanded={expanded}
 				showToggle={playlists.length > IMPACT_GROUP_PREVIEW_COUNT}
 				onToggleExpanded={() => toggleGroup('saves')}
@@ -105,11 +109,10 @@ export function CommunityImpactSection({
 				{title}
 			</h2>
 
-			<div className="flex flex-col gap-4 @lg:flex-row @lg:items-center @lg:justify-between">
+			<div className="flex items-start justify-between gap-4 @lg:items-center">
 				<p className="body-body-14-regular m-0 max-w-[697px] text-text-muted">{description}</p>
 
-				{/* The empty state carries its own ADD IMPACT button, so the header shows one only once impacts are listed. */}
-				{canAdd && hasImpact ? (
+				{canAdd ? (
 					<Button className={ADD_BUTTON_CLASSES} onClick={openAddDialog}>
 						ADD IMPACT
 					</Button>
@@ -118,50 +121,42 @@ export function CommunityImpactSection({
 
 			<hr className="m-0 border-0 border-t border-border" />
 
-			{hasImpact ? (
-				<div className="grid grid-cols-1 items-start gap-4 @4xl:grid-cols-3">
+			{/* Impacts and playlists sit side by side once there is room, so the taller of the two sets
+			    the height instead of both stacking. Only the empty PLAYLISTS card stretches to it. */}
+			<div className="grid grid-cols-1 gap-4 @2xl:grid-cols-3">
+				<div className="flex flex-col gap-5 @2xl:col-span-2 @2xl:self-start">
 					{groups.length ? (
-						<div
-							className={
-								playlists.length
-									? 'flex flex-col gap-5 @4xl:col-span-2'
-									: 'flex flex-col gap-5 @4xl:col-span-3'
-							}
-						>
-							{groups.map((group) => {
-								const expanded = expandedGroups.has(group.key);
+						groups.map((group) => {
+							const expanded = expandedGroups.has(group.key);
 
-								return (
-									<ImpactGroup
-										key={group.key}
-										title={group.title}
-										iconKey={group.key}
-										count={group.entries.length}
-										expanded={expanded}
-										showToggle={group.entries.length > IMPACT_GROUP_PREVIEW_COUNT}
-										onToggleExpanded={() => toggleGroup(group.key)}
-									>
-										{previewOf(group.entries, expanded).map((entry) => (
-											<ImpactEntry
-												key={entry.uid ?? `${entry.category}-${entry.title}`}
-												entry={entry}
-												onEdit={onEditImpact ? openEditDialog : undefined}
-												onDelete={onDeleteImpact ? setDeletingEntry : undefined}
-												onThank={onThankImpact}
-											/>
-										))}
-									</ImpactGroup>
-								);
-							})}
-						</div>
-					) : null}
-					{playlists.length ? (
-						<div className={groups.length ? undefined : '@4xl:col-span-3'}>{renderPlaylists()}</div>
-					) : null}
+							return (
+								<ImpactGroup
+									key={group.key}
+									title={group.title}
+									iconKey={group.key}
+									count={group.entries.length}
+									expanded={expanded}
+									showToggle={group.entries.length > IMPACT_GROUP_PREVIEW_COUNT}
+									onToggleExpanded={() => toggleGroup(group.key)}
+								>
+									{previewOf(group.entries, expanded).map((entry) => (
+										<ImpactEntry
+											key={entry.uid ?? `${entry.category}-${entry.title}`}
+											entry={entry}
+											onEdit={onEditImpact ? openEditDialog : undefined}
+											onDelete={onDeleteImpact ? setDeletingEntry : undefined}
+											onThank={onThankImpact}
+										/>
+									))}
+								</ImpactGroup>
+							);
+						})
+					) : (
+						<ImpactEmptyState canAdd={canAdd} onAddImpact={openAddDialog} />
+					)}
 				</div>
-			) : (
-				<ImpactEmptyState canAdd={canAdd} onAddImpact={openAddDialog} />
-			)}
+				<div className={cn('flex flex-col', playlists.length && '@2xl:self-start')}>{renderPlaylists()}</div>
+			</div>
 
 			<AddImpactDialog
 				open={dialogOpen}
@@ -257,6 +252,8 @@ CommunityImpactSection.propTypes = {
 		teaching: entryCategoryShape,
 	}),
 	onAddImpact: PropTypes.func,
+	// Opens the save-to-playlist dialog; without it the empty PLAYLISTS card offers no button.
+	onAddToPlaylist: PropTypes.func,
 	onDeleteImpact: PropTypes.func,
 	onEditImpact: PropTypes.func,
 	onSubmitErrorClear: PropTypes.func,
