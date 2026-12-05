@@ -113,8 +113,12 @@ The per-type columns leave the model but stay in the table, so processes of the
 previous release keep working between `migrate` and the restart, and after a
 rollback of the code. Each column has a database default, and so does
 `channels_by_type`, so rows that either release inserts satisfy `NOT NULL`. A
-choice saved through the previous release after the copy runs stays in the old
-columns only. A later release drops the columns. The reverse of `0003` restores
+database trigger copies each old column that a process of the previous release
+changes into `channels_by_type`, so a choice saved there after the copy runs is
+kept. This release never writes the old columns, so they are stale for any
+choice saved here; after a rollback of the code, the previous release shows
+those stale values. A later release drops the columns, the trigger and its
+function. The reverse of `0003` restores
 the columns from `channels_by_type`.
 
 ## Add a notification type

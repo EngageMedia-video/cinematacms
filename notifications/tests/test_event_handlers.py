@@ -6,7 +6,7 @@ from django.db import transaction
 from django.test import Client, TestCase, override_settings
 
 from events.models import DomainEvent, EventHandlerRun, HandlerRunStatus
-from files.models import Comment, Playlist, PlaylistMedia
+from files.models import Comment, Media, Playlist, PlaylistMedia
 from files.tests.helpers import create_test_user
 from notifications.event_handlers import comment_recipients, notify_comment_posted
 from notifications.models import Notification, NotificationPreference
@@ -139,6 +139,28 @@ class CommentPostedTest(TestCase):
             ["reply"],
         )
 
+    def test_a_reply_shows_the_title_only_to_an_author_who_can_still_see_the_film(self, send_email):
+        cases = [
+            ("public", "film_owner replied to your comment on 'Tide'"),
+            ("private", "film_owner replied to your comment"),
+        ]
+        for state, expected in cases:
+            with self.subTest(state):
+                Notification.objects.all().delete()
+                parent = Comment.objects.create(user=self.author, media=self.media, text="first")
+                Media.objects.filter(pk=self.media.pk).update(state=state)
+                self.client.force_login(self.owner)
+                run_on_commit(self, self.client)
+
+                self._post("thanks", parent=parent)
+
+                notification = Notification.objects.get(recipient=self.author)
+                self.assertEqual((notification.notification_type, notification.message), ("reply", expected))
+                rendered = send_email.call_args.args[1]
+                self.assertIn(expected, rendered.email_subject)
+                if state == "private":
+                    self.assertNotIn("Tide", rendered.email_subject + rendered.email_body)
+
     def test_the_owner_commenting_on_their_own_media_gets_nothing(self, _):
         self.client.force_login(self.owner)
         run_on_commit(self, self.client)
@@ -222,6 +244,18 @@ class MediaAddedToPlaylistTest(TestCase):
         self.assertEqual(
             notification.source_key, f"playlist_media:{PlaylistMedia.objects.get(playlist=self.playlist).pk}"
         )
+
+    def test_adding_media_already_in_the_playlist_adds_no_row_and_no_event(self):
+        # The film is first, so the next position (2) is not its own.
+        PlaylistMedia.objects.create(playlist=self.playlist, media=self.media, ordering=1)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self._add()
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(PlaylistMedia.objects.filter(playlist=self.playlist, media=self.media).count(), 1)
+        self.assertFalse(DomainEvent.objects.exists())
+        self.assertFalse(Notification.objects.exists())
 
     def test_a_playlist_deleted_before_the_handler_runs_completes_quietly(self):
         with self.captureOnCommitCallbacks(execute=False) as callbacks:

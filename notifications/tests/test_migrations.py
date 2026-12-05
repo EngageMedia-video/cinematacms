@@ -96,13 +96,8 @@ class ChannelPreferenceMigrationTest(TransactionTestCase):
 
         self.assertTrue(set(OLD_COLUMNS) <= _columns())
         self.assertFalse(set(FILTER_COLUMNS) & _columns())
-        # The previous release reads, inserts and updates rows through the old columns.
         OldPreference = _old_model()
         self.assertEqual(OldPreference.objects.get(user_id=existing.pk).on_like, "none")
-        newcomer = create_test_user()
-        OldPreference.objects.create(user_id=newcomer.pk)
-        OldPreference.objects.filter(user_id=newcomer.pk).update(on_comment="in_app")
-        self.assertEqual(NotificationPreference.objects.get(user=newcomer).channels_by_type, {})
         # This release inserts rows without the old columns, which take their old defaults.
         current = create_test_user()
         NotificationPreference.objects.create(user=current, channels_by_type={"like": []})
@@ -110,6 +105,51 @@ class ChannelPreferenceMigrationTest(TransactionTestCase):
             [getattr(OldPreference.objects.get(user_id=current.pk), column) for column in OLD_COLUMNS],
             ["email", "email", "in_app", "email", "email", "in_app", "in_app"],
         )
+        self.assertEqual(NotificationPreference.objects.get(user=current).channels_by_type, {"like": []})
+
+    def test_a_choice_saved_by_the_previous_release_reaches_the_channels(self):
+        call_command("migrate", "notifications", AFTER[1], verbosity=0)
+        OldPreference = _old_model()
+
+        def channels(user):
+            return NotificationPreference.objects.get(user=user).channels_by_type
+
+        inserted = create_test_user()
+        OldPreference.objects.create(user_id=inserted.pk, on_comment="none", on_like="email")
+        self.assertEqual(channels(inserted), {"comment": [], "like": ["in_app", "email"]})
+
+        updated = create_test_user()
+        NotificationPreference.objects.create(
+            user=updated, channels_by_type={"comment": [], "role_upgraded": ["in_app"]}
+        )
+        # The old columns still hold their defaults, so comment=[] saved by this release is stale in them.
+        cases = [
+            (
+                "a changed column",
+                {"on_reply": "in_app"},
+                {"comment": [], "reply": ["in_app"], "role_upgraded": ["in_app"]},
+            ),
+            (
+                "a save that rewrites the unchanged columns",
+                {"on_comment": "email", "on_reply": "in_app", "on_follow": "none"},
+                {"comment": [], "reply": ["in_app"], "follow": [], "role_upgraded": ["in_app"]},
+            ),
+            (
+                "a column back to its default",
+                {"on_reply": "email"},
+                {"comment": [], "follow": [], "role_upgraded": ["in_app"]},
+            ),
+        ]
+        for name, values, expected in cases:
+            with self.subTest(name):
+                OldPreference.objects.filter(user_id=updated.pk).update(**values)
+                self.assertEqual(channels(updated), expected)
+
+        # This release's own writes never touch the old columns, so the trigger leaves them alone.
+        preference = NotificationPreference.objects.get(user=updated)
+        preference.set_channels("like", [])
+        preference.save()
+        self.assertEqual(channels(updated), {"comment": [], "follow": [], "like": [], "role_upgraded": ["in_app"]})
 
     def test_reverse_restores_the_columns_from_the_channels(self):
         call_command("migrate", "notifications", AFTER[1], verbosity=0)

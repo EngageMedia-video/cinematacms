@@ -56,10 +56,17 @@ def render_comment(*, recipient, actor, target, context):
 
 
 def render_reply(*, recipient, actor, target, context):
+    from files.methods import can_user_view_media
+
     media = target.media
+    # The parent comment's author may have lost access to the film since they commented.
+    if can_user_view_media(recipient, media):
+        message = f"{_actor_name(actor)} replied to your comment on '{media.title}'"
+    else:
+        message = f"{_actor_name(actor)} replied to your comment"
     return rendered(
         recipient,
-        f"{_actor_name(actor)} replied to your comment on '{media.title}'",
+        message,
         _media_url(media),
         _media_metadata(media, comment_id=target.id, parent_comment_id=target.parent_id),
     )
