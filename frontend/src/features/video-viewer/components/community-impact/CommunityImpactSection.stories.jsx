@@ -4,6 +4,8 @@ import { CommunityImpactSection } from './CommunityImpactSection';
 const CONTRIBUTOR = 'Member - Impact Contributor';
 const OWNER = 'Owner of Video';
 const OTHER = 'Another Member';
+// Entries the film's owner has already thanked.
+const THANKED_UIDS = new Set(['screening-2']);
 const NINE_MONTHS_AGO = new Date(Date.now() - 270 * 24 * 60 * 60 * 1000).toISOString();
 const MURAL = '“Ang Kalikasan ay Nakikinig” (Nature Is Listening), mural by Kolektibong Pintura';
 const MURAL_DETAILS =
@@ -135,7 +137,14 @@ const VIEWER_RULES = {
 		remove: true,
 		review: item.status === 'waiting_approval',
 	}),
-	owner: () => ({ sees: true, edit: true, remove: true, review: false }),
+	owner: (item) => ({
+		sees: true,
+		edit: true,
+		remove: true,
+		review: false,
+		// The owner can thank someone else for an approved entry, once.
+		thank: item.status === 'approved' && item.author_name !== OWNER && !THANKED_UIDS.has(item.uid),
+	}),
 };
 
 function impactsFor(viewer) {
@@ -152,6 +161,7 @@ function impactsFor(viewer) {
 				viewer_can_edit: Boolean(access?.edit),
 				viewer_can_delete: Boolean(access?.remove),
 				viewer_review_url: access?.review ? `/manage/film-impact/${item.uid}/review` : '',
+				viewer_can_thank: Boolean(access?.thank),
 			}));
 	}
 
@@ -176,6 +186,7 @@ const meta = {
 		onAddImpact: fn(),
 		onDeleteImpact: fn(),
 		onEditImpact: fn(),
+		onThankImpact: fn(),
 	},
 	render: (args) => (
 		<div className="bg-bg-page p-space-lg">
@@ -229,6 +240,15 @@ export const AdminViewer = {
 
 export const OwnerViewer = {
 	args: { entries: impactsFor('owner') },
+	play: async ({ args, canvasElement }) => {
+		const canvas = within(canvasElement);
+		const thanked = canvas.getByRole('article', { name: 'Kuala Lumpur Community Film Night' });
+
+		await expect(within(thanked).queryByRole('button', { name: /^Say thanks/ })).not.toBeInTheDocument();
+		await expect(canvas.queryByRole('button', { name: /^Say thanks to Owner of Video/ })).not.toBeInTheDocument();
+		await userEvent.click(canvas.getByRole('button', { name: `Say thanks to ${CONTRIBUTOR} for Best Editing` }));
+		await expect(args.onThankImpact).toHaveBeenCalledWith(expect.objectContaining({ uid: 'award-1' }));
+	},
 };
 
 export const ViewAll = {

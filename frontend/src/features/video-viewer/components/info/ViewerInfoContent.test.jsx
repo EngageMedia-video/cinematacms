@@ -168,7 +168,28 @@ describe('ViewerInfoContent', () => {
 
 			expect(PageActions.addNotification).toHaveBeenCalledWith('Impact deleted.', 'communityImpactDelete');
 		});
-	});
+
+		it('tells the film owner their thanks were sent', () => {
+			renderViewerInfoContent();
+
+			emitMediaPageEvent('community_impact_thank', 'impact-uid', 'Dewi Lestari');
+
+			expect(PageActions.addNotification).toHaveBeenCalledWith(
+				'Thanks sent to Dewi Lestari.',
+				'communityImpactThank'
+			);
+		});
+
+		it('tells the film owner when their thanks could not be sent', () => {
+			renderViewerInfoContent();
+
+			emitMediaPageEvent('community_impact_thank_fail', 'impact-uid');
+
+			expect(PageActions.addNotification).toHaveBeenCalledWith(
+				'Your thanks could not be sent. Please try again.',
+				'communityImpactThankFail'
+			);
+		});	});
 
 	it('shows content sensitivity below topic metadata when present', () => {
 		storeMocks.state.topics = [{ title: 'Labor Rights', url: '/topics/labor-rights' }];

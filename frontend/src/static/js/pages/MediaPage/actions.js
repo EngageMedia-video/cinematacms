@@ -83,6 +83,13 @@ export function deleteCommunityImpact(uid) {
 	});
 }
 
+export function thankCommunityImpact(uid) {
+	Dispatcher.dispatch({
+		type: 'THANK_COMMUNITY_IMPACT',
+		uid,
+	});
+}
+
 export function createPlaylist(playlist_data) {
 	Dispatcher.dispatch({
 		type: 'CREATE_PLAYLIST',

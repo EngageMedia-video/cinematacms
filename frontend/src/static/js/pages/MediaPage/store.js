@@ -1338,6 +1338,9 @@ class MediaPageStore extends EventEmitter {
 			case 'DELETE_COMMUNITY_IMPACT':
 				this.deleteCommunityImpact(action.uid);
 				break;
+			case 'THANK_COMMUNITY_IMPACT':
+				this.thankCommunityImpact(action.uid);
+				break;
 			case 'CREATE_PLAYLIST':
 				postRequest(
 					this.mediacms_config.api.playlists,
@@ -1493,6 +1496,20 @@ class MediaPageStore extends EventEmitter {
 			})
 			.catch(() => {
 				this.emit('community_impact_delete_fail', uid);
+			});
+	}
+
+	thankCommunityImpact(uid) {
+		axios
+			.post(this.communityImpactAPIUrl + '/' + uid + '/thanks', null, {
+				headers: { 'X-CSRFToken': getCSRFToken() },
+			})
+			.then((response) => {
+				this.appendCommunityImpact(response.data, { keepPosition: true });
+				this.emit('community_impact_thank', uid, response.data.author_name || response.data.author_username);
+			})
+			.catch(() => {
+				this.emit('community_impact_thank_fail', uid);
 			});
 	}
 

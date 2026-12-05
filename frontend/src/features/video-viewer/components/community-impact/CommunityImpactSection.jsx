@@ -22,6 +22,7 @@ export function CommunityImpactSection({
 	onDeleteImpact,
 	onEditImpact,
 	onSubmitErrorClear,
+	onThankImpact,
 	submitError = null,
 	submitStatus = 'idle',
 	title = "Film's Impact",
@@ -146,6 +147,7 @@ export function CommunityImpactSection({
 												entry={entry}
 												onEdit={onEditImpact ? openEditDialog : undefined}
 												onDelete={onDeleteImpact ? setDeletingEntry : undefined}
+												onThank={onThankImpact}
 											/>
 										))}
 									</ImpactGroup>
@@ -258,6 +260,7 @@ CommunityImpactSection.propTypes = {
 	onDeleteImpact: PropTypes.func,
 	onEditImpact: PropTypes.func,
 	onSubmitErrorClear: PropTypes.func,
+	onThankImpact: PropTypes.func,
 	submitError: PropTypes.shape({
 		field: PropTypes.string,
 		message: PropTypes.string.isRequired,
