@@ -65,7 +65,7 @@ export default class ViewerInfo extends React.PureComponent {
 		}
 
 		return !this.state.videoLoaded ? null : (
-			<div className="viewer-info" ref={this.props.containerRef}>
+			<div className="viewer-info">
 				<div className="viewer-info-inner">
 					{this.renderTitleBanner({ allowDownload, categories, published, title, views })}
 
