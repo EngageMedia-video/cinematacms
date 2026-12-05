@@ -2584,11 +2584,11 @@ class PlaylistDetail(APIView):
                         )
                     else:
                         with transaction.atomic():
-                            obj, created = PlaylistMedia.objects.get_or_create(
-                                playlist=playlist,
-                                media=media,
-                                defaults={"ordering": media_in_playlist + 1},
-                            )
+                            # Earlier releases could add a film twice, so reuse its first row and leave any others.
+                            obj = PlaylistMedia.objects.filter(playlist=playlist, media=media).first()
+                            created = obj is None
+                            if created:
+                                obj = PlaylistMedia(playlist=playlist, media=media, ordering=media_in_playlist + 1)
                             obj.save()
                             if created:
                                 emit(
