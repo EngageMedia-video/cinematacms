@@ -8,20 +8,44 @@ import { formatRelativeImpactTime } from './utils/formatDate';
 // Entries a group shows before VIEW ALL.
 export const IMPACT_GROUP_PREVIEW_COUNT = 3;
 
-export function ImpactGroup({
-	children,
-	className,
-	count,
-	emptyState = null,
-	expanded = false,
-	iconKey,
-	onToggleExpanded,
-	showToggle = false,
-	title,
-}) {
-	const headingId = useId();
-	const listId = useId();
+// The Figma "CI Categories" row: the category icon, its title, and the count. The group card and
+// the VIEW ALL dialog share it.
+export function ImpactGroupHeading({ as: Heading = 'h3', count, iconKey, id, title }) {
 	const config = getImpactIconConfig(iconKey);
+
+	return (
+		<div className="flex min-w-0 items-center gap-3">
+			<span
+				aria-hidden="true"
+				className={cn(
+					'inline-flex size-8 shrink-0 items-center justify-center rounded-full',
+					config.iconShellClassName
+				)}
+			>
+				<Icon name={config.iconName} size={18} decorative />
+			</span>
+			<div className="flex min-w-0 items-center gap-2">
+				<Heading id={id} className="body-body-14-medium m-0 uppercase text-text-subtle">
+					{title}
+				</Heading>
+				<span className="caption-caption-10-semibold inline-flex h-[18px] min-w-[23px] shrink-0 items-center justify-center rounded-full bg-bg-count px-1.5 tabular-nums text-text-on-count">
+					{count.toLocaleString()}
+				</span>
+			</div>
+		</div>
+	);
+}
+
+ImpactGroupHeading.propTypes = {
+	as: PropTypes.oneOf(['h2', 'h3']),
+	count: PropTypes.number.isRequired,
+	iconKey: PropTypes.string.isRequired,
+	id: PropTypes.string,
+	title: PropTypes.string.isRequired,
+};
+
+export function ImpactGroup({ children, className, count, emptyState = null, iconKey, onViewAll, title }) {
+	const headingId = useId();
 
 	return (
 		<section
@@ -31,45 +55,23 @@ export function ImpactGroup({
 				className
 			)}
 		>
-			{/* In the narrow PLAYLISTS column the toggle wraps below the title instead of covering the count. */}
+			{/* In the narrow PLAYLISTS column VIEW ALL wraps below the title instead of covering the count. */}
 			<div className="flex flex-wrap items-center justify-between gap-x-3">
-				<div className="flex min-w-0 items-center gap-3">
-					<span
-						aria-hidden="true"
-						className={cn(
-							'inline-flex size-8 shrink-0 items-center justify-center rounded-full',
-							config.iconShellClassName
-						)}
-					>
-						<Icon name={config.iconName} size={18} decorative />
-					</span>
-					<div className="flex min-w-0 items-center gap-2">
-						<h3 id={headingId} className="body-body-14-medium m-0 uppercase text-text-subtle">
-							{title}
-						</h3>
-						<span className="caption-caption-10-semibold inline-flex h-[18px] min-w-[23px] shrink-0 items-center justify-center rounded-full bg-bg-count px-1.5 tabular-nums text-text-on-count">
-							{count.toLocaleString()}
-						</span>
-					</div>
-				</div>
-				{showToggle ? (
+				<ImpactGroupHeading id={headingId} count={count} iconKey={iconKey} title={title} />
+				{onViewAll ? (
 					<Button
 						variant="text"
 						className="ml-auto shrink-0 px-2 py-2 text-text-accent hover:text-text-link-hover focus-visible:ring-2 focus-visible:ring-ring-focus"
-						aria-controls={listId}
-						aria-expanded={expanded}
-						onClick={onToggleExpanded}
+						aria-haspopup="dialog"
+						aria-label={`View all: ${title}`}
+						onClick={onViewAll}
 					>
-						{expanded ? 'VIEW LESS' : 'VIEW ALL'}
+						VIEW ALL
 					</Button>
 				) : null}
 			</div>
 			<div aria-hidden="true" className="my-[7.5px] h-px w-full bg-border" />
-			{emptyState ?? (
-				<ul id={listId} className="m-0 flex list-none flex-col gap-3 p-0 sm:pl-[30px]">
-					{children}
-				</ul>
-			)}
+			{emptyState ?? <ul className="m-0 flex list-none flex-col gap-3 p-0 sm:pl-[30px]">{children}</ul>}
 		</section>
 	);
 }
@@ -80,10 +82,9 @@ ImpactGroup.propTypes = {
 	count: PropTypes.number.isRequired,
 	// Shown in place of the list while the group has nothing to list.
 	emptyState: PropTypes.node,
-	expanded: PropTypes.bool,
 	iconKey: PropTypes.string.isRequired,
-	onToggleExpanded: PropTypes.func,
-	showToggle: PropTypes.bool,
+	// Opens the dialog that lists every entry; without it the group offers no VIEW ALL.
+	onViewAll: PropTypes.func,
 	title: PropTypes.string.isRequired,
 };
 

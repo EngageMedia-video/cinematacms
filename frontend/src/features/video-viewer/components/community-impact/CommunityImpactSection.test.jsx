@@ -144,7 +144,7 @@ describe('CommunityImpactSection', () => {
 		).not.toBeInTheDocument();
 	});
 
-	it('previews three entries in a group and reveals the rest on VIEW ALL', async () => {
+	it('previews three entries in a group and lists them all in the VIEW ALL dialog', async () => {
 		const user = userEvent.setup();
 
 		render(<CommunityImpactSection entries={entries} />);
@@ -155,14 +155,57 @@ describe('CommunityImpactSection', () => {
 				.getAllByRole('article')
 				.map((entry) => entry.getAttribute('aria-label'))
 		).toEqual(['Kuala Lumpur Community Film Night', 'Manila Community Film Night', 'Bali Community Film Night']);
-		expect(within(group('Recognition')).queryByRole('button', { name: 'VIEW ALL' })).not.toBeInTheDocument();
+		expect(within(group('Recognition')).queryByRole('button', { name: /^View all/ })).not.toBeInTheDocument();
 
-		const viewAll = within(screenings).getByRole('button', { name: 'VIEW ALL' });
-		expect(viewAll).toHaveAttribute('aria-expanded', 'false');
+		const viewAll = within(screenings).getByRole('button', { name: 'View all: Screened at' });
+		expect(viewAll).toHaveTextContent('VIEW ALL');
+		expect(viewAll).toHaveAttribute('aria-haspopup', 'dialog');
 		await user.click(viewAll);
 
-		expect(within(screenings).getAllByRole('article')).toHaveLength(4);
-		expect(within(screenings).getByRole('button', { name: 'VIEW LESS' })).toHaveAttribute('aria-expanded', 'true');
+		const dialog = screen.getByRole('dialog', { name: 'Screened at' });
+		expect(within(dialog).getByRole('heading', { level: 2, name: 'Screened at' })).toBeVisible();
+		expect(within(dialog).getByText('4')).toBeVisible();
+		expect(
+			within(dialog)
+				.getAllByRole('article')
+				.map((entry) => entry.getAttribute('aria-label'))
+		).toEqual([
+			'Kuala Lumpur Community Film Night',
+			'Manila Community Film Night',
+			'Bali Community Film Night',
+			'Hanoi Doc Week',
+		]);
+
+		await user.keyboard('{Escape}');
+		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+		expect(viewAll).toHaveFocus();
+	});
+
+	it('moves to the delete confirmation from the VIEW ALL dialog', async () => {
+		const user = userEvent.setup();
+		const onDeleteImpact = vi.fn();
+		const hanoi = { ...entries.screening[3], viewer_can_delete: true };
+
+		render(
+			<CommunityImpactSection
+				entries={{ screening: [...entries.screening.slice(0, 3), hanoi] }}
+				onDeleteImpact={onDeleteImpact}
+			/>
+		);
+
+		await user.click(screen.getByRole('button', { name: 'View all: Screened at' }));
+		await user.click(
+			within(screen.getByRole('dialog', { name: 'Screened at' })).getByRole('button', {
+				name: 'Delete Hanoi Doc Week',
+			})
+		);
+
+		// One dialog at a time: the list closes and the confirmation takes its place.
+		expect(screen.queryByRole('dialog', { name: 'Screened at' })).not.toBeInTheDocument();
+		expect(screen.getByRole('heading', { name: 'Delete this impact?' })).toBeVisible();
+		await user.click(screen.getByRole('button', { name: 'DELETE' }));
+
+		expect(onDeleteImpact).toHaveBeenCalledWith(expect.objectContaining({ uid: 's4' }));
 	});
 
 	it('offers only the actions the viewer is allowed', () => {
@@ -305,9 +348,14 @@ describe('CommunityImpactSection', () => {
 		).toEqual(['/playlists/p-One', '/playlists/p-Two', '/playlists/p-Three']);
 		expect(within(playlists).getByText('Curator One')).toBeVisible();
 
-		await user.click(within(playlists).getByRole('button', { name: 'VIEW ALL' }));
+		await user.click(within(playlists).getByRole('button', { name: 'View all: Playlists' }));
 
-		expect(within(playlists).getAllByRole('link')).toHaveLength(4);
+		const dialog = screen.getByRole('dialog', { name: 'Playlists' });
+		expect(
+			within(dialog)
+				.getAllByRole('link')
+				.map((link) => link.getAttribute('href'))
+		).toEqual(['/playlists/p-One', '/playlists/p-Two', '/playlists/p-Three', '/playlists/p-Four']);
 	});
 
 	it('shows both empty states side by side when nothing is listed', () => {

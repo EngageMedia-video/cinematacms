@@ -257,8 +257,9 @@ export const ViewAll = {
 		const canvas = within(canvasElement);
 		const screenings = canvas.getByRole('region', { name: 'Screened at' });
 
-		await userEvent.click(within(screenings).getByRole('button', { name: 'VIEW ALL' }));
-		await expect(within(screenings).getAllByRole('article')).toHaveLength(14);
+		await userEvent.click(within(screenings).getByRole('button', { name: 'View all: Screened at' }));
+		const dialog = await within(document.body).findByRole('dialog', { name: 'Screened at' });
+		await expect(within(dialog).getAllByRole('article')).toHaveLength(14);
 	},
 };
 
