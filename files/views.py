@@ -108,6 +108,7 @@ from .models import (
     Tag,
     Topic,
     TopMessage,
+    listed_q,
 )
 from .query_cache import (
     MEDIA_DETAIL_TIMEOUT,
@@ -171,14 +172,14 @@ HOME_INITIAL_MEDIA_FIELDS = (
 
 
 def _build_featured_queryset(limit=None):
-    basic_query = Q(state="public", encoding_status="success", is_reviewed=True)
     scheduled_featured = get_current_featured_media()
     now = timezone.now()
     has_future_schedule = FeaturedVideo.objects.filter(media=OuterRef("pk"), is_active=True, start_date__gt=now)
 
     if scheduled_featured:
         other_featured = (
-            Media.objects.filter(basic_query, featured=True)
+            Media.objects.listed()
+            .filter(featured=True)
             .exclude(pk=scheduled_featured.pk)
             .exclude(Exists(has_future_schedule))
             .order_by(F("featured_date").desc(nulls_last=True), "-add_date")
@@ -195,7 +196,8 @@ def _build_featured_queryset(limit=None):
         return Media.objects.filter(pk__in=all_ids).order_by(preserved_order)
 
     media = (
-        Media.objects.filter(basic_query, featured=True)
+        Media.objects.listed()
+        .filter(featured=True)
         .exclude(Exists(has_future_schedule))
         .order_by(F("featured_date").desc(nulls_last=True), "-add_date")
     )
@@ -284,12 +286,8 @@ def _attach_hero_playback_to_first_featured_item(items, request=None):
 
     try:
         media = (
-            Media.objects.filter(
-                friendly_token=friendly_token,
-                state="public",
-                encoding_status="success",
-                is_reviewed=True,
-            )
+            Media.objects.listed()
+            .filter(friendly_token=friendly_token)
             .prefetch_related("encodings__profile", "subtitles__language")
             .first()
         )
@@ -1632,10 +1630,10 @@ class MediaList(APIView):
                     # Owners, managers, curators, and superusers see ALL videos (including private, unlisted, restricted)
                     basic_query = Q(user=user)
                 else:
-                    # Everyone else sees only public, reviewed videos
-                    basic_query = Q(state="public", is_reviewed=True, user=user)
+                    # Everyone else sees only the user's Listed media
+                    basic_query = Q(listed_q(), user=user)
             else:
-                basic_query = Q(state="public", encoding_status="success", is_reviewed=True)
+                basic_query = listed_q()
 
             if show_param == "latest":
                 media = Media.objects.filter(basic_query).order_by("-add_date")
@@ -2252,7 +2250,7 @@ class MediaSearch(APIView):
             ret = {}
             return Response(ret, status=status.HTTP_200_OK)
 
-        media = Media.objects.filter(state="public", is_reviewed=True)
+        media = Media.objects.listed()
 
         exact_query = None
         if query:
@@ -3095,7 +3093,7 @@ class MediaLanguageList(APIView):
 class MediaCountryList(APIView):
     def get(self, request, format=None):
         country_counts = dict(
-            Media.objects.filter(state="public", is_reviewed=True)
+            Media.objects.listed()
             .exclude(media_country__isnull=True)
             .exclude(media_country="")
             .values("media_country")

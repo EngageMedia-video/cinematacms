@@ -407,6 +407,20 @@ class ScopedProcessedImageField(ProcessedImageField):
     attr_class = ScopedProcessedImageFieldFile
 
 
+LISTED_CONDITION = {"state": "public", "is_reviewed": True, "encoding_status": "success"}
+
+
+def listed_q(relation=None):
+    """Return the Listed condition, optionally through a relation to Media."""
+    prefix = f"{relation}__" if relation else ""
+    return Q(**{f"{prefix}{field}": value for field, value in LISTED_CONDITION.items()})
+
+
+class MediaQuerySet(models.QuerySet):
+    def listed(self):
+        return self.filter(listed_q())
+
+
 class Media(models.Model):
     uid = models.UUIDField(unique=True, default=uuid.uuid4)
     analytics_revision = models.UUIDField(default=uuid.uuid4, editable=False)
@@ -617,6 +631,8 @@ class Media(models.Model):
     _ORIGINAL_FIELDS = frozenset({"thumbnail_time", "uploaded_poster", "state", "password", "is_encrypted"})
     __skipped_originals = frozenset()
 
+    objects = MediaQuerySet.as_manager()
+
     class Meta:
         ordering = ["-add_date"]
         verbose_name_plural = "Media"
@@ -657,6 +673,10 @@ class Media(models.Model):
 
     def __str__(self):
         return self.title
+
+    @property
+    def is_listed(self):
+        return all(getattr(self, field) == value for field, value in LISTED_CONDITION.items())
 
     def __init__(self, *args, **kwargs):
         super(Media, self).__init__(*args, **kwargs)
@@ -1872,9 +1892,7 @@ class Category(models.Model):
         return reverse("search") + "?c=" + quote(self.title, safe="!*'()")
 
     def update_category_media(self):
-        self.media_count = Media.objects.filter(
-            state="public", is_reviewed=True, encoding_status="success", category=self
-        ).count()
+        self.media_count = Media.objects.listed().filter(category=self).count()
         self.save(update_fields=["media_count"])
         return True
 
@@ -1885,7 +1903,7 @@ class Category(models.Model):
             return helpers.url_from_path(self.thumbnail.name)
         if self.listings_thumbnail:
             return self.listings_thumbnail
-        media = Media.objects.filter(category=self, state="public").order_by("-views").first()
+        media = Media.objects.listed().filter(category=self).order_by("-views").first()
         if media:
             return media.thumbnail_url
 
@@ -1940,7 +1958,7 @@ class Topic(models.Model):
         super().save(*args, **kwargs)
 
     def update_tag_media(self):
-        self.media_count = Media.objects.filter(state="public", is_reviewed=True, topics=self).count()
+        self.media_count = Media.objects.listed().filter(topics=self).count()
         self.save(update_fields=["media_count"])
         return True
 
@@ -1957,7 +1975,7 @@ class ContentSensitivity(models.Model):
         verbose_name_plural = "content sensitivities"
 
     def update_sensitivity_media(self):
-        self.media_count = Media.objects.filter(state="public", is_reviewed=True, content_sensitivity=self).count()
+        self.media_count = Media.objects.listed().filter(content_sensitivity=self).count()
         self.save(update_fields=["media_count"])
         return True
 
@@ -1980,7 +1998,7 @@ class Tag(models.Model):
         return reverse("search") + f"?t={self.title}"
 
     def update_tag_media(self):
-        self.media_count = Media.objects.filter(state="public", is_reviewed=True, tags=self).count()
+        self.media_count = Media.objects.listed().filter(tags=self).count()
         self.save(update_fields=["media_count"])
         return True
 
@@ -1995,7 +2013,7 @@ class Tag(models.Model):
     def thumbnail_url(self):
         if self.listings_thumbnail:
             return self.listings_thumbnail
-        media = Media.objects.filter(tags=self, state="public").order_by("-views").first()
+        media = Media.objects.listed().filter(tags=self).order_by("-views").first()
         if media:
             return media.thumbnail_url
         return None
@@ -2029,9 +2047,7 @@ class MediaLanguage(models.Model):
         try:
             language = Language.objects.values("code", "title").get(title=self.title)
             media_language = language["code"]
-            self.media_count = Media.objects.filter(
-                state="public", is_reviewed=True, media_language=media_language
-            ).count()
+            self.media_count = Media.objects.listed().filter(media_language=media_language).count()
         except Language.DoesNotExist:
             # MediaLanguage exists but corresponding Language doesn't exist
             # Set count to 0 and log warning
@@ -2068,7 +2084,7 @@ class MediaCountry(models.Model):
     def update_country_media(self):
         country = {value: key for key, value in dict(lists.video_countries).items()}.get(self.title)
         if country:
-            self.media_count = Media.objects.filter(state="public", is_reviewed=True, media_country=country).count()
+            self.media_count = Media.objects.listed().filter(media_country=country).count()
         else:
             # MediaCountry exists but not found in video_countries list
             # Set count to 0 and log warning
@@ -2739,9 +2755,6 @@ def media_save(sender, instance, created, update_fields=None, **kwargs):
     if created:
         instance.media_init()
         notify_users(friendly_token=instance.friendly_token, action="media_added")
-        # TODO: When subscription system exists, notify followers:
-        # from notifications.tasks import notify_followers_new_media
-        # notify_followers_new_media.delay(instance.user_id, instance.id)
 
     # Invalidate query cache
     invalidate_media_cache(instance.friendly_token)

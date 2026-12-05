@@ -339,20 +339,15 @@ The %s Team
 
 
 def show_recommended_media(request, limit=100):
-    basic_query = Q(state="public", is_reviewed=True, encoding_status="success")
     pmi = popular_media_cache.get("popular_media_ids")
     # produced by task get_list_of_popular_media
     if pmi:
         media = list(
-            models.Media.objects.filter(friendly_token__in=pmi)
-            .filter(basic_query)
-            .prefetch_related("user", "category")[:limit]
+            models.Media.objects.filter(friendly_token__in=pmi).listed().prefetch_related("user", "category")[:limit]
         )
     else:
         media = list(
-            models.Media.objects.filter(basic_query)
-            .order_by("-views", "-likes")
-            .prefetch_related("user", "category")[:limit]
+            models.Media.objects.listed().order_by("-views", "-likes").prefetch_related("user", "category")[:limit]
         )
     random.shuffle(media)
     return media
@@ -376,8 +371,7 @@ def show_related_media_content(media, request, limit):
     # Aim is to always show enough (limit) videos
     # and include author videos in any case
 
-    q_author = Q(state="public", is_reviewed=True, encoding_status="success", user=media.user)
-    m = list(models.Media.objects.filter(q_author).order_by().prefetch_related("user")[:limit])
+    m = list(models.Media.objects.listed().filter(user=media.user).order_by().prefetch_related("user")[:limit])
 
     # order by random criteria so that it doesn't bring the same results
     # attention: only fields that are indexed make sense here! also need
@@ -397,23 +391,17 @@ def show_related_media_content(media, request, limit):
     if len(m) < limit:
         category = media.category.first()
         if category:
-            q_category = Q(
-                state="public",
-                encoding_status="success",
-                is_reviewed=True,
-                category=category,
-            )
             q_res = (
-                models.Media.objects.filter(q_category)
+                models.Media.objects.listed()
+                .filter(category=category)
                 .order_by(order_criteria[random.randint(0, len(order_criteria) - 1)])
                 .prefetch_related("user")[:extra_limit]
             )
             m = list(itertools.chain(m, q_res))
 
         if len(m) < limit:
-            q_generic = Q(state="public", encoding_status="success", is_reviewed=True)
             q_res = (
-                models.Media.objects.filter(q_generic)
+                models.Media.objects.listed()
                 .order_by(order_criteria[random.randint(0, len(order_criteria) - 1)])
                 .prefetch_related("user")[:extra_limit]
             )
@@ -431,8 +419,7 @@ def show_related_media_content(media, request, limit):
 
 
 def show_related_media_author(media, request, limit):
-    q_author = Q(state="public", is_reviewed=True, encoding_status="success", user=media.user)
-    m = list(models.Media.objects.filter(q_author).order_by().prefetch_related("user")[:limit])
+    m = list(models.Media.objects.listed().filter(user=media.user).order_by().prefetch_related("user")[:limit])
 
     # order by random criteria so that it doesn't bring the same results
     # attention: only fields that are indexed make sense here! also need
@@ -761,18 +748,16 @@ def get_current_featured_media():
 
     Returns None if no featured media exists.
     """
-    from .models import FeaturedVideo, Media
+    from .models import FeaturedVideo, Media, listed_q
 
     now = timezone.now()
 
     valid_schedules = (
         FeaturedVideo.objects.filter(
+            listed_q("media"),
             is_active=True,
             start_date__lte=now,
             media__featured=True,
-            media__state="public",
-            media__is_reviewed=True,
-            media__encoding_status="success",
         )
         .select_related("media")
         .order_by("-start_date", "-pk")
@@ -793,12 +778,8 @@ def get_current_featured_media():
     # the future start date, which would otherwise sort first.
     has_future_schedule = FeaturedVideo.objects.filter(media=OuterRef("pk"), is_active=True, start_date__gt=now)
     return (
-        Media.objects.filter(
-            featured=True,
-            state="public",
-            is_reviewed=True,
-            encoding_status="success",
-        )
+        Media.objects.listed()
+        .filter(featured=True)
         .exclude(Exists(has_future_schedule))
         .order_by(F("featured_date").desc(nulls_last=True), "-add_date")
         .first()

@@ -42,6 +42,7 @@ rules. The wiki helps contributors find those sources.
 - [📊 User Roles Permission Matrix](admin-guides/cinematacms-roles-permission-matrix.md)
 - [🗣️ Language Setup and Configuration](admin-guides/languages.md)
 - [Encoding chunk cleanup](admin-guides/encoding-chunk-cleanup.md)
+- [Mark lost encodes failed after a broker purge](admin-guides/fail-lost-encodes.md)
 - [🚩 Feature Flags Management](features/feature_flags.md)
 
 ## 🎨 Customization
@@ -85,6 +86,7 @@ rules. The wiki helps contributors find those sources.
 ### System Architecture
 - [🤖 Video Recommendation Algorithms](technical/CinemataCMS-recommendations-algorithms.md)
 - [📁 Directory Structure](technical/directory.md)
+- [📨 Domain Events](technical/domain-events.md)
 - [📈 System Monitoring & Optimization](technical/system_monitoring_and_optimization.md)
 - [📝 TinyMCE Editor Configuration](features/tinymce.md)
 

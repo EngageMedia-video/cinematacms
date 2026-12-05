@@ -89,6 +89,21 @@ defines the ORM behavior behind these rules.
 - Add a reverse operation when the data transformation has a safe inverse.
 - For a large table, assess locks, transaction duration, and deployment order.
   Process data in bounded batches when one transaction would be unsafe.
+- When a backfill on a large table, such as `files_media`, precedes or follows
+  a schema change, put the backfill in its own migration. Django runs each
+  migration in one transaction on PostgreSQL, so a combined migration holds its
+  locks for the data writes plus the schema change, and a failed schema step
+  rolls back the finished backfill. To add a unique field, follow Django's
+  three steps: add the field as nullable, populate it, then make it unique.
+- A small, one-shot data change that a schema operation needs, such as copying
+  data out of a field before `RemoveField` on a small table, can stay in the
+  same migration as that operation.
+- When a backfill is too long for one transaction, must resume after an
+  interruption, or must run outside a maintenance window, write an idempotent
+  management command in `<app>/management/commands/`. Document when to run it
+  between the schema migrations. Before the schema change that depends on it,
+  add a `RunPython` check that fails with a clear message when rows remain
+  unpopulated.
 - Test the forward migration. Test the reverse migration when it is supported.
 
 Use the [Django migration guidance](https://docs.djangoproject.com/en/5.2/howto/writing-migrations/)
@@ -271,7 +286,7 @@ light and dark value, so a component that uses one needs no `dark:` variant.
 Choose the first layer that covers the case:
 
 1. A modern semantic token utility, such as `bg-bg-page`, `text-text-strong`,
-   `border-border-default`, or `ring-ring-focus`. This is the default.
+   `border-border`, or `ring-ring-focus`. This is the default.
 2. A raw `--cinemata-*` palette utility, such as `bg-cinemata-neutral-200`, when
    the color must stay the same in both themes and no semantic role covers it.
 3. A legacy alias, such as `bg-brand-primary` or `text-content-body`, when the
@@ -289,9 +304,13 @@ Choose the first layer that covers the case:
 or a color literal in a utility class or an inline `style` color. Test files
 and the sidebar bridge are the configured exceptions.
 
-The `@theme inline` blocks in `frontend/src/static/css/tailwind.css` hold the
-canonical token list, and `docs/modern-track-color-system.md` explains the
-palette, the token layers, and the deliberate exceptions. When `DEBUG=True`,
+`frontend/src/static/css/tokens.json` holds the canonical token list. Edit it,
+then run `uv run python scripts/generate_color_tokens.py` to regenerate the
+token blocks in `frontend/src/static/css/tailwind.css`. Do not edit the
+generated region by hand. `scripts/check_color_token_references.py` fails a
+color utility or `var(--bg-*)`-style reference whose token no stylesheet
+defines, such as a removed or misspelled name. `docs/modern-track-color-system.md` explains the
+token format, the palette, the token layers, and the deliberate exceptions. When `DEBUG=True`,
 `/modern-demo/` shows the tokens and their theme behavior.
 
 ## Keep styling in Tailwind and controls accessible

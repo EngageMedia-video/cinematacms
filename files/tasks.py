@@ -60,6 +60,7 @@ from .models import (
     Tag,
     Topic,
     TranscriptionRequest,
+    _retire_superseded_encodings,
     chunk_finalisation_cache,
     chunk_finalize_lock_key,
     chunk_groups_awaiting_merge,
@@ -78,6 +79,8 @@ report_notification_cache = owned_cache.bind("report_notification")
 scheduled_task_lock_cache = owned_cache.bind("scheduled_task_lock")
 
 logger = get_task_logger(__name__)
+
+POPULAR_MEDIA_CACHE_SECONDS = 60 * 60 * 12
 
 # Each re-encoded media may start a full split of its source, so one run of
 # check_running_states replaces at most this many and leaves the rest for later runs.
@@ -398,7 +401,11 @@ def encode_media(
             try:
                 encoding = Encoding.objects.get(id=encoding_id)
                 encoding.status = "running"
-                Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id).delete()
+                replaced = Encoding.objects.filter(media=media, profile=profile).exclude(id=encoding_id)
+                if profile.extension != "gif":
+                    # Keep the playable rendition until this encode succeeds, so the media stays Listed meanwhile.
+                    replaced = replaced.exclude(status="success")
+                replaced.delete()
             except Encoding.DoesNotExist:
                 encoding = Encoding(media=media, profile=profile, status="running")
 
@@ -624,6 +631,9 @@ def encode_media(
             logger.warning(
                 f"Failed to save final encoding state for encoding {encoding.id}: {e}. Media may have been deleted."
             )
+        else:
+            if success and not chunk:
+                _retire_superseded_encodings(encoding)
 
         record_encoding_outcome(success)
         return success
@@ -1310,8 +1320,7 @@ def get_list_of_popular_media():
 
     valid_media_x = {}
     valid_media_y = {}
-    basic_query = Q(state="public", is_reviewed=True, encoding_status="success")
-    media_x = Media.objects.filter(basic_query).values("friendly_token")
+    media_x = Media.objects.listed().values("friendly_token")
 
     period_x = datetime.now() - timedelta(days=7)
     period_y = datetime.now() - timedelta(days=30 * 6)
@@ -1331,10 +1340,12 @@ def get_list_of_popular_media():
     media_ids = [a[0] for a in x]
     media_ids.extend([a[0] for a in y])
     media_ids = list(set(media_ids))
-    popular_media_cache.set("popular_media_ids", media_ids, 60 * 60 * 12)
+    if not popular_media_cache.set("popular_media_ids", media_ids, POPULAR_MEDIA_CACHE_SECONDS):
+        logger.warning("Could not save the popular media list; recommended pages show the fallback list")
+        return {"outcome": "failed", "reason_code": "dependency_unavailable", "processed": len(media_x), "failed": 1}
     logger.info("saved popular media ids")
 
-    return media_ids
+    return {"outcome": "succeeded", "processed": len(media_x), "changed": len(media_ids)}
 
 
 @task(name="update_listings_thumbnails", queue="long_tasks")
@@ -1352,16 +1363,17 @@ def update_listings_thumbnails():
     saved = 0
     qs = Category.objects.filter().order_by("-media_count")
     for object in qs:
-        media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(category=object, state="public", is_reviewed=True)
-            .order_by("-views")
-            .first()
-        )
+        listed_media = Media.objects.listed().filter(category=object)
+        media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()
         if media:
             object.listings_thumbnail = media.thumbnail_url
             object.save(update_fields=["listings_thumbnail"])
             used_media.append(media.friendly_token)
+            saved += 1
+        elif object.listings_thumbnail and not listed_media.exists():
+            # No Listed film is left, so drop a cover that could show a film visitors cannot open.
+            object.listings_thumbnail = ""
+            object.save(update_fields=["listings_thumbnail"])
             saved += 1
     logger.info(f"updated {saved} categories")
     total_changed += saved
@@ -1371,16 +1383,17 @@ def update_listings_thumbnails():
     saved = 0
     qs = Tag.objects.filter().order_by("-media_count")
     for object in qs:
-        media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(tags=object, state="public", is_reviewed=True)
-            .order_by("-views")
-            .first()
-        )
+        listed_media = Media.objects.listed().filter(tags=object)
+        media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()
         if media:
             object.listings_thumbnail = media.thumbnail_url
             object.save(update_fields=["listings_thumbnail"])
             used_media.append(media.friendly_token)
+            saved += 1
+        elif object.listings_thumbnail and not listed_media.exists():
+            # No Listed film is left, so drop a cover that could show a film visitors cannot open.
+            object.listings_thumbnail = ""
+            object.save(update_fields=["listings_thumbnail"])
             saved += 1
     logger.info(f"updated {saved} tags")
     total_changed += saved
@@ -1390,16 +1403,17 @@ def update_listings_thumbnails():
     saved = 0
     qs = Topic.objects.filter().order_by("title")
     for object in qs:
-        media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(topics=object, state="public", is_reviewed=True)
-            .order_by("-views")
-            .first()
-        )
+        listed_media = Media.objects.listed().filter(topics=object)
+        media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()
         if media:
             object.listings_thumbnail = media.thumbnail_url
             object.save(update_fields=["listings_thumbnail"])
             used_media.append(media.friendly_token)
+            saved += 1
+        elif object.listings_thumbnail and not listed_media.exists():
+            # No Listed film is left, so drop a cover that could show a film visitors cannot open.
+            object.listings_thumbnail = ""
+            object.save(update_fields=["listings_thumbnail"])
             saved += 1
     logger.info(f"updated {saved} topics")
     total_changed += saved
@@ -1422,17 +1436,23 @@ def update_listings_thumbnails():
         # Update thumbnail
         language_code = language_code_dict.get(object.title)
         if not language_code:
+            if object.listings_thumbnail:
+                # No film can match a language without a code, so drop its old cover.
+                object.listings_thumbnail = ""
+                object.save(update_fields=["listings_thumbnail"])
+                saved += 1
             continue
-        media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(media_language=language_code, state="public", is_reviewed=True)
-            .order_by("-views")
-            .first()
-        )
+        listed_media = Media.objects.listed().filter(media_language=language_code)
+        media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()
         if media:
             object.listings_thumbnail = media.thumbnail_url
             object.save(update_fields=["listings_thumbnail"])
             used_media.append(media.friendly_token)
+            saved += 1
+        elif object.listings_thumbnail and not listed_media.exists():
+            # No Listed film is left, so drop a cover that could show a film visitors cannot open.
+            object.listings_thumbnail = ""
+            object.save(update_fields=["listings_thumbnail"])
             saved += 1
     logger.info(f"updated {saved} language thumbnails and {updated_counts} language counts")
     total_changed += saved + updated_counts
@@ -1452,17 +1472,23 @@ def update_listings_thumbnails():
         # Update thumbnail
         country_code = video_countries_dict.get(object.title)
         if not country_code:
+            if object.listings_thumbnail:
+                # No film can match a country missing from the list, so drop its old cover.
+                object.listings_thumbnail = ""
+                object.save(update_fields=["listings_thumbnail"])
+                saved += 1
             continue
-        media = (
-            Media.objects.exclude(friendly_token__in=used_media)
-            .filter(media_country=country_code, state="public", is_reviewed=True)
-            .order_by("-views")
-            .first()
-        )
+        listed_media = Media.objects.listed().filter(media_country=country_code)
+        media = listed_media.exclude(friendly_token__in=used_media).order_by("-views").first()
         if media:
             object.listings_thumbnail = media.thumbnail_url
             object.save(update_fields=["listings_thumbnail"])
             used_media.append(media.friendly_token)
+            saved += 1
+        elif object.listings_thumbnail and not listed_media.exists():
+            # No Listed film is left, so drop a cover that could show a film visitors cannot open.
+            object.listings_thumbnail = ""
+            object.save(update_fields=["listings_thumbnail"])
             saved += 1
     logger.info(f"updated {saved} country thumbnails and {updated_counts} country counts")
     total_changed += saved + updated_counts
@@ -1986,17 +2012,12 @@ def _apply_visibility_schedules_inner():
 
     transition_count = 0
     failure_count = 0
-    # Collect tokens that transition to public so we can notify after all row
-    # locks are released — notify_users() sends email synchronously and must
-    # not run while a DB row lock and transaction are still open.
-    tokens_to_notify = []
     # Windows that closed this run: (token, expires_at, new state). The expiry is
     # captured here because the settled branch below clears it.
     ended_windows = []
 
     for media in scheduled_media.iterator():
         try:
-            went_public = False
             window_ended = None
             with transaction.atomic():
                 # Re-fetch under a row lock so a concurrent user edit that arrived
@@ -2028,7 +2049,6 @@ def _apply_visibility_schedules_inner():
                         media.state,
                         expected,
                     )
-                    went_public = expected == "public"
                     media.state = expected
                     update_fields.append("state")
                 # Keep Media.save() from interpreting this state-only transition as a
@@ -2048,26 +2068,15 @@ def _apply_visibility_schedules_inner():
                         "visibility_window_state",
                     ]
 
+                # A move to public sends the "published" email from Media.save().
                 media.save(update_fields=update_fields)
 
             transition_count += 1
-            if went_public:
-                tokens_to_notify.append(media.friendly_token)
             if window_ended:
                 ended_windows.append(window_ended)
         except Exception as error:
             failure_count += 1
             logger.exception("Failed to apply visibility schedule for media %s", getattr(media, "pk", "unknown"))
-            capture_unexpected_exception(error)
-
-    # Send publish notifications after all row locks are released so SMTP
-    # round-trips don't hold the DB transaction open.
-    for token in tokens_to_notify:
-        try:
-            notify_users(friendly_token=token, action="media_published")
-        except Exception as error:
-            failure_count += 1
-            logger.exception("Failed to send publish notification for media %s", token)
             capture_unexpected_exception(error)
 
     for token, expires_at, state in ended_windows:
