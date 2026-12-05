@@ -193,75 +193,32 @@ describe('RelatedMedia', () => {
 			document.body.innerHTML = '';
 		});
 
-		function relatedList() {
-			return screen.getAllByRole('article')[0].parentElement;
-		}
-
-		function lastObserverRoot() {
-			return globalThis.IntersectionObserver.mock.calls.at(-1)[1].root;
-		}
-
-		it('scrolls the list beside the film, ends it level with the film, and loads more inside it', () => {
+		it('shows only the cards that end level with the film, and loads no more on scroll', () => {
 			layOut({ column: { left: 0, right: 600, top: 0, bottom: 500 } });
 
 			renderBeside(10);
 			resize();
 
-			expect(relatedList()).toHaveStyle({ maxHeight: '400px' });
-			expect(relatedList()).toHaveClass('overflow-y-auto', 'overscroll-contain');
-			expect(lastObserverRoot()).toBe(relatedList());
-			expect(screen.getAllByRole('article')).toHaveLength(2);
-
-			act(() => {
-				triggerIntersection([{ isIntersecting: true }]);
-			});
-
 			expect(screen.getAllByRole('article')).toHaveLength(4);
+			expect(document.querySelector('[data-load-more]')).toBeNull();
 		});
 
-		it('moves a scrollbar that takes room into the sidebar padding, so the cards keep their width', () => {
-			layOut({ column: { left: 0, right: 600, top: 0, bottom: 500 } });
-			const isList = (element) => Boolean(element.querySelector(':scope > article'));
-			const offsetWidth = vi
-				.spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
-				.mockImplementation(function getOffsetWidth() {
-					return isList(this) ? 300 : 0;
-				});
-			const clientWidth = vi
-				.spyOn(Element.prototype, 'clientWidth', 'get')
-				.mockImplementation(function getClientWidth() {
-					return isList(this) ? 285 : 0;
-				});
-
-			try {
-				renderBeside(10);
-				resize();
-
-				expect(relatedList().style.marginRight).toBe('calc(-0.125rem - 15px)');
-			} finally {
-				offsetWidth.mockRestore();
-				clientWidth.mockRestore();
-			}
-		});
-
-		it('keeps room for a few cards when the comments above already reach the bottom of the film', () => {
+		it('keeps a few cards when the comments above already reach the bottom of the film', () => {
 			layOut({ column: { left: 0, right: 600, top: 0, bottom: 50 } });
 
 			renderBeside(10);
 			resize();
 
-			expect(relatedList()).toHaveStyle({ maxHeight: '300px' });
+			expect(screen.getAllByRole('article')).toHaveLength(3);
 		});
 
-		it('loads more as the page scrolls once the sidebar wraps below the film', () => {
+		it('loads more on scroll again once the sidebar wraps below the film', () => {
 			layOut({ column: { left: 0, right: 900, top: 0, bottom: 500 } });
 
 			renderBeside(10);
 			resize();
 
-			expect(relatedList().style.maxHeight).toBe('');
-			expect(relatedList()).not.toHaveClass('overflow-y-auto');
-			expect(lastObserverRoot()).toBeNull();
+			expect(screen.getAllByRole('article')).toHaveLength(2);
 			expect(document.querySelector('[data-load-more]')).not.toBeNull();
 		});
 	});
