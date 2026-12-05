@@ -52,6 +52,23 @@ function pageConfig(overrides = {}) {
 			platforms: PLATFORMS,
 			...overrides.socialLinks,
 		},
+		shareCard: {
+			value: 'teal',
+			options: [
+				{
+					value: 'teal',
+					label: 'Teal',
+					background: 'linear-gradient(10.49deg, #28979b 2.35%, #1a3f61 99.71%)',
+				},
+				{ value: 'blue', label: 'Blue', background: 'linear-gradient(10.49deg, #1a3f61 0.7%, #026690 100%)' },
+				{
+					value: 'sunset',
+					label: 'Sunset',
+					background: 'linear-gradient(10.49deg, #0f1a25 8.94%, #026690 48.83%, #ed7c30 96.7%)',
+				},
+			],
+			...overrides.shareCard,
+		},
 	};
 }
 
@@ -161,6 +178,28 @@ describe('EditProfilePage', () => {
 		expect(request.body.get('disable_activity_logging')).toBeNull();
 		expect(request.body.has('notification_on_comments')).toBe(false);
 		expect(window.CinemataAnalytics.trackEvents).toHaveBeenCalledWith([{ name: 'profile_update' }]);
+	});
+
+	it('sends the share card background the member picks', async () => {
+		const fetch = respond(200, { success: true, url: '/user/rivers/', analytics_events: [] });
+		vi.stubGlobal('fetch', fetch);
+		const user = userEvent.setup();
+		render(<EditProfilePage config={pageConfig({ socialLinks: { rows: [] } })} />);
+
+		const backgrounds = screen.getByRole('radiogroup', { name: 'Share card background' });
+		expect(within(backgrounds).getByRole('radio', { name: 'Teal' })).toBeChecked();
+		await user.click(within(backgrounds).getByRole('radio', { name: 'Sunset' }));
+		await user.click(screen.getByRole('button', { name: 'Update profile' }));
+
+		await screen.findByText(/Profile updated/);
+		expect(fetch.mock.calls[0][1].body.get('share_card_gradient')).toBe('sunset');
+	});
+
+	it('rings the share card background that has keyboard focus, like the privacy checkboxes', () => {
+		render(<EditProfilePage config={pageConfig()} />);
+
+		const control = screen.getByRole('radio', { name: 'Teal' }).nextElementSibling;
+		expect(control).toHaveClass('peer-focus-visible:ring-2', 'peer-focus-visible:ring-ring-focus');
 	});
 
 	it('locks the form while the profile is saving', async () => {

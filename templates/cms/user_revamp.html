@@ -6,8 +6,21 @@
 {% block headermeta %}
 <meta property="og:title" content="{% if user.name %}{{ user.name }} - {% endif %}{{ PORTAL_NAME }}">
 <meta property="og:type" content="profile">
+<meta property="og:url" content="{{ FRONTEND_HOST }}{{ user.get_absolute_url }}">
 <meta property="og:description" content="{{ user.description|striptags|truncatechars:180 }}">
-<meta name="twitter:card" content="summary">
+{% if share_image %}
+<meta property="og:image" content="{{ FRONTEND_HOST }}{{ share_image.url }}">
+{% if share_image.width %}
+<meta property="og:image:width" content="{{ share_image.width }}">
+<meta property="og:image:height" content="{{ share_image.height }}">
+<meta property="og:image:alt" content="{% firstof user.name user.username %}'s profile on {{ PORTAL_NAME }}">
+<meta name="twitter:image:alt" content="{% firstof user.name user.username %}'s profile on {{ PORTAL_NAME }}">
+{% endif %}
+<meta name="twitter:image" content="{{ FRONTEND_HOST }}{{ share_image.url }}">
+{% endif %}
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{% if user.name %}{{ user.name }} - {% endif %}{{ PORTAL_NAME }}">
+<meta name="twitter:description" content="{{ user.description|striptags|truncatechars:180 }}">
 {% endblock headermeta %}
 
 {% block modernpageimports %}

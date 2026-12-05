@@ -48,6 +48,7 @@ from .serializers import (
     UserDetailSerializer,
     UserSerializer,
 )
+from .share_card import GRADIENTS, profile_share_image, user_gradient
 from .social_links import platforms_for_client, social_link_rows
 
 logger = logging.getLogger(__name__)
@@ -112,7 +113,9 @@ def _render_profile(request, user, active_tab):
 
     allow_profile_analytics(request, user)
     template = resolve_template(request, "profile")
-    return render(request, template, _profile_context(request, user, active_tab))
+    context = _profile_context(request, user, active_tab)
+    context["share_image"] = profile_share_image(user)
+    return render(request, template, context)
 
 
 def _get_profile_user_or_redirect(username):
@@ -679,6 +682,13 @@ def _edit_profile_page_config(user, form):
         "countries": [
             {"value": value, "label": label} for value, label in form.fields["location_country"].choices if value
         ],
+        "shareCard": {
+            "value": user_gradient(user),
+            "options": [
+                {"value": value, "label": label, "background": GRADIENTS[value].css()}
+                for value, label in form.fields["share_card_gradient"].choices
+            ],
+        },
         "socialLinks": {
             # With social links off, the page hides the field, so stored links must not block a save.
             "rows": social_link_rows(user.social_media_links) if settings.SOCIAL_MEDIA_LINKS_MAX > 0 else [],

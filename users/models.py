@@ -17,6 +17,12 @@ from files.models import Media, Tag
 from .validators import validate_social_media_links
 
 
+class ShareCardGradient(models.TextChoices):
+    TEAL = "teal", "Teal"
+    BLUE = "blue", "Blue"
+    SUNSET = "sunset", "Sunset"
+
+
 class User(AbstractUser):
     logo = ProcessedImageField(
         upload_to="userlogos/%Y/%m/%d",
@@ -99,6 +105,13 @@ class User(AbstractUser):
         "Mentions",
         default=True,
         help_text="Let other members @mention you in comments",
+    )
+    share_card_gradient = models.CharField(
+        "Share card background",
+        max_length=10,
+        choices=ShareCardGradient,
+        default=ShareCardGradient.TEAL,
+        help_text="Background of the image shown when your profile link is shared",
     )
     last_published_video_datetime = models.DateTimeField(
         "datetime of the last video that was published",
