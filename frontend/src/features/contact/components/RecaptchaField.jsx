@@ -6,11 +6,12 @@ import { Button } from '../../shared/components';
 // The normal widget is 304px wide; a narrower form gets the compact one, so the panel does not clip it.
 const NORMAL_WIDGET_WIDTH = 304;
 const READY_CALLBACK = 'cmsRecaptchaApiReady';
-const RECAPTCHA_SCRIPT = `https://www.google.com/recaptcha/api.js?onload=${READY_CALLBACK}&render=explicit`;
+const RECAPTCHA_API = 'https://www.google.com/recaptcha/api.js';
 // A script that loads but never calls back would keep Submit disabled, so an attempt gives up and offers a retry.
 const LOAD_TIMEOUT_MS = 15000;
 
 let pendingLoad = null;
+let attempts = 0;
 
 function loadRecaptcha() {
 	if (window.grecaptcha?.render) return Promise.resolve(window.grecaptcha);
@@ -19,6 +20,9 @@ function loadRecaptcha() {
 		// A script that failed once is removed, so a retry fetches the API again.
 		document.querySelectorAll('script[data-recaptcha-api]').forEach((script) => script.remove());
 		const script = document.createElement('script');
+		// Each attempt names its own callback, so a late callback from an earlier script cannot finish this one.
+		attempts += 1;
+		const readyCallback = `${READY_CALLBACK}${attempts}`;
 		let settled = false;
 		// The first outcome wins; a callback that arrives after the attempt gave up changes nothing.
 		const settle = (outcome) => {
@@ -34,8 +38,8 @@ function loadRecaptcha() {
 				reject(new Error(message));
 			});
 		const deadline = window.setTimeout(() => fail('The reCAPTCHA API did not load in time.'), LOAD_TIMEOUT_MS);
-		window[READY_CALLBACK] = () => settle(() => resolve(window.grecaptcha));
-		script.src = RECAPTCHA_SCRIPT;
+		window[readyCallback] = () => settle(() => resolve(window.grecaptcha));
+		script.src = `${RECAPTCHA_API}?onload=${readyCallback}&render=explicit`;
 		script.async = true;
 		script.dataset.recaptchaApi = '';
 		script.addEventListener('error', () => fail('The reCAPTCHA API did not load.'));

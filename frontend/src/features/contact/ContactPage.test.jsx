@@ -1,10 +1,19 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ContactPage } from './ContactPage';
 
 const SIGNED_OUT = { action: '/contact', sender: null, recaptchaSiteKey: null };
 const SIGNED_IN = { ...SIGNED_OUT, sender: { name: 'Rivers Collective', email: 'rivers@example.org' } };
+
+// The API calls the function its script names in "onload" once grecaptcha.render can be used.
+function readyCallbackOf(script) {
+	return window[new URL(script.src).searchParams.get('onload')];
+}
+
+function recaptchaScript() {
+	return document.head.querySelector('script[data-recaptcha-api]');
+}
 
 function respond(status, body) {
 	return vi.fn(async () => ({ ok: status < 400, status, json: async () => body }));
@@ -21,8 +30,12 @@ describe('ContactPage', () => {
 		delete window.grecaptcha;
 		// Settles a load a test left waiting, once its page is gone, so the next test starts its own.
 		cleanup();
-		window.cmsRecaptchaApiReady?.();
-		delete window.cmsRecaptchaApiReady;
+		Object.keys(window)
+			.filter((key) => key.startsWith('cmsRecaptchaApiReady'))
+			.forEach((key) => {
+				window[key]();
+				delete window[key];
+			});
 		document.head.querySelectorAll('script[data-recaptcha-api]').forEach((script) => script.remove());
 	});
 
@@ -118,7 +131,7 @@ describe('ContactPage', () => {
 
 		expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
 		window.grecaptcha = { render: vi.fn(() => 3), getResponse: vi.fn(), reset: vi.fn() };
-		act(() => window.cmsRecaptchaApiReady());
+		act(() => readyCallbackOf(recaptchaScript())());
 
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled());
 		expect(window.grecaptcha.render).toHaveBeenCalledWith(expect.any(HTMLElement), {
@@ -171,7 +184,7 @@ describe('ContactPage', () => {
 		vi.useFakeTimers();
 		try {
 			render(<ContactPage config={{ ...SIGNED_IN, recaptchaSiteKey: 'sample-site-key' }} />);
-			const readyCallback = window.cmsRecaptchaApiReady;
+			const readyCallback = readyCallbackOf(recaptchaScript());
 
 			await act(() => vi.advanceTimersByTimeAsync(15000));
 			expect(screen.getByText(/reCAPTCHA could not load/)).toBeInTheDocument();
@@ -182,6 +195,28 @@ describe('ContactPage', () => {
 			expect(window.grecaptcha.render).not.toHaveBeenCalled();
 			expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
 			expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('waits for the script of a retry, not a late callback from the first one', async () => {
+		vi.useFakeTimers();
+		try {
+			render(<ContactPage config={{ ...SIGNED_IN, recaptchaSiteKey: 'sample-site-key' }} />);
+			const first = recaptchaScript();
+			await act(() => vi.advanceTimersByTimeAsync(15000));
+			act(() => fireEvent.click(screen.getByRole('button', { name: 'Try again' })));
+			const retry = recaptchaScript();
+
+			window.grecaptcha = { render: vi.fn(() => 3), getResponse: vi.fn(), reset: vi.fn() };
+			await act(async () => readyCallbackOf(first)());
+			expect(window.grecaptcha.render).not.toHaveBeenCalled();
+			expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+
+			await act(async () => readyCallbackOf(retry)());
+			expect(window.grecaptcha.render).toHaveBeenCalledTimes(1);
+			expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
 		} finally {
 			vi.useRealTimers();
 		}
