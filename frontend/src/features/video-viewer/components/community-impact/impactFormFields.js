@@ -98,7 +98,7 @@ export const IMPACT_COUNTRY_OPTIONS = [
 
 const isOnlineScreening = (values) => values.is_online === true;
 
-const linkField = (placeholder) => ({ name: 'url', type: 'url', label: 'Link (optional)', placeholder });
+const linkField = (placeholder) => ({ name: 'url', type: 'url', label: 'Link', placeholder });
 
 // Field order and copy follow the Figma "Impact Form" variants. Where a variant
 // repeats another category's hint (details and link), the hint is written for
@@ -123,7 +123,7 @@ export const IMPACT_FORM_FIELDS = {
 		{
 			name: 'details',
 			type: 'textarea',
-			label: 'Citation (optional)',
+			label: 'Citation',
 			placeholder: 'The jury’s statement, if there is one',
 			// Figma draws this box three lines tall; other categories' details boxes are four.
 			compact: true,
@@ -173,7 +173,7 @@ export const IMPACT_FORM_FIELDS = {
 		{
 			name: 'details',
 			type: 'textarea',
-			label: 'Anything else to share? (optional)',
+			label: 'Anything else to share?',
 			placeholder: 'Audience size, the discussion after, how people responded',
 		},
 		linkField('Announcement or festival page (https://...)'),
@@ -193,15 +193,15 @@ export const IMPACT_FORM_FIELDS = {
 		{
 			name: 'term',
 			type: 'text',
-			label: 'Term (optional)',
+			label: 'Term',
 			placeholder: 'E.g. 1st semester, summer term',
 			maxLength: 100,
 		},
-		{ name: 'creator', type: 'text', label: 'Teacher or Facilitator (optional)' },
+		{ name: 'creator', type: 'text', label: 'Teacher or Facilitator' },
 		{
 			name: 'details',
 			type: 'textarea',
-			label: 'Anything else to share? (optional)',
+			label: 'Anything else to share?',
 			placeholder: 'How the film was used, and how people responded',
 		},
 		linkField('A course or research page (https://...)'),
@@ -226,7 +226,7 @@ export const IMPACT_FORM_FIELDS = {
 		{
 			name: 'details',
 			type: 'textarea',
-			label: 'Anything else to share? (optional)',
+			label: 'Anything else to share?',
 			placeholder: 'How the film appears in the work',
 		},
 		linkField('A page about the work (https://...)'),
@@ -250,13 +250,13 @@ export const IMPACT_FORM_FIELDS = {
 		{
 			name: 'publication',
 			type: 'text',
-			label: 'Where was it published? (optional)',
+			label: 'Where was it published?',
 			placeholder: 'Name of publication, website, journal, or publisher',
 		},
 		{
 			name: 'details',
 			type: 'textarea',
-			label: 'Anything else to share? (optional)',
+			label: 'Anything else to share?',
 			placeholder: 'What the piece said about the film',
 		},
 		linkField('Where the piece can be read (https://...)'),

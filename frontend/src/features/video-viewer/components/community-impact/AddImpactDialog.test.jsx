@@ -75,12 +75,12 @@ describe('AddImpactDialog', () => {
 		expect(fieldsPanel().getByLabelText('Recognition')).toBeVisible();
 		expect(fieldsPanel().queryByText('Result')).not.toBeInTheDocument();
 		expect(fieldsPanel().getByLabelText('Given by')).toBeVisible();
-		expect(fieldsPanel().getByLabelText('Citation (optional)')).toBeVisible();
+		expect(fieldsPanel().getByLabelText('Citation')).toBeVisible();
 		expect(fieldsPanel().queryByLabelText('City')).not.toBeInTheDocument();
 
 		await chooseCategory(user, 'Article or Review');
 		expect(fieldsPanel().getByLabelText('Created by')).toBeVisible();
-		expect(fieldsPanel().getByLabelText('Where was it published? (optional)')).toBeVisible();
+		expect(fieldsPanel().getByLabelText('Where was it published?')).toBeVisible();
 
 		await chooseCategory(user, 'Referenced in Another Work');
 		expect(fieldsPanel().getByLabelText('Title of Work')).toBeVisible();
@@ -91,8 +91,8 @@ describe('AddImpactDialog', () => {
 		expect(fieldsPanel().getByLabelText('Course or Class Name')).toBeVisible();
 		expect(fieldsPanel().getByLabelText('School or University')).toBeVisible();
 		expect(fieldsPanel().getByText('Country')).toBeVisible();
-		expect(fieldsPanel().getByLabelText('Term (optional)')).toBeVisible();
-		expect(fieldsPanel().getByLabelText('Teacher or Facilitator (optional)')).toBeVisible();
+		expect(fieldsPanel().getByLabelText('Term')).toBeVisible();
+		expect(fieldsPanel().getByLabelText('Teacher or Facilitator')).toBeVisible();
 	});
 
 	it('shows each field hint as its placeholder', async () => {
@@ -105,7 +105,7 @@ describe('AddImpactDialog', () => {
 			'placeholder',
 			'The name of the festival, screening, or programme'
 		);
-		expect(screen.getByLabelText('Link (optional)')).toHaveAttribute(
+		expect(screen.getByLabelText('Link')).toHaveAttribute(
 			'placeholder',
 			'Announcement or festival page (https://...)'
 		);
@@ -113,10 +113,7 @@ describe('AddImpactDialog', () => {
 		await chooseCategory(user, 'Teaching or Research');
 		expect(screen.getByLabelText('Year')).toHaveAttribute('placeholder', 'When was it used?');
 		expect(screen.getByText('For a course that runs across two years, use the year it started.')).toBeVisible();
-		expect(screen.getByLabelText('Term (optional)')).toHaveAttribute(
-			'placeholder',
-			'E.g. 1st semester, summer term'
-		);
+		expect(screen.getByLabelText('Term')).toHaveAttribute('placeholder', 'E.g. 1st semester, summer term');
 	});
 
 	it('submits a teaching entry with its school, country, and term', async () => {
@@ -130,7 +127,7 @@ describe('AddImpactDialog', () => {
 		await user.type(screen.getByLabelText('School or University'), 'University of the Philippines');
 		await chooseOption(user, 'Philippines');
 		await user.type(screen.getByLabelText('Year'), '2025');
-		await user.type(screen.getByLabelText('Term (optional)'), '1st semester');
+		await user.type(screen.getByLabelText('Term'), '1st semester');
 		await user.click(screen.getByRole('button', { name: 'ADD IMPACT' }));
 
 		expect(onSubmit).toHaveBeenCalledWith({
@@ -159,8 +156,8 @@ describe('AddImpactDialog', () => {
 		await chooseOption(user, 'Viet Nam');
 		await user.type(screen.getByLabelText('Who organised it?'), 'Youth Media Collective');
 		await user.click(screen.getByRole('checkbox', { name: /Keep organiser private/ }));
-		await user.type(screen.getByLabelText('Anything else to share? (optional)'), 'Eighty people stayed.');
-		await user.type(screen.getByLabelText('Link (optional)'), 'example.com/hanoi');
+		await user.type(screen.getByLabelText('Anything else to share?'), 'Eighty people stayed.');
+		await user.type(screen.getByLabelText('Link'), 'example.com/hanoi');
 		await user.click(screen.getByRole('button', { name: 'ADD IMPACT' }));
 
 		expect(onSubmit).toHaveBeenCalledWith({
@@ -269,8 +266,8 @@ describe('AddImpactDialog', () => {
 		await chooseCategory(user, 'Teaching or Research');
 		await user.type(screen.getByLabelText('Course or Class Name'), 'Media and Climate Justice');
 		await user.type(screen.getByLabelText('Year'), '2025');
-		await user.type(screen.getByLabelText('Teacher or Facilitator (optional)'), 'Dr. Maria Santos');
-		fireEvent.change(screen.getByLabelText('Link (optional)'), { target: { value: 'javascript:alert(1)' } });
+		await user.type(screen.getByLabelText('Teacher or Facilitator'), 'Dr. Maria Santos');
+		fireEvent.change(screen.getByLabelText('Link'), { target: { value: 'javascript:alert(1)' } });
 		await user.click(screen.getByRole('button', { name: 'ADD IMPACT' }));
 
 		expect(onSubmit).not.toHaveBeenCalled();
@@ -291,10 +288,10 @@ describe('AddImpactDialog', () => {
 			/>
 		);
 
-		expect(screen.getByLabelText('Link (optional)')).toHaveAttribute('aria-invalid', 'true');
+		expect(screen.getByLabelText('Link')).toHaveAttribute('aria-invalid', 'true');
 		expect(screen.getByText('Link is not trustworthy. Please use a secure HTTPS link.')).toBeVisible();
 
-		await user.type(screen.getByLabelText('Link (optional)'), 'h');
+		await user.type(screen.getByLabelText('Link'), 'h');
 
 		expect(onSubmitErrorClear).toHaveBeenCalled();
 	});
@@ -377,7 +374,7 @@ describe('AddImpactDialog', () => {
 
 		await chooseCategory(user, 'Teaching or Research');
 
-		expect(screen.getByLabelText('Term (optional)')).toHaveAttribute('maxlength', '100');
+		expect(screen.getByLabelText('Term')).toHaveAttribute('maxlength', '100');
 	});
 
 	it('starts blank again after it is closed and reopened', async () => {
@@ -457,7 +454,7 @@ describe('AddImpactDialog error reveal', () => {
 			/>
 		);
 
-		const link = screen.getByLabelText('Link (optional)');
+		const link = screen.getByLabelText('Link');
 		expect(link).toHaveFocus();
 		expect(lastScrolledElement()).toContainElement(link);
 	});

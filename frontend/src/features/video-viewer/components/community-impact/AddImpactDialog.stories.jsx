@@ -52,7 +52,7 @@ export const Recognition = {
 
 		await userEvent.click(await body.findByRole('radio', { name: /^Recognition/ }));
 		await expect(body.getByLabelText('Given by')).toBeVisible();
-		await expect(body.getByLabelText('Citation (optional)')).toBeVisible();
+		await expect(body.getByLabelText('Citation')).toBeVisible();
 	},
 };
 
@@ -62,7 +62,7 @@ export const Teaching = {
 
 		await userEvent.click(await body.findByRole('radio', { name: /^Teaching or Research/ }));
 		await expect(body.getByLabelText('School or University')).toBeVisible();
-		await expect(body.getByLabelText('Term (optional)')).toBeVisible();
+		await expect(body.getByLabelText('Term')).toBeVisible();
 	},
 };
 
