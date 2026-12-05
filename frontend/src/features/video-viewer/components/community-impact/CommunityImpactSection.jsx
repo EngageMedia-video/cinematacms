@@ -154,7 +154,7 @@ export function CommunityImpactSection({
 			</h2>
 
 			<div className="flex items-start justify-between gap-4 @lg:items-center">
-				<p className="body-body-14-regular m-0 max-w-[697px] text-text-muted">{description}</p>
+				<p className="body-body-14-regular m-0 text-text-muted">{description}</p>
 
 				{canAdd ? (
 					<Button className={ADD_BUTTON_CLASSES} onClick={openAddDialog}>
