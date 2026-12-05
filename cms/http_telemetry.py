@@ -186,6 +186,11 @@ _OWNED_ROUTE_RULES = (
         "media_api",
         "other",
     ),
+    _rule(
+        "^api/v1/media/(?P<friendly_token>[\\w]+(-[\\w]+)*)/community-impacts/(?P<uid>[\\w]+(-[\\w]+)*)/thanks$",
+        "media_api",
+        "other",
+    ),
     _rule("api/v1/playlists", "playlists_api", "playlist_list"),
     _rule("api/v1/playlists/", "playlists_api", "playlist_list"),
     _rule(

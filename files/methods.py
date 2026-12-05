@@ -658,7 +658,8 @@ def community_impact_viewer_flags(user, impact, media_owner_id):
     entry, a manager may edit an approved one (a waiting entry goes through
     review instead), and the author may edit it while it waits for review or
     after it is approved. Whether an edit sends the entry back to review is
-    decided where the edit is saved.
+    decided where the edit is saved. The owner may thank the author of an
+    approved entry once, unless the owner added it.
     """
     authenticated = bool(user is not None and getattr(user, "is_authenticated", False))
     is_manager = authenticated and can_manage_film_impact(user)
@@ -666,6 +667,7 @@ def community_impact_viewer_flags(user, impact, media_owner_id):
     is_author = authenticated and impact.user_id == user.id
     approved = impact.status == models.CommunityImpact.APPROVED
     waiting = impact.status == models.CommunityImpact.WAITING_APPROVAL
+    thanked = impact.thanked_at is not None
 
     return {
         "viewer_sees_status": bool(is_manager or is_owner or is_author),
@@ -674,6 +676,8 @@ def community_impact_viewer_flags(user, impact, media_owner_id):
         "viewer_review_url": (
             reverse("manage_film_impact_review", args=[impact.uid]) if is_manager and waiting else ""
         ),
+        "viewer_can_thank": bool(is_owner and not is_author and approved and not thanked),
+        "viewer_has_thanked": bool(is_owner and not is_author and thanked),
     }
 
 

@@ -38,7 +38,8 @@ class NotificationSerializer(serializers.ModelSerializer):
         ]
 
     def get_actor(self, obj):
-        if obj.actor is None:
+        # A moderation result comes from Cinemata; it does not say which moderator acted.
+        if obj.actor is None or obj.metadata.get("sender") == "cinemata":
             return None
         return NotificationActorSerializer(obj.actor, context=self.context).data
 
@@ -50,6 +51,10 @@ class NotificationPagination(PageNumberPagination):
 
 
 class NotificationPreferenceSerializer(serializers.ModelSerializer):
+    # Admins (managers) and superadmins see the admin layout of the Community Impact
+    # settings; everyone else, editors and curators included, sees the regular one.
+    is_admin = serializers.SerializerMethodField()
+
     class Meta:
         model = NotificationPreference
         fields = [
@@ -60,4 +65,15 @@ class NotificationPreferenceSerializer(serializers.ModelSerializer):
             "on_mention",
             "on_new_media_from_following",
             "on_added_to_playlist",
+            "on_impact_added_to_film",
+            "on_impact_changed_on_film",
+            "on_impact_reviewed",
+            "on_impact_deleted",
+            "on_impact_thanked",
+            "is_admin",
         ]
+
+    def get_is_admin(self, obj):
+        from files.methods import is_mediacms_manager
+
+        return is_mediacms_manager(obj.user)

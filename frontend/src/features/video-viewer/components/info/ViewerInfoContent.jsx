@@ -100,6 +100,9 @@ function MediaButton(props) {
 	);
 }
 
+const ABOUT_TAB = 'about';
+const COMMUNITY_IMPACT_TAB = 'impact';
+
 export default function ViewerInfoContent(props) {
 	const description = props.description.trim();
 	const site = useContext(SiteContext);
@@ -145,6 +148,17 @@ export default function ViewerInfoContent(props) {
 	const [communityImpacts, setCommunityImpacts] = useState(() => MediaPageStore.get('community-impacts'));
 	const [communityImpactSubmitStatus, setCommunityImpactSubmitStatus] = useState('idle');
 	const [communityImpactSubmitError, setCommunityImpactSubmitError] = useState(null);
+	// Community impact notifications link to the film with ?tab=impact.
+	const [openedOnImpactTab] = useState(
+		() => new URLSearchParams(window.location.search).get('tab') === COMMUNITY_IMPACT_TAB
+	);
+	const tabsRef = useRef(null);
+
+	useEffect(() => {
+		if (openedOnImpactTab) {
+			tabsRef.current?.scrollIntoView?.({ block: 'start' });
+		}
+	}, [openedOnImpactTab]);
 
 	function proceedMediaRemoval() {
 		MediaPageActions.removeMedia();
@@ -353,15 +367,16 @@ export default function ViewerInfoContent(props) {
 	return (
 		<UserConsumer>
 			{(user) => (
-				<div className="py-8 px-4 md:px-0">
+				<div ref={tabsRef} className="py-8 px-4 md:px-0">
 					<TabView
+						defaultSelectedTab={openedOnImpactTab ? COMMUNITY_IMPACT_TAB : ABOUT_TAB}
 						tabMode="wrap"
 						listClassName="rounded-none rounded-tl-ds-8 rounded-tr-ds-8"
 						triggerClassName="rounded-none py-3 px-size-24 text-neutral-50 aria-selected:text-text dark:aria-selected:text-neutral-50"
 						triggerSelectedColor="bg-bg-surface"
 						panelClassName="mt-0 p-0 bg-bg-surface rounded-b-ds-8"
 					>
-						<TabContent title="ABOUT THE FILM & MAKER">
+						<TabContent title="ABOUT THE FILM & MAKER" value={ABOUT_TAB}>
 							<div className="p-4">
 								{(void 0 === PageStore.get('config-media-item').displayAuthor ||
 									null === PageStore.get('config-media-item').displayAuthor ||
@@ -528,7 +543,7 @@ export default function ViewerInfoContent(props) {
 								</div>
 							</div>
 						</TabContent>
-						<TabContent title="COMMUNITY IMPACT">
+						<TabContent title="COMMUNITY IMPACT" value={COMMUNITY_IMPACT_TAB}>
 							<div className="rounded-b-ds-8 bg-bg-surface p-4">
 								<CommunityImpactSection
 									entries={communityImpacts}

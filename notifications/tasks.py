@@ -27,7 +27,9 @@ def send_notification_email(notification_id):
     action_link = f"{site_url}{notification.action_url}" if notification.action_url else ""
     prefs_link = f"{site_url}/notifications/#preferences"
 
-    body = f"Hi {recipient.username},\n\n{notification.message}."
+    # Community impact messages are full sentences that end with their own punctuation.
+    message = notification.message if notification.message.endswith((".", "!", "?")) else f"{notification.message}."
+    body = f"Hi {recipient.username},\n\n{message}"
     if action_link:
         body += f"\n\nView it here: {action_link}"
     body += f"\n\n---\nUpdate your notification preferences: {prefs_link}\n"
@@ -35,7 +37,7 @@ def send_notification_email(notification_id):
     return enqueue(
         EmailEnvelope(
             recipient=recipient.email,
-            subject=f"[{portal_name}] {notification.message}",
+            subject=f"[{portal_name}] {notification.message.rstrip('.')}",
             text_body=body,
             email_kind=EmailKind.ACTIVITY_NOTIFICATION,
             preference={"kind": "notification", "id": notification.id},

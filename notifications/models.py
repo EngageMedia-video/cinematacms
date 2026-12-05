@@ -10,6 +10,13 @@ class NotificationType(models.TextChoices):
     MENTION = "mention", "You were mentioned in a comment"
     NEW_MEDIA = "new_media", "New upload from someone you follow"
     ADDED_TO_PLAYLIST = "added_to_playlist", "Your media was added to a playlist"
+    # Community impact. Moderators' cards have no preference row and always arrive in-app.
+    IMPACT_MODERATION = "impact_moderation", "An impact story needs a moderator"
+    IMPACT_ON_FILM = "impact_on_film", "Impact added to your film"
+    IMPACT_FILM_CHANGE = "impact_film_change", "Changes to impact on your film"
+    IMPACT_REVIEWED = "impact_reviewed", "Impact you added was reviewed"
+    IMPACT_REMOVED = "impact_removed", "Impact you added was deleted"
+    IMPACT_THANKED = "impact_thanked", "Thanks for impact you added"
 
 
 class NotificationChannel(models.TextChoices):
@@ -112,6 +119,31 @@ class NotificationPreference(models.Model):
         choices=NotificationChannel,
         default=NotificationChannel.IN_APP,
     )
+    on_impact_added_to_film = models.CharField(
+        max_length=10,
+        choices=NotificationChannel,
+        default=NotificationChannel.IN_APP,
+    )
+    on_impact_changed_on_film = models.CharField(
+        max_length=10,
+        choices=NotificationChannel,
+        default=NotificationChannel.IN_APP,
+    )
+    on_impact_reviewed = models.CharField(
+        max_length=10,
+        choices=NotificationChannel,
+        default=NotificationChannel.IN_APP,
+    )
+    on_impact_deleted = models.CharField(
+        max_length=10,
+        choices=NotificationChannel,
+        default=NotificationChannel.IN_APP,
+    )
+    on_impact_thanked = models.CharField(
+        max_length=10,
+        choices=NotificationChannel,
+        default=NotificationChannel.IN_APP,
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -127,5 +159,10 @@ class NotificationPreference(models.Model):
             NotificationType.MENTION: self.on_mention,
             NotificationType.NEW_MEDIA: self.on_new_media_from_following,
             NotificationType.ADDED_TO_PLAYLIST: self.on_added_to_playlist,
+            NotificationType.IMPACT_ON_FILM: self.on_impact_added_to_film,
+            NotificationType.IMPACT_FILM_CHANGE: self.on_impact_changed_on_film,
+            NotificationType.IMPACT_REVIEWED: self.on_impact_reviewed,
+            NotificationType.IMPACT_REMOVED: self.on_impact_deleted,
+            NotificationType.IMPACT_THANKED: self.on_impact_thanked,
         }
         return channel_map.get(notification_type, NotificationChannel.IN_APP)
