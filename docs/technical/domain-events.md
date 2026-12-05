@@ -81,8 +81,9 @@ A handler receives the `DomainEvent`, with its `id`, `type`, `version`,
 `occurred_at`, `actor_id` and `payload`.
 
 - **Make the handler idempotent.** A handler runs at least once. A lost worker,
-  a recovered task or a replay can run it again. The notification handler, for
-  example, keys on `(recipient, type, source_key)`.
+  a recovered task or a replay can run it again. The
+  [notification handler](notifications.md), for example, keys on
+  `(recipient, type, source_key)`.
 - **Assume no order.** Two events can reach their handlers in either order.
 - **Complete when the subject is gone.** If the object was deleted after the
   event, such as a comment removed seconds after posting, return without

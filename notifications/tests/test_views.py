@@ -2,10 +2,10 @@ from django.test import TestCase
 
 from notifications.models import (
     Notification,
-    NotificationChannel,
     NotificationPreference,
     NotificationType,
 )
+from notifications.serializers import NotificationChannel, v1_channel
 
 
 def _create_user(username, email=None):
@@ -330,6 +330,10 @@ class AuthenticationTest(TestCase):
             )
 
 
+def _v1(preferences, notification_type):
+    return v1_channel(preferences.channels_for(notification_type))
+
+
 class NotificationPreferenceDetailTest(TestCase):
     """Issue #506: /api/v1/notifications/preferences/ endpoint."""
 
@@ -373,9 +377,9 @@ class NotificationPreferenceDetailTest(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["on_like"], NotificationChannel.NONE)
         prefs = NotificationPreference.objects.get(user=self.user)
-        self.assertEqual(prefs.on_like, NotificationChannel.NONE)
+        self.assertEqual(_v1(prefs, "like"), NotificationChannel.NONE)
         # Other fields retain defaults
-        self.assertEqual(prefs.on_comment, NotificationChannel.EMAIL)
+        self.assertEqual(_v1(prefs, "comment"), NotificationChannel.EMAIL)
 
     def test_patch_updates_multiple_fields(self):
         resp = self.client.patch(
@@ -388,8 +392,8 @@ class NotificationPreferenceDetailTest(TestCase):
         )
         self.assertEqual(resp.status_code, 200)
         prefs = NotificationPreference.objects.get(user=self.user)
-        self.assertEqual(prefs.on_comment, NotificationChannel.IN_APP)
-        self.assertEqual(prefs.on_follow, NotificationChannel.NONE)
+        self.assertEqual(_v1(prefs, "comment"), NotificationChannel.IN_APP)
+        self.assertEqual(_v1(prefs, "follow"), NotificationChannel.NONE)
 
     def test_patch_invalid_channel_returns_400(self):
         # Lazy-create the requester's row so we can assert no partial persistence.
@@ -410,12 +414,12 @@ class NotificationPreferenceDetailTest(TestCase):
         # Neither field persisted: on_like stays at its default (IN_APP) and
         # on_comment stays at its default (EMAIL), proving PATCH is atomic.
         prefs = NotificationPreference.objects.get(user=self.user)
-        self.assertEqual(prefs.on_like, NotificationChannel.IN_APP)
-        self.assertEqual(prefs.on_comment, NotificationChannel.EMAIL)
+        self.assertEqual(_v1(prefs, "like"), NotificationChannel.IN_APP)
+        self.assertEqual(_v1(prefs, "comment"), NotificationChannel.EMAIL)
 
     def test_patch_does_not_touch_other_users_preferences(self):
         # Seed another user's prefs with a distinctive value
-        NotificationPreference.objects.create(user=self.other, on_like=NotificationChannel.EMAIL)
+        NotificationPreference.objects.create(user=self.other, channels_by_type={"like": ["in_app", "email"]})
         resp = self.client.patch(
             "/api/v1/notifications/preferences/",
             data={"on_like": NotificationChannel.NONE},
@@ -424,10 +428,10 @@ class NotificationPreferenceDetailTest(TestCase):
         self.assertEqual(resp.status_code, 200)
         # Requester's own prefs must have been updated…
         user_prefs = NotificationPreference.objects.get(user=self.user)
-        self.assertEqual(user_prefs.on_like, NotificationChannel.NONE)
+        self.assertEqual(_v1(user_prefs, "like"), NotificationChannel.NONE)
         # …while the other user's row is untouched.
         other_prefs = NotificationPreference.objects.get(user=self.other)
-        self.assertEqual(other_prefs.on_like, NotificationChannel.EMAIL)
+        self.assertEqual(_v1(other_prefs, "like"), NotificationChannel.EMAIL)
 
     def test_get_does_not_leak_owner_or_timestamp_fields(self):
         resp = self.client.get("/api/v1/notifications/preferences/")
@@ -435,3 +439,50 @@ class NotificationPreferenceDetailTest(TestCase):
         self.assertNotIn("user", data)
         self.assertNotIn("created_at", data)
         self.assertNotIn("updated_at", data)
+
+    def test_patch_stores_each_v1_value_as_channels(self):
+        cases = [
+            (NotificationChannel.NONE, []),
+            (NotificationChannel.IN_APP, ["in_app"]),
+            (NotificationChannel.EMAIL, ["in_app", "email"]),
+        ]
+        for value, channels in cases:
+            with self.subTest(value=value):
+                resp = self.client.patch(
+                    "/api/v1/notifications/preferences/",
+                    data={"on_new_media_from_following": value},
+                    content_type="application/json",
+                )
+                self.assertEqual(resp.status_code, 200)
+                prefs = NotificationPreference.objects.get(user=self.user)
+                self.assertEqual(prefs.channels_by_type, {"new_media": channels})
+
+    def test_get_reads_stored_channels_in_the_v1_shape(self):
+        NotificationPreference.objects.create(
+            user=self.user,
+            channels_by_type={"comment": [], "like": ["in_app", "email"], "mention": ["in_app"]},
+        )
+
+        data = self.client.get("/api/v1/notifications/preferences/").json()
+
+        self.assertEqual(
+            data,
+            {
+                "on_comment": "none",
+                "on_reply": "email",
+                "on_like": "email",
+                "on_follow": "email",
+                "on_mention": "in_app",
+                "on_new_media_from_following": "in_app",
+                "on_added_to_playlist": "in_app",
+            },
+        )
+
+    def test_comments_switched_off_on_the_account_form_reads_as_none(self):
+        self.user.notification_on_comments = False
+        self.user.save(update_fields=["notification_on_comments"])
+
+        data = self.client.get("/api/v1/notifications/preferences/").json()
+
+        self.assertEqual(data["on_comment"], "none")
+        self.assertEqual(NotificationPreference.objects.get(user=self.user).channels_by_type, {"comment": []})

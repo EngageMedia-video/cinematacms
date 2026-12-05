@@ -9,4 +9,13 @@ and the owner id). It never holds an email address, a token or another secret. C
 bumps the version, and a handler must accept every version that is still inside the retention period.
 """
 
-from .registry import EventSpec, define  # noqa: F401
+from .registry import EventSpec, define
+
+# A comment or a reply was posted on a Media.
+COMMENT_POSTED = define(EventSpec("comment.posted", 1, ("comment_id", "media_id")))
+# A signed-in user liked a Media. ``media_action_id`` is the like's ``actions.MediaAction``.
+MEDIA_LIKED = define(EventSpec("media.liked", 1, ("media_id", "media_action_id")))
+# A Media was added to a playlist. ``playlist_media_id`` is the new ``files.PlaylistMedia`` row.
+MEDIA_ADDED_TO_PLAYLIST = define(
+    EventSpec("media.added_to_playlist", 1, ("media_id", "playlist_id", "playlist_media_id"))
+)

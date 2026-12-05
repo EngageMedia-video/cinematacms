@@ -52,6 +52,7 @@ from cms.permissions import (
 )
 from cms.request_utils import get_client_ip, get_remote_ip
 from cms.ui_variant import resolve_template
+from events.service import emit
 from users.models import User
 
 from . import lists
@@ -1970,28 +1971,25 @@ class MediaActions(APIView):
                 status=status.HTTP_200_OK,
             )
 
-        MediaAction.objects.create(
-            user=user,
-            session_key=session_key,
-            media=media,
-            action=action,
-            remote_ip=remote_ip,
-        )
+        with transaction.atomic():
+            media_action = MediaAction.objects.create(
+                user=user,
+                session_key=session_key,
+                media=media,
+                action=action,
+                remote_ip=remote_ip,
+            )
 
-        if action == "like":
-            Media.objects.filter(pk=media.pk).update(likes=F("likes") + 1)
-
-            # In-app notification — only for authenticated users
-            if user:
-                try:
-                    from notifications.services import NotificationService
-
-                    NotificationService.on_like(actor=user, media=media)
-                except Exception as error:
-                    logger.exception("Notification failed for like on %s", media.friendly_token)
-                    capture_unexpected_exception(error)
-        else:
-            Media.objects.filter(pk=media.pk).update(dislikes=F("dislikes") + 1)
+            if action == "like":
+                Media.objects.filter(pk=media.pk).update(likes=F("likes") + 1)
+                if user:
+                    emit(
+                        "media.liked",
+                        actor=user,
+                        payload={"media_id": media.pk, "media_action_id": media_action.pk},
+                    )
+            else:
+                Media.objects.filter(pk=media.pk).update(dislikes=F("dislikes") + 1)
 
         invalidate_media_cache(media.friendly_token)
 
@@ -2560,24 +2558,23 @@ class PlaylistDetail(APIView):
                             status=status.HTTP_400_BAD_REQUEST,
                         )
                     else:
-                        obj, created = PlaylistMedia.objects.get_or_create(
-                            playlist=playlist,
-                            media=media,
-                            ordering=media_in_playlist + 1,
-                        )
-                        obj.save()
-
-                        # In-app notification
-                        if created:
-                            try:
-                                from notifications.services import NotificationService
-
-                                NotificationService.on_added_to_playlist(
-                                    actor=request.user, media=media, playlist=playlist
+                        with transaction.atomic():
+                            # Earlier releases could add a film twice, so reuse its first row and leave any others.
+                            obj = PlaylistMedia.objects.filter(playlist=playlist, media=media).first()
+                            created = obj is None
+                            if created:
+                                obj = PlaylistMedia(playlist=playlist, media=media, ordering=media_in_playlist + 1)
+                            obj.save()
+                            if created:
+                                emit(
+                                    "media.added_to_playlist",
+                                    actor=request.user,
+                                    payload={
+                                        "media_id": media.pk,
+                                        "playlist_id": playlist.pk,
+                                        "playlist_media_id": obj.pk,
+                                    },
                                 )
-                            except Exception as error:
-                                logger.exception("Notification failed for playlist add %s", playlist.pk)
-                                capture_unexpected_exception(error)
 
                         return Response(
                             {"detail": "media added to Playlist"},
@@ -2864,48 +2861,9 @@ class CommentDetail(APIView):
 
         serializer = CommentSerializer(data=request.data, context={"request": request})
         if serializer.is_valid():
-            comment = serializer.save(user=request.user, media=media)
-
-            # Notification dispatch
-            try:
-                from notifications.services import NotificationService
-
-                from .mentions import resolve_mentioned_users
-
-                # Resolve @handles from the saved text, not from the request
-                # body, so the recipient set matches what the comment says.
-                notified = set(
-                    NotificationService.on_mention(
-                        actor=request.user,
-                        media=media,
-                        comment=comment,
-                        mentioned_users=resolve_mentioned_users(comment.text, exclude=request.user),
-                    )
-                )
-
-                if comment.parent is not None:
-                    if comment.parent.user not in notified and NotificationService.on_reply(
-                        actor=request.user,
-                        media=media,
-                        comment=comment,
-                        parent_comment=comment.parent,
-                        mentioned_users=notified,
-                    ):
-                        notified.add(comment.parent.user)
-
-                # Always notify media owner about comment activity (including
-                # replies), unless they were already notified as the reply
-                # recipient above.
-                if media.user not in notified:
-                    NotificationService.on_comment(
-                        actor=request.user,
-                        media=media,
-                        comment=comment,
-                        mentioned_users=notified,
-                    )
-            except Exception as error:
-                logger.exception("Notification failed for comment %s", comment.pk)
-                capture_unexpected_exception(error)
+            with transaction.atomic():
+                comment = serializer.save(user=request.user, media=media)
+                emit("comment.posted", actor=request.user, payload={"comment_id": comment.pk, "media_id": media.pk})
 
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
