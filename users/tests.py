@@ -571,6 +571,16 @@ class EditProfileSocialLinksTest(TestCase):
             self._social_links_errors(rejected),
         )
 
+    def test_links_that_differ_only_by_the_case_of_their_path_are_different_links(self):
+        saved = self._save_profile("https://bit.ly/AbC, https://bit.ly/abc")
+        rejected = self._save_profile("https://Festival.example.org/Programme, https://festival.example.org/Programme")
+
+        self.assertRedirects(saved, self.user.get_absolute_url(), fetch_redirect_response=False)
+        self.assertIn(
+            "https://festival.example.org/Programme: You already added this link.",
+            self._social_links_errors(rejected),
+        )
+
     def test_a_link_to_a_post_or_page_on_a_platform_is_rejected(self):
         for link, platform in (
             ("https://www.youtube.com/watch?v=abc123", "YouTube"),
@@ -582,6 +592,9 @@ class EditProfileSocialLinksTest(TestCase):
             ("https://www.facebook.com/watch/?v=1", "Facebook"),
             ("https://bsky.app/search?q=film", "Bluesky"),
             ("https://www.threads.net/search", "Threads"),
+            ("https://x.com/Interior/status/463440424141459456", "X"),
+            ("https://www.tiktok.com/@festival/video/7234567890123456789", "TikTok"),
+            ("https://www.threads.net/@festival/post/C0abc123", "Threads"),
         ):
             with self.subTest(link=link):
                 response = self._save_profile(link)

@@ -26,6 +26,7 @@ function handleFor(platform, url) {
 	if (platform.handle_prefixes.includes(first)) return segments[1] || '';
 	if (platform.prefix_required || platform.not_profiles.includes(first)) return null;
 	if (platform.numeric_posts && /^\d+$/.test(first)) return null;
+	if (segments.length > 1 && platform.post_segments.includes(segments[1].toLowerCase())) return null;
 	if (platform.at_handles) return segments[0].startsWith('@') && segments[0].length > 1 ? segments[0].slice(1) : null;
 	return segments[0].replace(/^@/, '') || null;
 }
@@ -53,7 +54,8 @@ function checkSocialLink(text, platforms) {
 	if (!platform) {
 		const port = url.port && url.port !== '443' ? `:${url.port}` : '';
 		const site = (host.replace(/^www\./, '') + port + url.pathname + url.search).replace(/\/$/, '');
-		return { site, key: `url:${site.toLowerCase()}` };
+		// The host is already lowercase. The path and query keep their case: bit.ly/AbC and bit.ly/abc differ.
+		return { site, key: `url:${site}` };
 	}
 	const handle = handleFor(platform, url);
 	if (handle === '')

@@ -26,6 +26,8 @@ class Platform:
     numeric_posts: bool = False
     # A page whose "id" query parameter names the account, as in facebook.com/profile.php?id=<id>.
     id_page: str | None = None
+    # Second path segments that open a post, as in x.com/<handle>/status/<post id>.
+    post_segments: tuple[str, ...] = ()
 
 
 # The profile shows a link to one of these platforms with its icon and the account's @handle.
@@ -87,7 +89,7 @@ PLATFORMS = (
         ),
         numeric_posts=True,
     ),
-    Platform("tiktok", "TikTok", ("tiktok.com",), at_handles=True),
+    Platform("tiktok", "TikTok", ("tiktok.com",), at_handles=True, post_segments=("video", "photo")),
     Platform(
         "x",
         "X",
@@ -108,8 +110,9 @@ PLATFORMS = (
             "tos",
             "privacy",
         ),
+        post_segments=("status",),
     ),
-    Platform("threads", "Threads", ("threads.net", "threads.com"), at_handles=True),
+    Platform("threads", "Threads", ("threads.net", "threads.com"), at_handles=True, post_segments=("post",)),
     Platform("bluesky", "Bluesky", ("bsky.app",), handle_prefixes=("profile",), prefix_required=True),
     Platform("linkedin", "LinkedIn", ("linkedin.com",), handle_prefixes=("in", "company"), prefix_required=True),
 )
@@ -186,7 +189,8 @@ def parse_social_link(text):
         # The profile opens every link over https, so ":443" is the same address as no port.
         port = f":{url.port}" if url.port not in (None, 443) else ""
         site = host.removeprefix("www.") + port + url.path + (f"?{url.query}" if url.query else "")
-        return SocialLink(url=href, key=f"url:{site.removesuffix('/').lower()}")
+        # urlsplit lowercases the host. The path and query keep their case: bit.ly/AbC and bit.ly/abc differ.
+        return SocialLink(url=href, key=f"url:{site.removesuffix('/')}")
     handle = _handle(platform, url)
     if handle == "":
         raise SocialLinkError(f"Link to your {platform.name} profile, not the {platform.name} home page.")
@@ -254,6 +258,8 @@ def _handle(platform, url):
     if platform.prefix_required or first in platform.not_profiles:
         return None
     if platform.numeric_posts and first.isdigit():
+        return None
+    if len(segments) > 1 and segments[1].lower() in platform.post_segments:
         return None
     if platform.at_handles:
         return segments[0][1:] if segments[0].startswith("@") and len(segments[0]) > 1 else None

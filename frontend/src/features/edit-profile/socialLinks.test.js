@@ -13,6 +13,7 @@ const PLATFORMS = [
 		not_profiles: ['p', 'reel'],
 		numeric_posts: false,
 		id_page: null,
+		post_segments: [],
 	},
 	{
 		id: 'facebook',
@@ -24,6 +25,7 @@ const PLATFORMS = [
 		not_profiles: ['watch'],
 		numeric_posts: false,
 		id_page: 'profile.php',
+		post_segments: [],
 	},
 	{
 		id: 'youtube',
@@ -35,6 +37,7 @@ const PLATFORMS = [
 		not_profiles: ['watch'],
 		numeric_posts: false,
 		id_page: null,
+		post_segments: [],
 	},
 	{
 		id: 'vimeo',
@@ -46,6 +49,7 @@ const PLATFORMS = [
 		not_profiles: [],
 		numeric_posts: true,
 		id_page: null,
+		post_segments: [],
 	},
 	{
 		id: 'tiktok',
@@ -57,6 +61,7 @@ const PLATFORMS = [
 		not_profiles: [],
 		numeric_posts: false,
 		id_page: null,
+		post_segments: ['video', 'photo'],
 	},
 	{
 		id: 'linkedin',
@@ -68,6 +73,7 @@ const PLATFORMS = [
 		not_profiles: [],
 		numeric_posts: false,
 		id_page: null,
+		post_segments: [],
 	},
 ];
 
@@ -106,6 +112,7 @@ describe('checkSocialLinks', () => {
 			'https://www.youtube.com/watch?v=abc',
 			'https://vimeo.com/123456',
 			'https://www.tiktok.com/tag/film',
+			'https://www.tiktok.com/@rivers/video/7234567890123456789',
 			'https://www.linkedin.com/feed/',
 			'https://evil.example\\@www.instagram.com/x'
 		);
@@ -116,6 +123,7 @@ describe('checkSocialLinks', () => {
 			'Link to your Instagram profile, not the Instagram home page.',
 			'Link to your YouTube profile, not a post or page on YouTube.',
 			'Link to your Vimeo profile, not a post or page on Vimeo.',
+			'Link to your TikTok profile, not a post or page on TikTok.',
 			'Link to your TikTok profile, not a post or page on TikTok.',
 			'Link to your LinkedIn profile, not a post or page on LinkedIn.',
 			'Enter a full link, such as https://instagram.com/your-name',
@@ -138,6 +146,12 @@ describe('checkSocialLinks', () => {
 			'You already added this link.',
 			null,
 		]);
+	});
+
+	it('keeps the case of a path, so short links that differ only by case are different links', () => {
+		const results = check('https://bit.ly/AbC', 'https://bit.ly/abc', 'https://Bit.ly/abc');
+
+		expect(results.map((result) => result.error ?? null)).toEqual([null, null, 'You already added this link.']);
 	});
 
 	it('moves an http link to https without losing an explicit port', () => {

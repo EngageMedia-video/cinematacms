@@ -14,6 +14,7 @@ const PLATFORMS = [
 		not_profiles: ['p'],
 		numeric_posts: false,
 		id_page: null,
+		post_segments: [],
 	},
 ];
 

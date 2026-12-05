@@ -15,9 +15,9 @@ where it leads before they open it.
 | Facebook | `facebook.com`, `fb.com` | `/<handle>`, `/profile.php?id=<id>` | `/watch/`, `/events/`, `/photo/`, `/share/`, `/hashtag/`, `/marketplace/`, `/reel/` and other site pages; `profile.php` without a numeric `id` |
 | YouTube | `youtube.com` | `/@<handle>`, `/c/<name>`, `/channel/<id>`, `/user/<name>`, `/<name>` | `/watch`, `/shorts/`, `/playlist`, `/results`, `/embed/`, `/live/`, `/feed/`, `/hashtag/`, `/redirect` |
 | Vimeo | `vimeo.com` | `/<handle>` | A video ID such as `/123456789`; `/channels/`, `/groups/`, `/showcase/`, `/album/`, `/ondemand/`, `/search` and other site pages |
-| TikTok | `tiktok.com` | `/@<handle>` | Any path that does not start with `@` |
-| X | `x.com`, `twitter.com` | `/<handle>` | `/home`, `/search`, `/explore`, `/hashtag/`, `/i/`, `/intent/`, `/share` and other site pages |
-| Threads | `threads.net`, `threads.com` | `/@<handle>` | Any path that does not start with `@` |
+| TikTok | `tiktok.com` | `/@<handle>` | Any path that does not start with `@`; a post such as `/@<handle>/video/<id>` or `/@<handle>/photo/<id>` |
+| X | `x.com`, `twitter.com` | `/<handle>` | A post such as `/<handle>/status/<id>`; `/home`, `/search`, `/explore`, `/hashtag/`, `/i/`, `/intent/`, `/share` and other site pages |
+| Threads | `threads.net`, `threads.com` | `/@<handle>` | Any path that does not start with `@`; a post such as `/@<handle>/post/<id>` |
 | Bluesky | `bsky.app` | `/profile/<handle>` | Any other path |
 | LinkedIn | `linkedin.com` | `/in/<handle>`, `/company/<name>` | Any other path |
 
@@ -53,9 +53,11 @@ Edit Profile, the Django admin and `UserDetailSerializer` share these rules
 - A platform link must point to a profile, as the table above lists. The
   platform's home page, such as `https://www.instagram.com/`, and a post or page,
   such as `https://www.youtube.com/watch?v=…`, are rejected.
-- The same profile or address added twice is rejected. The check ignores case,
-  `www.`, a trailing `/`, and the `#fragment`. A different port is a different
-  address; `:443` is the same as no port.
+- The same profile or address added twice is rejected. The check ignores the
+  case of a platform handle and of the host, `www.`, a trailing `/`, and the
+  `#fragment`. The path and query of any other link keep their case, because
+  short links such as `bit.ly/AbC` and `bit.ly/abc` open different pages. A
+  different port is a different address; `:443` is the same as no port.
 - A link with a backslash, an invalid port, or a host that cannot be read is
   rejected. A browser reads `\` as `/`, so such a link could open a different
   host from the one the profile shows.
