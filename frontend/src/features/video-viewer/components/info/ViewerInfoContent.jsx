@@ -240,12 +240,26 @@ export default function ViewerInfoContent(props) {
 			);
 		}
 
+		function onCommunityImpactThank(uid, contributor) {
+			syncCommunityImpacts();
+			PageActions.addNotification(
+				contributor ? `Thanks sent to ${contributor}.` : 'Thanks sent.',
+				'communityImpactThank'
+			);
+		}
+
+		function onCommunityImpactThankFail() {
+			PageActions.addNotification('Your thanks could not be sent. Please try again.', 'communityImpactThankFail');
+		}
+
 		MediaPageStore.on('community_impact_submit', onCommunityImpactSubmit);
 		MediaPageStore.on('community_impact_submit_fail', onCommunityImpactSubmitFail);
 		MediaPageStore.on('community_impact_update', onCommunityImpactUpdate);
 		MediaPageStore.on('community_impact_update_fail', onCommunityImpactSubmitFail);
 		MediaPageStore.on('community_impact_delete', onCommunityImpactDelete);
 		MediaPageStore.on('community_impact_delete_fail', onCommunityImpactDeleteFail);
+		MediaPageStore.on('community_impact_thank', onCommunityImpactThank);
+		MediaPageStore.on('community_impact_thank_fail', onCommunityImpactThankFail);
 		MediaPageStore.on('loaded_media_data', syncCommunityImpacts);
 
 		return () => {
@@ -255,6 +269,8 @@ export default function ViewerInfoContent(props) {
 			MediaPageStore.removeListener('community_impact_update_fail', onCommunityImpactSubmitFail);
 			MediaPageStore.removeListener('community_impact_delete', onCommunityImpactDelete);
 			MediaPageStore.removeListener('community_impact_delete_fail', onCommunityImpactDeleteFail);
+			MediaPageStore.removeListener('community_impact_thank', onCommunityImpactThank);
+			MediaPageStore.removeListener('community_impact_thank_fail', onCommunityImpactThankFail);
 			MediaPageStore.removeListener('loaded_media_data', syncCommunityImpacts);
 		};
 	}, []);
@@ -562,6 +578,7 @@ export default function ViewerInfoContent(props) {
 										MediaPageActions.updateCommunityImpact(entry.uid, formValues);
 									}}
 									onDeleteImpact={(entry) => MediaPageActions.deleteCommunityImpact(entry.uid)}
+									onThankImpact={(entry) => MediaPageActions.thankCommunityImpact(entry.uid)}
 								/>
 							</div>
 						</TabContent>

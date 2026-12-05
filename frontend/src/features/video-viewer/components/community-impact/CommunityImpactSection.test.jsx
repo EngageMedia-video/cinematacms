@@ -237,6 +237,61 @@ describe('CommunityImpactSection', () => {
 		expect(screen.queryByRole('heading', { name: 'Delete this impact?' })).not.toBeInTheDocument();
 	});
 
+	describe('thanking a contributor', () => {
+		const thankable = {
+			uid: 'r1',
+			category: 'referenced',
+			title: 'Rivers Remember',
+			status: 'approved',
+			author_name: 'Dewi Lestari',
+			viewer_can_edit: true,
+			viewer_can_delete: true,
+			viewer_can_thank: true,
+		};
+
+		it('lets the film owner say thanks with one action, below EDIT and DELETE', async () => {
+			const user = userEvent.setup();
+			const onThankImpact = vi.fn();
+
+			render(
+				<CommunityImpactSection
+					entries={{ referenced: [thankable] }}
+					onDeleteImpact={vi.fn()}
+					onEditImpact={vi.fn()}
+					onThankImpact={onThankImpact}
+				/>
+			);
+
+			const entry = within(screen.getByRole('article', { name: 'Rivers Remember' }));
+			expect(entry.getAllByRole('button').map((button) => button.textContent)).toEqual([
+				'EDIT',
+				'DELETE',
+				'SAY THANKS',
+			]);
+
+			await user.click(entry.getByRole('button', { name: 'Say thanks to Dewi Lestari for Rivers Remember' }));
+
+			expect(onThankImpact).toHaveBeenCalledWith(thankable);
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+		});
+
+		it('offers no thanks once they were sent or when the viewer cannot thank', () => {
+			render(
+				<CommunityImpactSection
+					entries={{
+						referenced: [
+							{ ...thankable, viewer_can_thank: false, viewer_has_thanked: true },
+							{ ...thankable, uid: 'r2', title: 'Rivers Return', viewer_can_thank: false },
+						],
+					}}
+					onThankImpact={vi.fn()}
+				/>
+			);
+
+			expect(screen.queryByRole('button', { name: /^Say thanks/ })).not.toBeInTheDocument();
+		});
+	});
+
 	it('lists the playlists that hold the film', async () => {
 		const user = userEvent.setup();
 

@@ -43,52 +43,77 @@ function entryDetails(entry) {
 	}
 }
 
-function EntryActions({ entry, onDelete, onEdit }) {
+function EntryActions({ entry, onDelete, onEdit, onThank }) {
 	const reviewUrl = entry.viewer_review_url || '';
 	// An entry waiting for a moderator's review offers REVIEW alone; the review page edits,
 	// approves, or rejects it. Only categories the form can edit offer EDIT.
 	const canEdit = Boolean(!reviewUrl && entry.viewer_can_edit && onEdit && IMPACT_FORM_FIELDS[entry.category]);
 	const canDelete = Boolean(!reviewUrl && entry.viewer_can_delete && onDelete);
+	// The film's owner can thank the person who added an approved entry, once.
+	const canThank = Boolean(entry.viewer_can_thank && onThank);
+	const contributor = entry.author_name || entry.author_username;
+	const hasManageActions = Boolean(reviewUrl || canEdit || canDelete);
 
-	if (!canEdit && !canDelete && !reviewUrl) {
+	if (!hasManageActions && !canThank) {
 		return null;
 	}
 
 	return (
-		<div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-			{reviewUrl ? (
-				<a
-					href={reviewUrl}
-					aria-label={`Review ${entry.title}`}
-					className={cn(
-						'body-body-14-bold inline-flex items-center gap-2 rounded-ds-4 px-4 no-underline',
-						getVariantClasses('secondary'),
-						ACTION_BUTTON_CLASSES
-					)}
-				>
-					<Icon name="eye" size={24} decorative />
-					REVIEW
-				</a>
+		<div className="flex shrink-0 flex-col items-end gap-2">
+			{hasManageActions ? (
+				<div className="flex flex-wrap items-center justify-end gap-2">
+					{reviewUrl ? (
+						<a
+							href={reviewUrl}
+							aria-label={`Review ${entry.title}`}
+							className={cn(
+								'body-body-14-bold inline-flex items-center gap-2 rounded-ds-4 px-4 no-underline',
+								getVariantClasses('secondary'),
+								ACTION_BUTTON_CLASSES
+							)}
+						>
+							<Icon name="eye" size={24} decorative />
+							REVIEW
+						</a>
+					) : null}
+					{canEdit ? (
+						<Button
+							variant="secondary"
+							className={cn('px-4', ACTION_BUTTON_CLASSES)}
+							icon={<Icon name="impactPencil" size={20} decorative />}
+							aria-label={`Edit ${entry.title}`}
+							onClick={() => onEdit(entry)}
+						>
+							EDIT
+						</Button>
+					) : null}
+					{canDelete ? (
+						<Button
+							variant="text"
+							className={cn('px-3 text-text-danger hover:text-text-danger', ACTION_BUTTON_CLASSES)}
+							aria-label={`Delete ${entry.title}`}
+							onClick={() => onDelete(entry)}
+						>
+							DELETE
+						</Button>
+					) : null}
+				</div>
 			) : null}
-			{canEdit ? (
+			{canThank ? (
+				// The Figma green stays the same in both themes. The handshake is 24px, larger than
+				// Button's 20px icon slot, so it sits in the label.
 				<Button
 					variant="secondary"
-					className={cn('px-4', ACTION_BUTTON_CLASSES)}
-					icon={<Icon name="impactPencil" size={20} decorative />}
-					aria-label={`Edit ${entry.title}`}
-					onClick={() => onEdit(entry)}
+					className={cn(
+						'w-[179px] bg-cinemata-coral-reef-700 px-4 text-cinemata-coral-reef-100 hover:bg-cinemata-coral-reef-800',
+						ACTION_BUTTON_CLASSES
+					)}
+					textClassName="gap-2"
+					aria-label={`Say thanks to ${contributor} for ${entry.title}`}
+					onClick={() => onThank(entry)}
 				>
-					EDIT
-				</Button>
-			) : null}
-			{canDelete ? (
-				<Button
-					variant="text"
-					className={cn('px-3 text-text-danger hover:text-text-danger', ACTION_BUTTON_CLASSES)}
-					aria-label={`Delete ${entry.title}`}
-					onClick={() => onDelete(entry)}
-				>
-					DELETE
+					<Icon name="handshake" size={24} decorative className="text-cinemata-neutral-50" />
+					SAY THANKS
 				</Button>
 			) : null}
 		</div>
@@ -99,9 +124,10 @@ EntryActions.propTypes = {
 	entry: PropTypes.object.isRequired,
 	onDelete: PropTypes.func,
 	onEdit: PropTypes.func,
+	onThank: PropTypes.func,
 };
 
-export function ImpactEntry({ entry, onDelete, onEdit }) {
+export function ImpactEntry({ entry, onDelete, onEdit, onThank }) {
 	const badge = entry.viewer_sees_status ? STATUS_BADGES[entry.status] : null;
 	const year = impactYear(entry);
 	const author = entry.author_name || entry.author_username;
@@ -145,7 +171,7 @@ export function ImpactEntry({ entry, onDelete, onEdit }) {
 						</p>
 					) : null}
 				</div>
-				<EntryActions entry={entry} onDelete={onDelete} onEdit={onEdit} />
+				<EntryActions entry={entry} onDelete={onDelete} onEdit={onEdit} onThank={onThank} />
 			</article>
 		</li>
 	);
@@ -168,10 +194,12 @@ ImpactEntry.propTypes = {
 		url: PropTypes.string,
 		viewer_can_delete: PropTypes.bool,
 		viewer_can_edit: PropTypes.bool,
+		viewer_can_thank: PropTypes.bool,
 		viewer_review_url: PropTypes.string,
 		viewer_sees_status: PropTypes.bool,
 		year: PropTypes.number,
 	}).isRequired,
 	onDelete: PropTypes.func,
 	onEdit: PropTypes.func,
+	onThank: PropTypes.func,
 };
