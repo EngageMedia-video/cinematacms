@@ -13,7 +13,14 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from files.media_operations import change_listing, change_visibility, prepare_new_media, review, set_encoding_status
+from files.media_operations import (
+    change_listing,
+    change_visibility,
+    one_edit,
+    prepare_new_media,
+    review,
+    set_encoding_status,
+)
 from files.models import Category, EncodeProfile, Encoding, Language, Media
 from files.tests.helpers import create_test_media, create_test_user
 from files.tests.test_media_forms import _admin_change_form_data
@@ -195,6 +202,35 @@ class PublishedRecordTests(TestCase):
                 row = stored(media)
                 expected = (True, self.staff.pk) if published else (False, None)
                 self.assertEqual((row["published_at"] is not None, row["published_by"]), expected)
+
+    def test_inside_one_edit_published_waits_for_the_end_and_names_the_last_actor_to_list_it(self):
+        cases = [
+            # (case, steps, Actor recorded or None for no record)
+            ("approved, then the encoding failed", [("approve", self.owner), ("fail", None)], None),
+            ("approved by staff", [("approve", self.staff)], self.staff),
+            (
+                "approved by the owner, cleared, approved by staff",
+                [("approve", self.owner), ("clear", self.owner), ("approve", self.staff)],
+                self.staff,
+            ),
+        ]
+        steps = {
+            "approve": lambda media, actor: review(media, True, actor),
+            "clear": lambda media, actor: review(media, False, actor),
+            "fail": lambda media, actor: set_encoding_status(media, "fail"),
+        }
+        for label, edit, recorded_by in cases:
+            with self.subTest(label):
+                media = create_test_media(self.owner, state="public", is_reviewed=False)
+
+                with one_edit():
+                    for step, actor in edit:
+                        steps[step](media, actor)
+                        self.assertIsNone(stored(media)["published_at"])
+
+                row = stored(media)
+                self.assertEqual(row["published_at"] is not None, recorded_by is not None)
+                self.assertEqual(row["published_by"], recorded_by and recorded_by.pk)
 
     def test_prepare_new_media_refuses_a_stored_media(self):
         media = create_test_media(self.owner, state="private")
@@ -385,25 +421,24 @@ class PublishedThroughTheSitesTests(TestCase):
         self.assertEqual((row["state"], row["is_reviewed"]), ("public", False))
         self.assertEqual((row["published_at"], row["published_by"]), (None, None))
 
-    @override_settings(PORTAL_WORKFLOW="public")
-    def test_admin_adding_an_unreviewed_media_stores_it_unreviewed_before_media_init(self):
-        superuser = create_test_user(is_superuser=True, is_staff=True)
+    def _admin_add_image(self, superuser, **choices):
+        """Add an image in the admin. media_init settles its encoding while the media is new, as for any image."""
         self.client.force_login(superuser)
         add_url = reverse("admin:files_media_add")
         data = _admin_change_form_data(self.client.get(add_url))
-        self.assertEqual(data.get("is_reviewed"), "on")
+        self.assertEqual((data.get("is_reviewed"), data["encoding_status"]), ("on", "pending"))
         data.update(
             user=self.owner.pk,
             title="Film",
             summary="summary",
             search="film",
             media_file=SimpleUploadedFile("film.jpg", b"image"),
+            **choices,
         )
-        del data["is_reviewed"]
+        data = {name: value for name, value in data.items() if value is not None}
         seen_by_media_init = []
 
         def media_init(media):
-            # As for an image: inspection settles the encoding while the media is new.
             seen_by_media_init.append(media.is_reviewed)
             set_encoding_status(media, "success")
 
@@ -411,12 +446,42 @@ class PublishedThroughTheSitesTests(TestCase):
             response = self.client.post(add_url, data)
 
         self.assertRedirects(response, reverse("admin:files_media_changelist"), fetch_redirect_response=False)
-        self.assertEqual(seen_by_media_init, [False])
         row = Media.objects.values("state", "is_reviewed", "encoding_status", "published_at", "published_by").get(
             title="Film"
         )
+        return row, seen_by_media_init
+
+    @override_settings(PORTAL_WORKFLOW="public")
+    def test_admin_adding_an_unreviewed_media_stores_it_unreviewed_before_media_init(self):
+        superuser = create_test_user(is_superuser=True, is_staff=True)
+
+        row, seen_by_media_init = self._admin_add_image(superuser, is_reviewed=None)
+
+        self.assertEqual(seen_by_media_init, [False])
         self.assertEqual((row["state"], row["is_reviewed"], row["encoding_status"]), ("public", False, "success"))
         self.assertEqual((row["published_at"], row["published_by"]), (None, None))
+
+    @override_settings(PORTAL_WORKFLOW="public")
+    def test_admin_adding_an_image_records_published_only_if_the_add_ends_listed(self):
+        cases = [
+            # (case, encoding status the editor chose, stored status, recorded)
+            ("no status chosen: media_init's success stands", {}, "success", True),
+            ("failed chosen", {"encoding_status": "fail"}, "fail", False),
+            ("running chosen", {"encoding_status": "running"}, "running", False),
+        ]
+        for case, choices, encoding_status, recorded in cases:
+            with self.subTest(case), transaction.atomic():
+                superuser = create_test_user(is_superuser=True, is_staff=True)
+
+                row, _ = self._admin_add_image(superuser, **choices)
+
+                self.assertEqual(
+                    (row["state"], row["is_reviewed"], row["encoding_status"]), ("public", True, encoding_status)
+                )
+                self.assertEqual(row["published_at"] is not None, recorded)
+                # media_init made it Listed, so the system is the Actor.
+                self.assertIsNone(row["published_by"])
+                transaction.set_rollback(True)
 
 
 class BackfillPublishedTests(TestCase):

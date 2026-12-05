@@ -8,6 +8,9 @@ a change the system makes, runs in one transaction, and records Published the
 first time the Media becomes Listed.
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 from django.db import transaction
 from django.utils import timezone
 
@@ -15,6 +18,9 @@ from . import methods
 from .models import LISTED_CONDITION, Media
 
 LISTING_FIELDS = tuple(LISTED_CONDITION)
+
+# Inside one_edit(): the Media that became Listed during the edit, with the Actor of that change.
+_became_listed = ContextVar("became_listed", default=None)
 
 
 def change_visibility(media, visibility, actor, *, send_published_email=True):
@@ -65,6 +71,31 @@ def change_listing(media, actor, *, visibility=None, approved=None, encoding_sta
             apply()
 
 
+@contextmanager
+def one_edit():
+    """Record Published for the changes inside as one edit, once they are all applied.
+
+    A step of the edit may make the Media Listed for a moment, as media_init does
+    when it settles an image's encoding before the editor's chosen status is
+    applied. Published is recorded only for a Media that ends the edit Listed,
+    with the Actor of the change that last made it Listed.
+    """
+    if _became_listed.get() is not None:
+        yield
+        return
+    became_listed = {}
+    token = _became_listed.set(became_listed)
+    try:
+        with transaction.atomic():
+            yield
+            for media, actor in became_listed.values():
+                stored = _locked_row(media)
+                if _is_listed(stored) and stored["published_at"] is None:
+                    _record_published(media, actor)
+    finally:
+        _became_listed.reset(token)
+
+
 def prepare_new_media(media, *, visibility=None, reviewed=None):
     """Give a Media that has no row yet its starting Visibility or review, whichever is given.
 
@@ -84,13 +115,7 @@ def _change(media, field, value, actor):
     with transaction.atomic(using=media._state.db):
         # The lock orders this change after any other in flight, so the Listed
         # check below sees the other two fields as committed.
-        stored = (
-            Media.objects.using(media._state.db)
-            .select_for_update()
-            .filter(pk=media.pk)
-            .values(*LISTING_FIELDS, "published_at")
-            .first()
-        )
+        stored = _locked_row(media)
         if stored is None:
             raise Media.DoesNotExist(f"Media {media.pk} no longer exists")
         setattr(media, field, value)
@@ -98,10 +123,31 @@ def _change(media, field, value, actor):
         if previous == value:
             return None
         media.save(update_fields=[field])
-        after = {**stored, field: value}
-        if stored["published_at"] is None and all(after[name] == listed for name, listed in LISTED_CONDITION.items()):
+        listed = _is_listed({**stored, field: value})
+        became_listed = _became_listed.get()
+        if became_listed is not None:
+            key = (media._state.db, media.pk)
+            if listed:
+                became_listed[key] = (media, actor)
+            else:
+                became_listed.pop(key, None)
+        elif listed and stored["published_at"] is None:
             _record_published(media, actor)
     return previous
+
+
+def _locked_row(media):
+    return (
+        Media.objects.using(media._state.db)
+        .select_for_update()
+        .filter(pk=media.pk)
+        .values(*LISTING_FIELDS, "published_at")
+        .first()
+    )
+
+
+def _is_listed(row):
+    return all(row[name] == listed for name, listed in LISTED_CONDITION.items())
 
 
 def _record_published(media, actor):

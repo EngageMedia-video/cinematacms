@@ -11,7 +11,7 @@ from tinymce.widgets import TinyMCE
 from users.models import User
 from users.validators import validate_internal_html
 
-from .media_operations import LISTING_FIELDS, change_listing, prepare_new_media
+from .media_operations import LISTING_FIELDS, change_listing, one_edit, prepare_new_media
 from .models import (
     Category,
     Comment,
@@ -127,7 +127,6 @@ class MediaAdmin(admin.ModelAdmin):
         if not change:
             # A new media is stored with the submitted review, so media_init sees it.
             prepare_new_media(obj, reviewed=form.cleaned_data["is_reviewed"])
-        super().save_model(request, obj, form, change)
         # Adding a media keeps the owner's default Visibility, as Media.save() always
         # gave it, and the encoding status media_init gave it unless the editor chose one.
         changed = {
@@ -135,13 +134,17 @@ class MediaAdmin(admin.ModelAdmin):
             for field in LISTING_FIELDS
             if field in form.changed_data and (change or field not in ("state", "is_reviewed"))
         }
-        change_listing(
-            obj,
-            request.user,
-            visibility=changed.get("state"),
-            approved=changed.get("is_reviewed"),
-            encoding_status=changed.get("encoding_status"),
-        )
+        # media_init may make a new media Listed before the editor's encoding status
+        # is applied, so Published waits until the whole save is done.
+        with one_edit():
+            super().save_model(request, obj, form, change)
+            change_listing(
+                obj,
+                request.user,
+                visibility=changed.get("state"),
+                approved=changed.get("is_reviewed"),
+                encoding_status=changed.get("encoding_status"),
+            )
 
 
 @admin.register(Encoding)
