@@ -16,12 +16,13 @@
 		"preview": "vite preview",
 		"storybook": "storybook dev -p 6006 --no-open",
 		"build-storybook": "storybook build",
+		"build:design-system": "vite build -c design-system/vite.config.js",
 		"test": "vitest",
 		"test:run": "vitest run",
 		"test:coverage": "vitest run --coverage",
 		"test:components": "vitest run",
 		"test:components:watch": "vitest",
-		"lint:modern": "eslint .storybook src/features vitest.config.js src/test",
+		"lint:modern": "eslint .storybook src/features vitest.config.js src/test design-system",
 		"lint:legacy": "eslint src/static/js/pages/ src/static/js/components/"
 	},
 	"devDependencies": {
