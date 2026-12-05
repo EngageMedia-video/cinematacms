@@ -107,6 +107,7 @@ class UserForm(forms.ModelForm):
             "is_curator",
             "allow_contact",
             "allow_mentions",
+            "share_card_gradient",
         )
 
     #        widgets = {
@@ -139,6 +140,11 @@ class UserForm(forms.ModelForm):
             )
         else:
             self.fields.pop("social_media_links")
+        # A save that leaves the background out keeps the stored one.
+        self.fields["share_card_gradient"].required = False
+
+    def clean_share_card_gradient(self):
+        return self.cleaned_data.get("share_card_gradient") or self.instance.share_card_gradient
 
 
 class ChannelForm(forms.ModelForm):

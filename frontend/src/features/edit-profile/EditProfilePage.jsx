@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { FieldGroup } from '../add-media/single-upload/components/FieldGroup';
 import { Button, Dropdown, EditorField, Link, TextField } from '../shared/components';
 import { CheckboxButton } from '../shared/components/CheckboxButton';
+import { RadioButton } from '../shared/components/RadioButton';
 import { NO_PHOTO, ProfilePhotoField } from './components/ProfilePhotoField';
 import { SocialLinksField } from './components/SocialLinksField';
 import { useSaveProfile } from './hooks/useSaveProfile';
@@ -82,7 +83,7 @@ function SettingCheckbox({ name, title, description, checked, onChange }) {
 }
 
 function EditProfileForm({ config }) {
-	const { values: initialValues, socialLinks } = config;
+	const { values: initialValues, socialLinks, shareCard } = config;
 	const [values, setValues] = useState({
 		name: initialValues.name || '',
 		description: initialValues.description || '',
@@ -106,6 +107,7 @@ function EditProfileForm({ config }) {
 	);
 	const [nextRowId, setNextRowId] = useState(socialLinks.rows.length + 1);
 	const [photo, setPhoto] = useState(NO_PHOTO);
+	const [shareCardBackground, setShareCardBackground] = useState(shareCard.value);
 	const [summary, setSummary] = useState(null);
 	const [savedText, setSavedText] = useState('');
 	const focusRowRef = useRef(null);
@@ -174,6 +176,7 @@ function EditProfileForm({ config }) {
 		body.set('social_media_links', links.join(', '));
 		Object.entries(checks).forEach(([name, checked]) => checked && body.set(name, 'on'));
 		if (photo.file) body.set('logo', photo.file);
+		body.set('share_card_gradient', shareCardBackground);
 
 		save.mutate(body, {
 			onSuccess: () => {
@@ -285,6 +288,38 @@ function EditProfileForm({ config }) {
 							onBlur={(id) => updateRow(id, { touched: true })}
 						/>
 					) : null}
+				</FieldGroup>
+
+				<FieldGroup
+					title="Share card"
+					description="The background of the image people see when your profile link is posted on social media."
+				>
+					<div role="radiogroup" aria-label="Share card background" className="grid gap-4 sm:grid-cols-3">
+						{shareCard.options.map((option) => (
+							<RadioButton
+								key={option.value}
+								name="share_card_gradient"
+								value={option.value}
+								checked={shareCardBackground === option.value}
+								onChange={() => {
+									setShareCardBackground(option.value);
+									clearResult();
+								}}
+								className="w-full rounded-ds-8 border border-border p-size-12 has-checked:border-border-active"
+								controlClassName="peer-focus-visible:ring-2 peer-focus-visible:ring-ring-focus peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-bg-surface"
+							>
+								<span className="flex items-center gap-3">
+									{/* The gradient comes from the server, which draws the card with the same stops. */}
+									<span
+										aria-hidden="true"
+										className="block h-[42px] w-[80px] rounded-ds-4"
+										style={{ backgroundImage: option.background }}
+									/>
+									{option.label}
+								</span>
+							</RadioButton>
+						))}
+					</div>
 				</FieldGroup>
 
 				<FieldGroup title="Privacy">
