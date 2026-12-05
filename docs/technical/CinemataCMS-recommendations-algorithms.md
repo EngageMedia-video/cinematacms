@@ -4,7 +4,7 @@ This guide explains how Cinemata, built on MediaCMS, handles video recommendatio
 
 ## Popular Videos Algorithm
 
-Cinemata calculates popular videos through the `get_list_of_popular_media` task in `files/tasks.py`. This task runs every 10 hours via the Celery scheduler and determines popular content based on two key metrics:
+Cinemata calculates popular videos through the `get_list_of_popular_media` task in `files/tasks.py`. Celery beat runs this task at minute 0 of hours 0, 10 and 20 (`CELERY_BEAT_SCHEDULE` in `cms/settings.py`). It determines popular content based on two key metrics:
 
 1. **Recent Views**: The top 25 videos with the most views during the past week
 2. **Liked Content**: The top 25 videos that received the most likes over the past six months
@@ -35,10 +35,12 @@ y = sorted(valid_media_y.items(), key=lambda kv: kv[1], reverse=True)[:25]
 media_ids = [a[0] for a in x]
 media_ids.extend([a[0] for a in y])
 media_ids = list(set(media_ids))
-cache.set("popular_media_ids", media_ids, 60 * 60 * 12)
+popular_media_cache.set("popular_media_ids", media_ids, POPULAR_MEDIA_CACHE_SECONDS)
 ```
 
 This cached list is then used by the `show_recommended_media` function in `files/methods.py` when users access the "Recommended" or "Popular" page, providing a performant way to deliver popular content.
+
+The cache entry expires after 12 hours. When it is missing, `show_recommended_media` falls back to public media ordered by total views and likes. The `get_list_of_popular_media` scheduled job raises an absence alert when no run has succeeded for 12 hours, the point at which the cached list can have expired.
 
 ## Related Videos Algorithm
 
