@@ -13,6 +13,35 @@ ACTIVITY = "activity"
 FOLLOWING = "following"
 STAFF = "staff"
 ACCOUNT = "account"
+MY_MEDIA = "my_media"
+
+# What each role lets the user do, for role_upgraded. Keys are the ``users.models.ROLE_FIELDS``.
+ROLE_DESCRIPTIONS = {
+    "advancedUser": (
+        "Trusted User",
+        "You can now upload and publish videos, and enjoy all platform features without content review.",
+    ),
+    "is_editor": (
+        "Editor",
+        "You can now moderate, edit, and publish content submitted by other users on the platform.",
+    ),
+    "is_manager": (
+        "Manager",
+        "You can now manage site content, user accounts, and comments to help oversee platform operations.",
+    ),
+    "is_curator": (
+        "Curator",
+        "You can now view all videos regardless of publication status and contact filmmakers for curatorial programs.",
+    ),
+}
+
+# What each Visibility means for the owner, for visibility_changed.
+VISIBILITY_DESCRIPTIONS = {
+    "public": "anyone can find and watch it",
+    "private": "it is hidden from public view",
+    "unlisted": "only people with the link can see it",
+    "restricted": "only people with the password can see it",
+}
 
 
 def _actor_name(actor) -> str:
@@ -27,12 +56,16 @@ def _media_metadata(media, **extra) -> dict:
     return {"media_id": media.id, "friendly_token": media.friendly_token, **extra}
 
 
-def rendered(recipient, message: str, action_url: str = "", metadata: dict | None = None) -> Rendered:
-    """The in-app text plus the standard email for it."""
+def rendered(
+    recipient, message: str, action_url: str = "", metadata: dict | None = None, details: str = ""
+) -> Rendered:
+    """The in-app text plus the standard email for it. ``details`` adds paragraphs to the email only."""
 
     site_url = getattr(settings, "SSL_FRONTEND_HOST", "")
     portal_name = getattr(settings, "PORTAL_NAME", "CinemataCMS")
     body = f"Hi {recipient.username},\n\n{message}."
+    if details:
+        body += f"\n\n{details}"
     if action_url:
         body += f"\n\nView it here: {site_url}{action_url}"
     body += f"\n\n---\nUpdate your notification preferences: {site_url}/notifications/#preferences\n"
@@ -117,11 +150,84 @@ def render_media_uploaded(*, recipient, actor, target, context):
 
 
 def render_media_reported(*, recipient, actor, target, context):
-    return rendered(recipient, f"'{target.title}' was reported", _media_url(target), _media_metadata(target))
+    details = f"Reason: {context.get('reason') or 'none given'}\nTimes reported: {target.reported_times}"
+    return rendered(
+        recipient, f"'{target.title}' was reported", _media_url(target), _media_metadata(target), details=details
+    )
+
+
+def render_upload_received(*, recipient, actor, target, context):
+    return rendered(
+        recipient,
+        f"Your upload '{target.title}' was received and is being processed",
+        _media_url(target),
+        _media_metadata(target),
+    )
+
+
+def render_media_published(*, recipient, actor, target, context):
+    portal_name = getattr(settings, "PORTAL_NAME", "CinemataCMS")
+    details = (
+        "It is now visible on the homepage and in search results, and can be shared with anyone. "
+        "Thank you for contributing to our community!"
+    )
+    if not getattr(recipient, "advancedUser", False):
+        details += (
+            "\n\nWant to publish videos directly without review? Apply for Trusted User status to unlock "
+            f"self-publishing. Write to {settings.CURATOR_CONTACT_EMAIL} to learn more."
+        )
+    return rendered(
+        recipient,
+        f"'{target.title}' is now published on {portal_name}",
+        _media_url(target),
+        _media_metadata(target),
+        details=details,
+    )
+
+
+def render_visibility_changed(*, recipient, actor, target, context):
+    state = context["new_state"]
+    reason = context.get("reason", "")
+    if reason == "schedule":
+        message = f"Your visibility schedule made '{target.title}' {state}"
+    elif reason == "reports":
+        message = f"'{target.title}' was made {state} after several reports"
+    else:
+        message = f"'{target.title}' is now {state}"
+    details = f"This means {VISIBILITY_DESCRIPTIONS.get(state, state)}."
+    details += (
+        " To change it, open the film's edit page. "
+        f"If you have questions, write to us at {settings.CURATOR_CONTACT_EMAIL}."
+    )
+    return rendered(
+        recipient, message, _media_url(target), _media_metadata(target, state=state, reason=reason), details=details
+    )
+
+
+def render_subtitle_generated(*, recipient, actor, target, context):
+    kind = "English translation" if context.get("translated") else "transcription"
+    return rendered(
+        recipient,
+        f"The automatic {kind} of '{target.title}' is ready",
+        _media_url(target),
+        _media_metadata(target),
+        details=(
+            f"You can now view and review it. For questions about it, write to us at {settings.CURATOR_CONTACT_EMAIL}."
+        ),
+    )
 
 
 def render_role_upgraded(*, recipient, actor, target, context):
-    return rendered(recipient, f"Your account role is now {context['role']}")
+    roles = [ROLE_DESCRIPTIONS[role] for role in context["roles"] if role in ROLE_DESCRIPTIONS]
+    names = ", ".join(name for name, _ in roles)
+    details = "\n\n".join(f"{name}: {capability}" for name, capability in roles)
+    site_url = getattr(settings, "SSL_FRONTEND_HOST", "")
+    details += f"\n\nFor guidance on your new capabilities, visit {site_url}/help"
+    return rendered(recipient, f"You now have the {names} role", details=details)
+
+
+def render_user_registered(*, recipient, actor, target, context):
+    return rendered(recipient, f"{target.username} created an account", target.get_absolute_url())
 
 
 IN_APP_AND_EMAIL = (IN_APP, EMAIL)
@@ -150,7 +256,7 @@ ADDED_TO_PLAYLIST = define(
         "added_to_playlist", "Your media was added to a playlist", ACTIVITY, IN_APP_ONLY, render_added_to_playlist
     )
 )
-# Staff need these two to run the review queue and handle reports. Their producers arrive in #1149.
+# Staff need these two to run the review queue and handle reports.
 MEDIA_UPLOADED = define(
     NotificationSpec(
         "media_uploaded",
@@ -179,5 +285,52 @@ ROLE_UPGRADED = define(
         IN_APP_AND_EMAIL,
         render_role_upgraded,
         user_can_disable=False,
+        # A role notice has no target page, so the throttle would take two upgrades for one.
+        throttle_window=None,
+    )
+)
+USER_REGISTERED = define(
+    NotificationSpec("user_registered", "New user registered", STAFF, IN_APP_AND_EMAIL, render_user_registered)
+)
+# The owner's own upload: the one notification an Actor gets about their own change.
+UPLOAD_RECEIVED = define(
+    NotificationSpec(
+        "upload_received",
+        "Your upload was received",
+        MY_MEDIA,
+        IN_APP_AND_EMAIL,
+        render_upload_received,
+        is_confirmation=True,
+    )
+)
+# The owner hears about a publish or a visibility change only when someone else, or the system, made it. Each
+# change is its own fact, so neither type is throttled.
+MEDIA_PUBLISHED = define(
+    NotificationSpec(
+        "media_published",
+        "Your media was published",
+        MY_MEDIA,
+        IN_APP_AND_EMAIL,
+        render_media_published,
+        throttle_window=None,
+    )
+)
+VISIBILITY_CHANGED = define(
+    NotificationSpec(
+        "visibility_changed",
+        "Your media's visibility changed",
+        MY_MEDIA,
+        IN_APP_AND_EMAIL,
+        render_visibility_changed,
+        throttle_window=None,
+    )
+)
+SUBTITLE_GENERATED = define(
+    NotificationSpec(
+        "subtitle_generated",
+        "Automatic subtitles are ready",
+        MY_MEDIA,
+        IN_APP_AND_EMAIL,
+        render_subtitle_generated,
     )
 )

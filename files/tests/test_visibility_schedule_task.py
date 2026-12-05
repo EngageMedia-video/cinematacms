@@ -1,13 +1,14 @@
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
-from django.core import mail
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from events.models import DomainEvent
 from files.models import Media
 from files.tasks import apply_visibility_schedules
 from files.tests.helpers import create_test_media, create_test_user
+from notifications.models import Notification
 
 
 class VisibilityScheduleTaskTest(TestCase):
@@ -90,16 +91,15 @@ class VisibilityScheduleTaskTest(TestCase):
 
         with (
             patch("files.models.Media._invalidate_permission_cache") as invalidate_cache,
-            patch("files.methods.notify_users") as notify_users,
             patch("files.tasks.media_init.apply_async") as media_init,
         ):
             apply_visibility_schedules()
 
         invalidate_cache.assert_not_called()
-        notify_users.assert_not_called()
+        self.assertFalse(DomainEvent.objects.exists())
         media_init.assert_not_called()
 
-    def test_publish_notification_fires_on_transition_to_public(self):
+    def test_a_transition_to_public_records_the_publish_with_no_actor(self):
         now = timezone.now()
         media = self._media_with_schedule(
             state="private",
@@ -109,12 +109,12 @@ class VisibilityScheduleTaskTest(TestCase):
             window="public",
         )
 
-        with patch("files.methods.notify_users") as notify_users:
-            apply_visibility_schedules()
+        apply_visibility_schedules()
 
         media.refresh_from_db()
         self.assertEqual(media.state, "public")
-        notify_users.assert_any_call(friendly_token=media.friendly_token, action="media_published")
+        published = DomainEvent.objects.get(type="media.published")
+        self.assertEqual((published.payload["media_id"], published.actor), (media.pk, None))
 
     def test_lock_returns_without_running_inner_task(self):
         with (
@@ -161,16 +161,14 @@ class VisibilityScheduleTaskTest(TestCase):
         self.assertEqual(second.state, "private")
 
 
-WINDOW_ENDED_SUBJECT = "[Cinemata] - The visibility window for your film has ended"
-
-
 @override_settings(
     PORTAL_NAME="Cinemata",
     CURATOR_CONTACT_EMAIL="curators@example.org",
     SSL_FRONTEND_HOST="https://films.example.org",
 )
-class VisibilityWindowEndedEmailTest(TestCase):
-    """Issue #864: tell the filmmaker when a scheduled visibility window closes."""
+@patch("notifications.channels.EmailChannel.deliver")
+class ScheduleNotificationTest(TestCase):
+    """The owner hears once about each change the schedule makes (#864, #1145, #1149)."""
 
     def _scheduled_media(self, *, username, title, state, start, expires, after, window):
         user = create_test_user(username=username, email=f"{username}@example.com")
@@ -185,66 +183,49 @@ class VisibilityWindowEndedEmailTest(TestCase):
         media.refresh_from_db()
         return media
 
-    def _window_ended_emails(self):
-        return [message for message in mail.outbox if message.subject == WINDOW_ENDED_SUBJECT]
+    def _run_schedule(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            apply_visibility_schedules()
 
-    def test_each_closed_window_emails_its_filmmaker_once_with_the_new_state(self):
+    def _notifications(self):
+        return list(
+            Notification.objects.order_by("pk").values_list("recipient__username", "notification_type", "message")
+        )
+
+    def test_each_closed_window_notifies_its_owner_once_with_the_new_state(self, deliver):
         # The filmmaker picked 3 March 2025 as the end date. The edit form stores
         # that as local midnight at the start of the following day.
         expires = timezone.make_aware(datetime(2025, 3, 4))
-        unlisted_film = self._scheduled_media(
-            username="ana",
-            title="Harbour Lights",
-            state="public",
-            start=expires - timedelta(days=10),
-            expires=expires,
-            after="unlisted",
-            window="public",
-        )
-        private_film = self._scheduled_media(
-            username="budi",
-            title="River Songs",
-            state="public",
-            start=expires - timedelta(days=10),
-            expires=expires,
-            after="private",
-            window="public",
-        )
-        mail.outbox = []
+        for username, title, after in [("ana", "Harbour Lights", "unlisted"), ("budi", "River Songs", "private")]:
+            self._scheduled_media(
+                username=username,
+                title=title,
+                state="public",
+                start=expires - timedelta(days=10),
+                expires=expires,
+                after=after,
+                window="public",
+            )
 
-        apply_visibility_schedules()
-        apply_visibility_schedules()
+        self._run_schedule()
+        self._run_schedule()
 
-        emails = {message.to[0]: message for message in self._window_ended_emails()}
-        self.assertEqual(sorted(emails), ["ana@example.com", "budi@example.com"])
-        self.assertEqual(len(self._window_ended_emails()), 2)
-
-        ana_body = emails["ana@example.com"].body
-        self.assertIn("Dear ana,", ana_body)
-        self.assertIn(
-            'The visibility window you set for "Harbour Lights" ended on 3 March 2025. '
-            "As scheduled, your film is now unlisted, so only people with the link can see it.",
-            ana_body,
+        self.assertEqual(
+            self._notifications(),
+            [
+                ("ana", "visibility_changed", "Your visibility schedule made 'Harbour Lights' unlisted"),
+                ("budi", "visibility_changed", "Your visibility schedule made 'River Songs' private"),
+            ],
         )
-        self.assertIn(f"URL: https://films.example.org/view?m={unlisted_film.friendly_token}", ana_body)
-        self.assertIn(
-            "To make it visible again, open the film's edit page and change its status or set a new visibility window.",
-            ana_body,
-        )
-        self.assertIn("If you have questions, write to us at curators@example.org.", ana_body)
-        self.assertIn("The Cinemata Team", ana_body)
+        emails = {call.args[0].recipient.username: call.args[1] for call in deliver.call_args_list}
+        self.assertIn("This means only people with the link can see it.", emails["ana"].email_body)
+        self.assertIn("If you have questions, write to us at curators@example.org.", emails["ana"].email_body)
+        self.assertIn("https://films.example.org/view?m=", emails["ana"].email_body)
+        self.assertIn("This means it is hidden from public view.", emails["budi"].email_body)
 
-        budi_body = emails["budi@example.com"].body
-        self.assertIn(
-            'The visibility window you set for "River Songs" ended on 3 March 2025. '
-            "As scheduled, your film is now private, so it is hidden from public view.",
-            budi_body,
-        )
-        self.assertIn(f"URL: https://films.example.org/view?m={private_film.friendly_token}", budi_body)
-
-    def test_a_window_opening_into_unlisted_sends_no_window_ended_email(self):
+    def test_a_window_opening_into_unlisted_notifies_the_owner(self, _):
         now = timezone.now()
-        media = self._scheduled_media(
+        self._scheduled_media(
             username="citra",
             title="Night Market",
             state="private",
@@ -253,38 +234,17 @@ class VisibilityWindowEndedEmailTest(TestCase):
             after="private",
             window="unlisted",
         )
-        mail.outbox = []
 
-        apply_visibility_schedules()
+        self._run_schedule()
 
-        media.refresh_from_db()
-        self.assertEqual(media.state, "unlisted")
-        self.assertEqual(self._window_ended_emails(), [])
-
-    def test_a_deployment_can_switch_the_window_ended_email_off(self):
-        expires = timezone.make_aware(datetime(2025, 3, 4))
-        media = self._scheduled_media(
-            username="dewi",
-            title="Quiet Shore",
-            state="public",
-            start=expires - timedelta(days=10),
-            expires=expires,
-            after="private",
-            window="public",
+        self.assertEqual(
+            self._notifications(),
+            [("citra", "visibility_changed", "Your visibility schedule made 'Night Market' unlisted")],
         )
-        mail.outbox = []
 
-        with self.settings(USERS_NOTIFICATIONS={"MEDIA_VISIBILITY_ENDED": False}):
-            apply_visibility_schedules()
-
-        media.refresh_from_db()
-        self.assertEqual(media.state, "private")
-        self.assertEqual(self._window_ended_emails(), [])
-
-    def test_a_window_already_in_its_after_expiry_state_is_still_settled_and_emailed(self):
-        # MediaForm.save() applies the expected state when details are saved, so a
-        # save after the end date (or with an end date already past) leaves the
-        # film in its after-expiry state before this task runs.
+    def test_a_window_already_in_its_after_expiry_state_is_settled_without_a_notification(self, _):
+        # MediaForm.save() applies the expected state when details are saved, so the
+        # owner already made this change themselves before the task runs.
         expires = timezone.make_aware(datetime(2025, 3, 4))
         media = self._scheduled_media(
             username="eko",
@@ -295,45 +255,32 @@ class VisibilityWindowEndedEmailTest(TestCase):
             after="unlisted",
             window="public",
         )
-        mail.outbox = []
 
-        apply_visibility_schedules()
-        apply_visibility_schedules()
+        self._run_schedule()
 
         media.refresh_from_db()
         self.assertEqual(media.state, "unlisted")
         self.assertIsNone(media.visibility_expires_at)
-        emails = self._window_ended_emails()
-        self.assertEqual([message.to for message in emails], [["eko@example.com"]])
-        self.assertIn(
-            'The visibility window you set for "Paper Boats" ended on 3 March 2025. '
-            "As scheduled, your film is now unlisted, so only people with the link can see it.",
-            emails[0].body,
-        )
+        self.assertEqual(self._notifications(), [])
 
-
-PUBLISHED_SUBJECT = "[Cinemata] - Your video is now public"
-
-
-@override_settings(PORTAL_NAME="Cinemata", USERS_NOTIFICATIONS={"MEDIA_PUBLISHED": True})
-class ScheduledPublishEmailTest(TestCase):
-    """Issue #1145: a scheduled publish emails the filmmaker once, not twice."""
-
-    def test_a_window_opening_into_public_sends_one_published_email(self):
+    def test_a_window_opening_into_public_sends_exactly_one_published_notification(self, deliver):
         now = timezone.now()
-        user = create_test_user(username="citra", email="citra@example.com")
-        media = create_test_media(user, state="private")
-        Media.objects.filter(pk=media.pk).update(
-            visibility_start_date=now - timedelta(days=1),
-            visibility_expires_at=now + timedelta(days=1),
-            visibility_after_expiry="private",
-            visibility_window_state="public",
+        media = self._scheduled_media(
+            username="dewi",
+            title="Quiet Shore",
+            state="private",
+            start=now - timedelta(days=1),
+            expires=now + timedelta(days=1),
+            after="private",
+            window="public",
         )
-        mail.outbox = []
 
-        apply_visibility_schedules()
+        self._run_schedule()
+        self._run_schedule()
 
         media.refresh_from_db()
         self.assertEqual(media.state, "public")
-        published = [message.to for message in mail.outbox if message.subject == PUBLISHED_SUBJECT]
-        self.assertEqual(published, [["citra@example.com"]])
+        self.assertEqual(
+            self._notifications(), [("dewi", "media_published", "'Quiet Shore' is now published on Cinemata")]
+        )
+        self.assertEqual(deliver.call_count, 1)

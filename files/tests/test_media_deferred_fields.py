@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.db import OperationalError, connection
 from django.test import TestCase
 
+from events.models import DomainEvent
 from files.media_operations import change_visibility
 from files.models import Media
 from files.tests.helpers import create_test_media, create_test_user
@@ -42,15 +43,15 @@ class MediaDeferredSaveTest(TestCase):
     def setUp(self):
         self.user = create_test_user()
 
-    def test_publishing_a_media_loaded_with_only_notifies_users(self):
+    def test_publishing_a_media_loaded_with_only_records_its_events(self):
         stored = create_test_media(self.user, state="private")
         media = Media.objects.only("id", "title").get(pk=stored.pk)
 
-        with patch("files.methods.notify_users") as notify_users:
-            change_visibility(media, "public", None)
+        change_visibility(media, "public", None)
 
         self.assertEqual(Media.objects.get(pk=stored.pk).state, "public")
-        notify_users.assert_any_call(friendly_token=stored.friendly_token, action="media_published")
+        published = DomainEvent.objects.get(type="media.published")
+        self.assertEqual(published.payload, {"media_id": stored.pk, "owner_id": self.user.pk})
 
     def test_retrying_a_save_after_the_originals_lookup_fails_still_reads_them(self):
         stored = create_test_media(self.user, state="private")

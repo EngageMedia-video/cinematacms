@@ -209,6 +209,8 @@ class UploadLifecycleLogTests(TestCase):
             patch("uploader.views.user_allowed_to_upload", return_value=True),
             patch("uploader.views.is_trusted_uploader", return_value=False),
             patch("uploader.views.Media") as media,
+            # Media is a mock here, so its upload event has no real ids to record.
+            patch("uploader.views.emit"),
             actor_reference_context(self.actor_ref),
         ):
             media.return_value.get_absolute_url.return_value = "/view?m=abc"

@@ -5,7 +5,7 @@ import uuid
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.parse import urlsplit, urlunsplit
 
 from celery.app.task import Task
@@ -16,6 +16,7 @@ from kombu import Exchange, Queue
 from redis import Redis
 
 from cms import celery_app
+from events.models import DomainEvent
 from files import tasks
 from files.models import EncodeProfile, Encoding, Media
 from files.tests.helpers import create_test_media, create_test_user
@@ -371,7 +372,10 @@ class FailLostEncodingsCommandTests(TestCase):
         self.assertIn("lost=2 failed=2 changed_since_read=0 failed_earlier=0 mode=apply", output)
         self.assertEqual(set(Encoding.objects.filter(pk__in=rows).values_list("id", flat=True)), rows)
         self.assertEqual([name for name, path in files.items() if not path.exists()], [])
-        apply_async.assert_not_called()
+        # The finished rendition leaves the media playable, so it is Published. The only task queued is the
+        # dispatch of that Domain event.
+        (published,) = DomainEvent.objects.filter(type="media.published")
+        self.assertEqual(apply_async.call_args_list, [call(args=[str(published.id)], queue="short_tasks")])
 
     @override_settings(MAX_USER_CONCURRENT_ENCODES=1)
     def test_after_the_command_an_editors_re_encode_dispatches_where_it_stayed_deferred(self, ping):

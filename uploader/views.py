@@ -6,12 +6,14 @@ from datetime import datetime
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.files import File
+from django.db import transaction
 from django.http import JsonResponse
 from django.views import generic
 
 from cms.error_tracking import capture_unexpected_exception
 from cms.http_telemetry import upload_reference
 from cms.permissions import is_trusted_uploader, user_allowed_to_upload
+from events.service import emit
 from files.helpers import cleanup_temp_upload_files, rm_file
 from files.media_operations import prepare_new_media
 from files.models import Media
@@ -79,6 +81,9 @@ def create_media_from_upload(request, assembly, *, is_draft, upload_ref=None):
         # is never saved waits for orphan cleanup unseen. Inserting it private
         # also covers media_init, which runs in post_save right after the insert.
         new.save(force_insert=True, initial_state="private")
+    # The insert stays outside a transaction: media_init queues encoding tasks that must see the committed row.
+    with transaction.atomic():
+        emit("media.uploaded", actor=request.user, payload={"media_id": new.pk, "owner_id": new.user_id})
     rm_file(media_file)
     shutil.rmtree(os.path.join(settings.MEDIA_ROOT, assembly.upload_dir))
     log_upload_event(request, "cinematacms.upload.finished", upload_ref)

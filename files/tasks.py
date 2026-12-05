@@ -28,6 +28,7 @@ from actions.models import USER_MEDIA_ACTIONS, MediaAction, recount_reported_tim
 from cms.cache_telemetry import owned_cache
 from cms.error_tracking import capture_unexpected_exception
 from cms.observability import inject_trace_headers, media_reference, start_span
+from events.service import emit
 from users.models import User
 
 from .backends import FFmpegBackend
@@ -45,8 +46,8 @@ from .helpers import (
     rm_file,
     run_command,
 )
-from .media_operations import change_visibility
-from .methods import notify_users, pre_save_action
+from .media_operations import REPORTS, SCHEDULE, change_visibility
+from .methods import pre_save_action
 from .metrics import observe_media_pipeline, record_domain_outcome, record_stale_encoding
 from .models import (
     Category,
@@ -817,15 +818,12 @@ def _whisper_transcribe(friendly_token, translate, notify):
                 logger.info("Subtitle created and saved to database")
 
                 if notify:
-                    extra_info = ""
-                    if translate:
-                        extra_info = "translation"
-                    notify_users(
-                        friendly_token=media.friendly_token,
-                        action="media_auto_transcription",
-                        extra=extra_info,
-                    )
-                    logger.info(f"Notification sent for {friendly_token}")
+                    with transaction.atomic():
+                        emit(
+                            "subtitle.generated",
+                            actor=None,
+                            payload={"subtitle_id": subtitle.pk, "media_id": media.pk, "translated": bool(translate)},
+                        )
 
                 # Success! Keep the transcription request
                 return True
@@ -1213,11 +1211,11 @@ def clear_sessions():
 
 
 def _claim_report_notification(user, session_key, media):
-    """Return True when this report should email moderators.
+    """Return True when this report should notify Staff.
 
     A viewer can withdraw a report and send it again, and each stored report
-    would otherwise email every moderator. The claim outlives the withdrawal,
-    so one viewer triggers one email per media per window.
+    would otherwise notify every staff member. The claim outlives the withdrawal,
+    so one viewer triggers one notification per media per window.
     """
     reporter = f"user:{user.pk}" if user else f"session:{session_key}"
     key = f"report-notified:{media.friendly_token}:{reporter}"
@@ -1291,14 +1289,11 @@ def save_user_action(user_or_session, friendly_token=None, action="watch", extra
         # Need to refresh to check the threshold
         media.refresh_from_db()
         if media.reported_times >= settings.REPORTED_TIMES_THRESHOLD:
-            change_visibility(media, "private", None)
+            change_visibility(media, "private", None, reason=REPORTS)
 
         if _claim_report_notification(user, session_key, media):
-            notify_users(
-                friendly_token=media.friendly_token,
-                action="media_reported",
-                extra=extra_info,
-            )
+            with transaction.atomic():
+                emit("media.reported", actor=user, payload={"media_id": media.pk, "media_action_id": ma.pk})
     elif action == "like":
         Media.objects.filter(friendly_token=media.friendly_token).update(likes=F("likes") + 1)
     elif action == "dislike":
@@ -2012,13 +2007,9 @@ def _apply_visibility_schedules_inner():
 
     transition_count = 0
     failure_count = 0
-    # Windows that closed this run: (token, expires_at, new state). The expiry is
-    # captured here because the settled branch below clears it.
-    ended_windows = []
 
     for media in scheduled_media.iterator():
         try:
-            window_ended = None
             with transaction.atomic():
                 # Re-fetch under a row lock so a concurrent user edit that arrived
                 # between the queryset evaluation and this point isn't overwritten.
@@ -2051,11 +2042,10 @@ def _apply_visibility_schedules_inner():
                         media.state,
                         expected,
                     )
-                    # A move to public sends the "published" email.
-                    change_visibility(media, expected, None)
+                    # The owner hears about it through media.visibility_changed or media.published.
+                    change_visibility(media, expected, None, reason=SCHEDULE)
 
                 if settled:
-                    window_ended = (media.friendly_token, media.visibility_expires_at, expected)
                     media.visibility_start_date = None
                     media.visibility_expires_at = None
                     media.visibility_after_expiry = None
@@ -2070,23 +2060,9 @@ def _apply_visibility_schedules_inner():
                     )
 
             transition_count += 1
-            if window_ended:
-                ended_windows.append(window_ended)
         except Exception as error:
             failure_count += 1
             logger.exception("Failed to apply visibility schedule for media %s", getattr(media, "pk", "unknown"))
-            capture_unexpected_exception(error)
-
-    for token, expires_at, state in ended_windows:
-        try:
-            notify_users(
-                friendly_token=token,
-                action="media_visibility_ended",
-                extra={"expires_at": expires_at, "state": state},
-            )
-        except Exception as error:
-            failure_count += 1
-            logger.exception("Failed to send visibility-ended notification for media %s", token)
             capture_unexpected_exception(error)
 
     if transition_count:

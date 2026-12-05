@@ -645,19 +645,6 @@ MAX_QUEUE_WAIT_SECONDS = 60  # warn when a task waited longer than this in queue
 
 CURATOR_CONTACT_EMAIL = "curators@cinemata.org"
 
-# NOTIFICATIONS
-USERS_NOTIFICATIONS = {
-    "MEDIA_ADDED": True,
-    "MEDIA_PUBLISHED": True,
-    "MEDIA_VISIBILITY_ENDED": True,
-}
-
-ADMINS_NOTIFICATIONS = {
-    "NEW_USER": True,
-    "MEDIA_ADDED": True,
-    "MEDIA_REPORTED": True,
-}
-
 MAX_CHARS_FOR_COMMENT = 10000  # so that it doesn't end up huge
 
 # media uploads: the tus endpoints (uploader/tus.py)
@@ -765,6 +752,8 @@ EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
 SERVER_EMAIL = os.getenv("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
 EMAIL_HOST = os.getenv("EMAIL_HOST", "mediacms.io")
 EMAIL_PORT = env_int("EMAIL_PORT", 587)
+# Addresses that are not users, such as a shared inbox: the contact form writes to them. Staff notifications
+# go to managers and editors through the notifications app instead.
 ADMIN_EMAIL_LIST = env_csv("ADMIN_EMAIL_LIST", ["info@mediacms.io"])
 
 TINYMCE_DEFAULT_CONFIG = {

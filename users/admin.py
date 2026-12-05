@@ -1,9 +1,12 @@
 from django.apps import apps
 from django.contrib import admin
 from django.contrib.admin.sites import NotRegistered
+from django.db import transaction
 from django.db.models import OuterRef, Subquery
 
-from .models import BlackListedEmail, User
+from events.service import emit
+
+from .models import ROLE_FIELDS, BlackListedEmail, User
 
 if apps.is_installed("allauth.mfa"):
     from allauth.mfa.models import Authenticator
@@ -74,39 +77,22 @@ class UserAdmin(admin.ModelAdmin):
     def mfa_created_at(self, obj):
         return obj.mfa_created
 
-    # ROLE UPDATE NOTIFICATION (ADDED)
     def save_model(self, request, obj, form, change):
-        """
-        Detects when a superuser upgrades user roles (advancedUser, is_editor, is_manager, is_curator)
-        and sends an email notification.
-        """
+        """Save the user, and record ``user.role_changed`` when a role changed. The user hears about an upgrade."""
 
-        from files.methods import notify_user_on_role_update  # imported here to avoid circular import
-
-        upgraded_roles = []
-
-        # Only superusers trigger notifications AND only on existing users (change=True)
-        if change and request.user.is_superuser:
-            ROLE_FIELDS = ["advancedUser", "is_editor", "is_manager", "is_curator"]
-
-            # Fetch old user data
-            old_obj = User.objects.filter(pk=obj.pk).first()
-
-            if old_obj:
-                for role in ROLE_FIELDS:
-                    old_val = getattr(old_obj, role)
-                    new_val = getattr(obj, role)
-
-                    # Trigger only when role becomes True (upgrade)
-                    if old_val is False and new_val is True:
-                        upgraded_roles.append(role)
-
-        # Save first
-        super().save_model(request, obj, form, change)
-
-        # Send notification after saving
-        if upgraded_roles:
-            notify_user_on_role_update(obj, upgraded_roles)
+        stored = User.objects.filter(pk=obj.pk).values(*ROLE_FIELDS).first() if change else None
+        with transaction.atomic():
+            super().save_model(request, obj, form, change)
+            if stored is None:
+                return
+            added = [role for role in ROLE_FIELDS if not stored[role] and getattr(obj, role)]
+            removed = [role for role in ROLE_FIELDS if stored[role] and not getattr(obj, role)]
+            if added or removed:
+                emit(
+                    "user.role_changed",
+                    actor=request.user,
+                    payload={"user_id": obj.pk, "added_roles": added, "removed_roles": removed},
+                )
 
 
 if Authenticator:

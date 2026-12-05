@@ -47,10 +47,7 @@ from users.validators import validate_internal_html
 
 from . import helpers, lists
 from .cache_utils import clear_media_permission_cache
-from .methods import (
-    is_media_allowed_type,
-    notify_users,
-)
+from .methods import is_media_allowed_type
 from .query_cache import (
     invalidate_media_cache,
     invalidate_media_list_cache,
@@ -2773,7 +2770,6 @@ def media_save(sender, instance, created, update_fields=None, **kwargs):
     # we have to disconnect signal to avoid infinite recursion
     if created:
         instance.media_init()
-        notify_users(friendly_token=instance.friendly_token, action="media_added")
 
     # Invalidate query cache
     invalidate_media_cache(instance.friendly_token)

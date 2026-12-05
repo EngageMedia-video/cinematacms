@@ -13,6 +13,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from events.models import DomainEvent
 from files.media_operations import (
     change_listing,
     change_visibility,
@@ -159,7 +160,7 @@ class PublishedRecordTests(TestCase):
         copy.uid = uuid.uuid4()
         copy.friendly_token = ""
 
-        with patch.object(Media, "media_init", return_value=None), patch("files.models.notify_users"):
+        with patch.object(Media, "media_init", return_value=None):
             copy.save()
 
         self.assertIsNotNone(stored(media)["published_at"])
@@ -196,8 +197,7 @@ class PublishedRecordTests(TestCase):
             with self.subTest(label):
                 media = create_test_media(self.owner, **fields)
 
-                with patch("files.methods.notify_users"):
-                    change_listing(media, self.staff, **changes)
+                change_listing(media, self.staff, **changes)
 
                 row = stored(media)
                 expected = (True, self.staff.pk) if published else (False, None)
@@ -263,29 +263,112 @@ class PublishedRecordTests(TestCase):
             prepare_new_media(media, visibility="public")
 
 
-class PublishedEmailTests(TestCase):
-    """The legacy "published" email is unchanged until Part 3 (#1149) moves it onto events."""
+def recorded(media):
+    """The listing events recorded for a Media, oldest first: (type, actor id, the payload fields that vary)."""
+    events = DomainEvent.objects.filter(payload__media_id=media.pk).order_by("occurred_at")
+    fields = ("old_state", "new_state", "reason", "published")
+    return [
+        (event.type, event.actor_id, {key: event.payload[key] for key in fields if key in event.payload})
+        for event in events
+    ]
 
-    def test_only_a_move_to_public_sends_it(self):
-        cases = [
-            ("private to public", "private", "public", {}, 1),
-            ("unlisted to public", "unlisted", "public", {}, 1),
-            ("public to private", "public", "private", {}, 0),
-            ("private to unlisted", "private", "unlisted", {}, 0),
-            ("public again", "public", "public", {}, 0),
-            ("a change that never sent it", "private", "public", {"send_published_email": False}, 0),
+
+def changed(old, new, *, reason="", published=False):
+    return {"old_state": old, "new_state": new, "reason": reason, "published": published}
+
+
+class ListingEventTests(TestCase):
+    """Each operation records media.published and media.visibility_changed in its own transaction (#1149)."""
+
+    def setUp(self):
+        self.owner = create_test_user()
+        self.staff = create_test_user(is_editor=True)
+
+    def test_each_change_records_its_events(self):
+        def visibility(state, reason=""):
+            return lambda media, actor: change_visibility(media, state, actor, reason=reason)
+
+        def approve(media, actor):
+            return review(media, True, actor)
+
+        first_publish = [
+            ("media.published", {}),
+            ("media.visibility_changed", changed("private", "public", published=True)),
         ]
-        for label, before, after, options, expected in cases:
+        cases = [
+            # (case, starting fields, change, events as (type, payload fields that vary))
+            ("the first publish", {"state": "private"}, visibility("public"), first_publish),
+            (
+                "public again after a first publish",
+                {"state": "private", "published_at": timezone.now()},
+                visibility("public"),
+                [("media.visibility_changed", changed("private", "public"))],
+            ),
+            (
+                "public while not reviewed",
+                {"state": "private", "is_reviewed": False},
+                visibility("public"),
+                [("media.visibility_changed", changed("private", "public"))],
+            ),
+            (
+                "made private by the schedule",
+                {"state": "public"},
+                visibility("private", reason="schedule"),
+                [("media.visibility_changed", changed("public", "private", reason="schedule"))],
+            ),
+            ("the stored value again", {"state": "public"}, visibility("public"), []),
+            ("a review that completes Listed", {"is_reviewed": False}, approve, [("media.published", {})]),
+            ("a review that leaves it private", {"state": "private", "is_reviewed": False}, approve, []),
+            (
+                "one edit: public and approved",
+                {"state": "private", "is_reviewed": False},
+                lambda media, actor: change_listing(media, actor, visibility="public", approved=True),
+                first_publish,
+            ),
+            (
+                "one edit: public and review cleared",
+                {"state": "private"},
+                lambda media, actor: change_listing(media, actor, visibility="public", approved=False),
+                [("media.visibility_changed", changed("private", "public"))],
+            ),
+        ]
+        for label, fields, change, expected in cases:
             with self.subTest(label):
-                media = create_test_media(create_test_user(), state=before)
+                fields = dict(fields)
+                published_at = fields.pop("published_at", None)
+                media = create_test_media(self.owner, **{"state": "public", **fields})
+                Media.objects.filter(pk=media.pk).update(published_at=published_at)
 
-                with patch("files.methods.notify_users") as notify_users:
-                    change_visibility(media, after, None, **options)
+                change(media, self.staff)
 
-                published_calls = [
-                    call for call in notify_users.call_args_list if call.kwargs.get("action") == "media_published"
-                ]
-                self.assertEqual(len(published_calls), expected)
+                self.assertEqual(recorded(media), [(kind, self.staff.pk, payload) for kind, payload in expected])
+
+    def test_one_edit_records_one_visibility_change_from_the_first_state_to_the_last(self):
+        media = create_test_media(self.owner, state="private", is_reviewed=False)
+
+        with one_edit():
+            change_visibility(media, "unlisted", self.owner)
+            change_visibility(media, "public", self.staff)
+
+        self.assertEqual(recorded(media), [("media.visibility_changed", self.staff.pk, changed("private", "public"))])
+
+    def test_an_edit_that_ends_where_it_started_records_no_visibility_change(self):
+        media = create_test_media(self.owner, state="private", is_reviewed=False)
+
+        with one_edit():
+            change_visibility(media, "public", self.staff)
+            change_visibility(media, "private", self.staff)
+
+        self.assertEqual(recorded(media), [])
+
+    def test_a_change_that_rolls_back_records_no_event(self):
+        media = create_test_media(self.owner, state="private")
+
+        with self.assertRaises(RuntimeError), transaction.atomic():
+            change_visibility(media, "public", self.owner)
+            raise RuntimeError("the caller's next write failed")
+
+        self.assertEqual(recorded(media), [])
 
 
 @override_settings(MFA_REQUIRED_ROLES=[])
@@ -316,8 +399,7 @@ class PublishedThroughTheSitesTests(TestCase):
         media = create_test_media(self.owner, state="private", encoding_status="running")
         self.client.force_login(self.owner)
 
-        with patch("files.methods.notify_users"):
-            response = self._edit_page_post(media)
+        response = self._edit_page_post(media)
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(stored(media)["state"], "public")
@@ -344,7 +426,6 @@ class PublishedThroughTheSitesTests(TestCase):
 
         with (
             patch("files.media_operations.review", side_effect=RuntimeError("review failed")),
-            patch("files.methods.notify_users"),
             self.assertRaises(RuntimeError),
         ):
             self._edit_page_post(media, is_reviewed="on")
@@ -357,8 +438,7 @@ class PublishedThroughTheSitesTests(TestCase):
         media = create_test_media(self.owner, state="private")
         self.client.force_login(editor)
 
-        with patch("files.methods.notify_users"):
-            response = self._edit_page_post(media)
+        response = self._edit_page_post(media)
 
         self.assertEqual(response.status_code, 302)
         row = stored(media)
@@ -369,23 +449,22 @@ class PublishedThroughTheSitesTests(TestCase):
         media = create_test_media(self.owner, state="private")
         self.client.force_login(self.owner)
 
-        with patch("files.methods.notify_users") as notify_users:
-            self._edit_page_post(media)
+        self._edit_page_post(media)
 
         self.assertEqual(stored(media)["published_by"], self.owner.pk)
-        notify_users.assert_any_call(friendly_token=media.friendly_token, action="media_published")
+        published = DomainEvent.objects.get(type="media.published")
+        self.assertEqual((published.actor, published.payload["media_id"]), (self.owner, media.pk))
 
-    def test_bulk_state_change_records_each_media_and_sends_no_published_email(self):
+    def test_bulk_state_change_records_each_media_with_the_owner_as_actor(self):
         medias = [create_test_media(self.owner, state="private") for _ in range(2)]
         already_public = create_test_media(self.owner, state="public")
         self.client.force_login(self.owner)
 
-        with patch("files.methods.notify_users") as notify_users:
-            response = self.client.post(
-                "/api/v1/my_uploads/bulk_state",
-                data=json.dumps({"tokens": [m.friendly_token for m in [*medias, already_public]], "state": "public"}),
-                content_type="application/json",
-            )
+        response = self.client.post(
+            "/api/v1/my_uploads/bulk_state",
+            data=json.dumps({"tokens": [m.friendly_token for m in [*medias, already_public]], "state": "public"}),
+            content_type="application/json",
+        )
 
         self.assertEqual(response.json(), {"updated": 3})
         for media in medias:
@@ -393,7 +472,9 @@ class PublishedThroughTheSitesTests(TestCase):
             self.assertEqual((row["state"], row["published_by"]), ("public", self.owner.pk))
             self.assertIsNotNone(row["published_at"])
         self.assertIsNone(stored(already_public)["published_at"])
-        self.assertNotIn("media_published", [call.kwargs.get("action") for call in notify_users.call_args_list])
+        published = DomainEvent.objects.filter(type="media.published")
+        self.assertEqual(sorted(event.payload["media_id"] for event in published), [media.pk for media in medias])
+        self.assertEqual({event.actor_id for event in published}, {self.owner.pk})
 
     def test_staff_approving_the_review_records_the_staff_member(self):
         staff = create_test_user(is_editor=True)
@@ -437,7 +518,7 @@ class PublishedThroughTheSitesTests(TestCase):
         data["state"] = "public"
         del data["is_reviewed"]
 
-        with patch.object(Media, "media_init", return_value=None), patch("files.methods.notify_users"):
+        with patch.object(Media, "media_init", return_value=None):
             response = self.client.post(change_url, data)
 
         self.assertRedirects(response, reverse("admin:files_media_changelist"), fetch_redirect_response=False)
@@ -466,7 +547,7 @@ class PublishedThroughTheSitesTests(TestCase):
             seen_by_media_init.append(media.is_reviewed)
             set_encoding_status(media, "success")
 
-        with patch.object(Media, "media_init", media_init), patch("files.methods.notify_users"):
+        with patch.object(Media, "media_init", media_init):
             response = self.client.post(add_url, data)
 
         self.assertRedirects(response, reverse("admin:files_media_changelist"), fetch_redirect_response=False)
