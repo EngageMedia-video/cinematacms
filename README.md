@@ -36,7 +36,6 @@ This was not a cosmetic refresh. The engagement was grounded in research with th
 - **Full redesign of priority pages**, covering the homepage, film detail page, and editorial and discovery surfaces, with responsive desktop and mobile layouts
 - **Community engagement UX**, design patterns for following and subscriptions, timeline comments, and contextual interaction that do not replicate surveillance-capitalism models
 - **Developer handoff**, dev-ready Figma files with annotated component guidance
-
 The redesigned interface launched at the first Cinemata Community Convening in Manila in June 2026. The outputs are reusable design patterns that other internet freedom projects can adapt. This makes CinemataCMS one of the few open-source video platforms with both a third-party security audit and a dedicated, research-backed UX design process, both supported by OTF.
 
 ---
@@ -51,15 +50,16 @@ Cinemata-specific features built on top of the platform's MediaCMS origins:
 - **SRT subtitle management**: upload, edit, and download subtitle and caption files
 - **Granular media privacy**: public, private, and password-protected content with enforced file-level access controls
 - **Scheduled visibility control**: set a film private during a festival window, with automatic public release after a chosen date
-- **Community Impact recording**: impact measured as screenings, articles and reviews, references in other works, awards, teaching and research, curation, and playlist inclusion, not view counts or viral metrics. Members add entries from the film page. Moderators review each entry before it is published, except entries that moderators add or that Trusted Users add to their own films. The film's owner can thank the person who added an entry. [Community Impact notifications](docs/features/community_impact_notifications.md) lists who is notified at each step
+- **Community Impact recording**: impact measured as screenings, articles and reviews, references in other works, awards, teaching and research, curation, and playlist inclusion, not view counts or viral metrics
 - **Content sensitivity tagging**: films can be marked with sensitivity labels and context notes
 - **Expanded user roles**: Trusted User role with elevated publishing and ASR access; Curator role; role badges on media pages and comments
-- **Notification system**: bell icon, in-app and email notifications, and a per-type choice of in-app only, in-app plus email, or off
+- **Notification system**: bell icon, in-app and email notifications
 - **Comment threads**: threaded discussion designed for screening debriefs rather than social-media reply chains
 - **Bulk upload**: multi-film upload for institutional partners
 - **Search and discovery**: multi-dimensional filters (region, topic, language, length, visibility) and a mobile-optimised search sheet, with curated content distinguished from user uploads
 - **Upload progress and encoding status**: real-time progress, encoding state, and error messages
 - **Privacy-by-design**: no third-party tracker dependencies, self-hosted static assets, activity logging opt-out
+
 
 ---
 
@@ -117,7 +117,6 @@ CinemataCMS is built for organisations that need to manage, showcase, and distri
 - **Community archiving initiatives**: cultural organisations preserving local stories and historical footage
 - **Environmental advocacy**: organisations documenting environmental issues and climate change impacts
 - **Digital storytelling projects**: initiatives using video as a tool for empowerment and social change
-
 The emphasis on privacy, security, and community engagement makes CinemataCMS particularly suitable for projects operating in contexts where content creators and their audiences face surveillance, harassment, or censorship risk.
 
 ---
@@ -176,7 +175,6 @@ provides a map to the repository documentation.
 - Whisper.cpp ASR integration for English translation
 - Comprehensive developer documentation and setup guides (Ubuntu, macOS, Windows, Docker)
 - Virtual developer showcase and learning session
-
 ### ✅ Milestone 2: February – June 2026 (Completed)
 
 Shipped over five months and launched at the first Cinemata Community Convening in Manila, June 2026.
@@ -186,13 +184,11 @@ Shipped over five months and launched at the first Cinemata Community Convening 
 - Frontend modernisation: React 17 to 19, Webpack to Vite, dual-track architecture
 - AES-128 HLS encrypted streaming
 - Transcode and Celery concurrency optimisation
-
 **Notifications and community engagement**
 
 - Notification system: bell icon UI, in-app notifications, email triggers
 - Renewed comment system with threading
 - Contributor role badges on media pages and comments
-
 **Filmmaker and curator tools**
 
 - Scheduled visibility control (festival-window privacy)
@@ -201,13 +197,11 @@ Shipped over five months and launched at the first Cinemata Community Convening 
 - Content sensitivity tagging with context notes
 - Upload progress and encoding status
 - Profile and media management redesign
-
 **Search and interface**
 
 - Search and discovery overhaul: multi-dimensional filters and a mobile-optimised search sheet
 - Full homepage and film detail page redesign (Kumquat, via OTF UX & Discovery Lab)
 - Privacy-first design system, responsive desktop and mobile layouts
-
 Some Milestone 2 work has complete backends but no frontend yet, and carries into Milestone 3: @mention wiring, the follow and subscribe UI, and notification preference toggles.
 
 ### 📋 Milestone 3: July 2026 – June 2027 (In planning)
@@ -229,7 +223,6 @@ Milestone 3 is being planned in public with the Technology Working Group formed 
 - Offline and low-bandwidth viewing support
 - Deployability for other organisations: a production Docker Compose setup and a documentation site
 - Progressive Web App capability as a near-term step ahead of any native mobile app
-
 The final Milestone 3 plan will be published on the Cinemata blog and tracked on a public GitHub Projects board.
 
 ---
