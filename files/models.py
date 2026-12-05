@@ -2652,6 +2652,11 @@ class CommunityImpact(models.Model):
     medium = models.CharField(max_length=20, blank=True, default="", choices=MEDIUM_CHOICES)
     award_result = models.CharField(max_length=20, blank=True, default="", choices=AWARD_RESULT_CHOICES)
     url = models.URLField(blank=True, default="")
+    # Set when a moderator changes the entry while it waits for review, so its
+    # approval can say it was approved with minor edits.
+    edited_by_moderator = models.BooleanField(default=False)
+    # When the film's owner thanked the contributor; an entry can be thanked once.
+    thanked_at = models.DateTimeField(null=True, blank=True)
     add_date = models.DateTimeField(auto_now_add=True)
     edit_date = models.DateTimeField(auto_now=True)
 

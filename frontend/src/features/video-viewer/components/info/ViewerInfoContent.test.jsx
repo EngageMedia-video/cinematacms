@@ -1,5 +1,5 @@
 import { act, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as PageActions from '../../../../static/js/pages/_PageActions';
 import ViewerInfoContent from './ViewerInfoContent.jsx';
@@ -222,6 +222,33 @@ describe('ViewerInfoContent', () => {
 		renderViewerInfoContent();
 
 		expect(screen.queryByText('Country of origin')).not.toBeInTheDocument();
+	});
+
+	describe('opening tab', () => {
+		afterEach(() => {
+			window.history.replaceState(null, '', '/');
+		});
+
+		it('opens on About the Film & Maker', () => {
+			renderViewerInfoContent();
+
+			expect(screen.getByRole('tab', { name: 'ABOUT THE FILM & MAKER' })).toHaveAttribute(
+				'aria-selected',
+				'true'
+			);
+		});
+
+		it('opens on Community Impact when a notification links to it', () => {
+			window.history.replaceState(null, '', '/view?m=abc&tab=impact');
+			const scrollIntoView = vi.fn();
+			Element.prototype.scrollIntoView = scrollIntoView;
+
+			renderViewerInfoContent();
+
+			expect(screen.getByRole('tab', { name: 'COMMUNITY IMPACT' })).toHaveAttribute('aria-selected', 'true');
+			expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+			delete Element.prototype.scrollIntoView;
+		});
 	});
 
 	describe('short description', () => {

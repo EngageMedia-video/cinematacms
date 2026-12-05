@@ -39,6 +39,12 @@ class NotificationTypeEnumTest(TestCase):
             "media_published",
             "visibility_changed",
             "subtitle_generated",
+            "impact_moderation",
+            "impact_on_film",
+            "impact_film_change",
+            "impact_reviewed",
+            "impact_removed",
+            "impact_thanked",
         }
         actual = {choice.value for choice in NotificationType}
         self.assertEqual(actual, expected)
@@ -47,6 +53,12 @@ class NotificationTypeEnumTest(TestCase):
     def test_members_keep_their_names_and_labels(self):
         self.assertEqual(NotificationType.MENTION, "mention")
         self.assertEqual(NotificationType.ADDED_TO_PLAYLIST.label, "Your media was added to a playlist")
+
+    def test_every_type_fits_the_column(self):
+        max_length = Notification._meta.get_field("notification_type").max_length
+        for value in NotificationType.values:
+            with self.subTest(value=value):
+                self.assertLessEqual(len(value), max_length)
 
 
 class NotificationModelTest(TestCase):

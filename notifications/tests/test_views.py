@@ -136,6 +136,19 @@ class NotificationListTest(TestCase):
         item = resp.json()["results"][0]
         self.assertIsNone(item["actor"])
 
+    def test_list_hides_the_moderator_behind_a_cinemata_card(self):
+        _create_notification(
+            self.user,
+            self.actor,
+            NotificationType.IMPACT_REVIEWED,
+            message="Your impact story on Test has been approved by a moderator. It is now published.",
+            metadata={"sender": "cinemata"},
+        )
+        resp = self.client.get("/api/v1/notifications/")
+        item = resp.json()["results"][0]
+        self.assertIsNone(item["actor"])
+        self.assertEqual(item["metadata"]["sender"], "cinemata")
+
     def test_list_filter_invalid_type_returns_400(self):
         """Invalid type param returns 400 with error detail."""
         resp = self.client.get("/api/v1/notifications/?type=nonexistent")
@@ -495,6 +508,48 @@ DEFAULT_PAGE = {
                 },
             ],
         },
+        {
+            "key": "community_impact",
+            "label": "Community impact",
+            "types": [
+                {
+                    "key": "impact_moderation",
+                    "label": "An impact story needs a moderator",
+                    "user_can_disable": False,
+                    "channels": ["in_app"],
+                },
+                {
+                    "key": "impact_on_film",
+                    "label": "Impact added to your film",
+                    "user_can_disable": True,
+                    "channels": ["in_app"],
+                },
+                {
+                    "key": "impact_film_change",
+                    "label": "Changes to impact on your film",
+                    "user_can_disable": True,
+                    "channels": ["in_app"],
+                },
+                {
+                    "key": "impact_reviewed",
+                    "label": "Impact you added was reviewed",
+                    "user_can_disable": True,
+                    "channels": ["in_app"],
+                },
+                {
+                    "key": "impact_removed",
+                    "label": "Impact you added was deleted",
+                    "user_can_disable": True,
+                    "channels": ["in_app"],
+                },
+                {
+                    "key": "impact_thanked",
+                    "label": "Thanks for impact you added",
+                    "user_can_disable": True,
+                    "channels": ["in_app"],
+                },
+            ],
+        },
     ],
 }
 
@@ -531,7 +586,13 @@ class NotificationPreferenceDetailTest(TestCase):
     def test_get_reads_stored_channels(self):
         NotificationPreference.objects.create(
             user=self.user,
-            channels_by_type={"comment": [], "like": ["in_app", "email"], "mention": ["in_app"]},
+            channels_by_type={
+                "comment": [],
+                "like": ["in_app", "email"],
+                "mention": ["in_app"],
+                "impact_reviewed": [],
+                "impact_thanked": ["in_app", "email"],
+            },
         )
 
         types = _page_types(self.client.get(PREFERENCES_URL).json())
@@ -540,6 +601,8 @@ class NotificationPreferenceDetailTest(TestCase):
         self.assertEqual(types["like"]["channels"], ["in_app", "email"])
         self.assertEqual(types["mention"]["channels"], ["in_app"])
         self.assertEqual(types["reply"]["channels"], ["in_app", "email"])
+        self.assertEqual(types["impact_reviewed"]["channels"], [])
+        self.assertEqual(types["impact_thanked"]["channels"], ["in_app", "email"])
 
     def test_get_lazily_creates_the_preference_row(self):
         self.assertFalse(NotificationPreference.objects.filter(user=self.user).exists())

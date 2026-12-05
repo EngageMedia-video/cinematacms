@@ -12,6 +12,7 @@ from users.models import User
 from users.serializers import UserSerializer
 
 from . import lists
+from .community_impact_notifications import impact_content, notify_impact_deleted, notify_impact_updated
 from .media_operations import change_visibility
 from .methods import is_mediacms_manager
 from .models import (
@@ -427,15 +428,19 @@ class CommunityImpactDetail(APIView):
 
     def patch(self, request, uid, format=None):
         impact = self.get_object(uid)
+        previous_status = impact.status
+        previous_content = impact_content(impact)
         serializer = ManageCommunityImpactSerializer(
             impact, data=request.data, partial=True, context={"request": request}
         )
         if serializer.is_valid():
-            serializer.save()
+            impact = serializer.save()
+            notify_impact_updated(request.user, impact, previous_status, previous_content)
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, uid, format=None):
         impact = self.get_object(uid)
         impact.delete()
+        notify_impact_deleted(request.user, impact)
         return Response(status=status.HTTP_204_NO_CONTENT)

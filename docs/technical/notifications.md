@@ -49,6 +49,9 @@ the handler, instead of during the request.
 | `subtitle_generated` | `subtitle.generated` | owner | yes | in-app, email |
 | `role_upgraded` | `user.role_changed`, when a role was added | the user | no | in-app, email |
 | `user_registered` | `user.registered` | Staff | yes | in-app, email |
+| `impact_moderation` | community impact, no Domain event yet | moderators | no | in-app |
+| `impact_on_film`, `impact_film_change` | community impact, no Domain event yet | film owner | yes | in-app |
+| `impact_reviewed`, `impact_removed`, `impact_thanked` | community impact, no Domain event yet | entry contributor | yes | in-app |
 
 Staff are active users with `is_manager` or `is_editor`. `ADMIN_EMAIL_LIST`
 now only receives the contact form, which writes to addresses that are not
@@ -95,6 +98,12 @@ why the system changed the Visibility: `schedule`, `reports`, or empty.
 
 `media_published`, `visibility_changed` and `role_upgraded` have no throttle,
 because each notification stands for one change.
+
+Community impact has no Domain event yet. `files/community_impact_notifications.py` decides what happened to an
+entry during the request and calls `notifications/community_impact.py`, which calls `notify_many()`. Several
+entries share a film's link, so these types turn the `action_url` throttle off. Their `source_key` names the entry,
+the event and the save it came from, and `notifications/community_impact.py` applies its own five-minute throttle
+per entry and event while the earlier notification is unread.
 
 For `comment.posted`, each person gets at most one notification. The handler
 tries `mention`, then `reply`, then `comment`, and stops at the first type that

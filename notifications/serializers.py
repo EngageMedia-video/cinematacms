@@ -40,7 +40,8 @@ class NotificationSerializer(serializers.ModelSerializer):
         ]
 
     def get_actor(self, obj):
-        if obj.actor is None:
+        # A moderation result comes from Cinemata; it does not say which moderator acted.
+        if obj.actor is None or obj.metadata.get("sender") == "cinemata":
             return None
         return NotificationActorSerializer(obj.actor, context=self.context).data
 

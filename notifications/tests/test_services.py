@@ -280,6 +280,51 @@ class NotifyManyTest(TestCase):
 
 
 @override_settings(PORTAL_NAME="TestCMS", SSL_FRONTEND_HOST="https://test.example.com")
+class RenderedEmailTest(TestCase):
+    def setUp(self):
+        self.recipient = _user("impact_email_rcpt")
+
+    def test_sentence_message_keeps_a_single_period(self):
+        from notifications.catalog import rendered
+
+        email = rendered(
+            self.recipient,
+            "Your impact story on Test has been approved by a moderator. It is now published.",
+            "/view?m=abc&tab=impact",
+        )
+
+        self.assertEqual(
+            email.email_subject,
+            "[TestCMS] Your impact story on Test has been approved by a moderator. It is now published",
+        )
+        self.assertIn("It is now published.\n", email.email_body)
+        self.assertNotIn("published..", email.email_body)
+
+    def test_message_ending_in_an_exclamation_mark_gets_no_period(self):
+        from notifications.catalog import rendered
+
+        email = rendered(
+            self.recipient,
+            "Film Owner appreciated your impact story on Test. Thanks for your help!",
+            "/view?m=abc&tab=impact",
+        )
+
+        self.assertEqual(
+            email.email_subject, "[TestCMS] Film Owner appreciated your impact story on Test. Thanks for your help!"
+        )
+        self.assertIn("Thanks for your help!\n", email.email_body)
+        self.assertNotIn("help!.", email.email_body)
+
+    def test_short_message_gets_a_period(self):
+        from notifications.catalog import rendered
+
+        email = rendered(self.recipient, "actor liked 'Harvest'", "/view?m=harvest1")
+
+        self.assertIn("actor liked 'Harvest'.\n", email.email_body)
+        self.assertEqual(email.email_subject, "[TestCMS] actor liked 'Harvest'")
+
+
+@override_settings(PORTAL_NAME="TestCMS", SSL_FRONTEND_HOST="https://test.example.com")
 class EmailChannelTest(TestCase):
     def setUp(self):
         self.owner = _user("email_owner")

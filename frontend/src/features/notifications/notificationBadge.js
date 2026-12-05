@@ -11,3 +11,17 @@ const NOTIFICATION_BADGES = {
 export function getBadgeForType(type) {
 	return NOTIFICATION_BADGES[type] ?? null;
 }
+
+// Community impact cards draw the impact's category badge instead of a type badge.
+const IMPACT_NOTIFICATION_TYPES = new Set([
+	'impact_moderation',
+	'impact_on_film',
+	'impact_film_change',
+	'impact_reviewed',
+	'impact_removed',
+	'impact_thanked',
+]);
+
+export function isImpactNotification(type) {
+	return IMPACT_NOTIFICATION_TYPES.has(type);
+}
