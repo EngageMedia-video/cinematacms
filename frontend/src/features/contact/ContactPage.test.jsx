@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ContactPage } from './ContactPage';
@@ -19,6 +19,9 @@ describe('ContactPage', () => {
 		vi.unstubAllGlobals();
 		delete window.CinemataAnalytics;
 		delete window.grecaptcha;
+		// Settles a load a test left waiting, once its page is gone, so the next test starts its own.
+		cleanup();
+		window.cmsRecaptchaApiReady?.();
 		delete window.cmsRecaptchaApiReady;
 		document.head.querySelectorAll('script[data-recaptcha-api]').forEach((script) => script.remove());
 	});
@@ -162,6 +165,26 @@ describe('ContactPage', () => {
 		expect(scripts).toHaveLength(1);
 		expect(scripts[0]).not.toBe(failed);
 		expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+	});
+
+	it('offers a retry when reCAPTCHA never says it is ready', async () => {
+		vi.useFakeTimers();
+		try {
+			render(<ContactPage config={{ ...SIGNED_IN, recaptchaSiteKey: 'sample-site-key' }} />);
+			const readyCallback = window.cmsRecaptchaApiReady;
+
+			await act(() => vi.advanceTimersByTimeAsync(15000));
+			expect(screen.getByText(/reCAPTCHA could not load/)).toBeInTheDocument();
+
+			// The API calling back after the attempt gave up changes nothing.
+			window.grecaptcha = { render: vi.fn(() => 3), getResponse: vi.fn(), reset: vi.fn() };
+			await act(async () => readyCallback());
+			expect(window.grecaptcha.render).not.toHaveBeenCalled();
+			expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+			expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('lists the errors the server returns', async () => {

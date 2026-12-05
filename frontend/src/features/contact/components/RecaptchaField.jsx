@@ -7,6 +7,8 @@ import { Button } from '../../shared/components';
 const NORMAL_WIDGET_WIDTH = 304;
 const READY_CALLBACK = 'cmsRecaptchaApiReady';
 const RECAPTCHA_SCRIPT = `https://www.google.com/recaptcha/api.js?onload=${READY_CALLBACK}&render=explicit`;
+// A script that loads but never calls back would keep Submit disabled, so an attempt gives up and offers a retry.
+const LOAD_TIMEOUT_MS = 15000;
 
 let pendingLoad = null;
 
@@ -16,19 +18,27 @@ function loadRecaptcha() {
 	pendingLoad = new Promise((resolve, reject) => {
 		// A script that failed once is removed, so a retry fetches the API again.
 		document.querySelectorAll('script[data-recaptcha-api]').forEach((script) => script.remove());
-		window[READY_CALLBACK] = () => {
-			pendingLoad = null;
-			resolve(window.grecaptcha);
-		};
 		const script = document.createElement('script');
+		let settled = false;
+		// The first outcome wins; a callback that arrives after the attempt gave up changes nothing.
+		const settle = (outcome) => {
+			if (settled) return;
+			settled = true;
+			window.clearTimeout(deadline);
+			pendingLoad = null;
+			outcome();
+		};
+		const fail = (message) =>
+			settle(() => {
+				script.remove();
+				reject(new Error(message));
+			});
+		const deadline = window.setTimeout(() => fail('The reCAPTCHA API did not load in time.'), LOAD_TIMEOUT_MS);
+		window[READY_CALLBACK] = () => settle(() => resolve(window.grecaptcha));
 		script.src = RECAPTCHA_SCRIPT;
 		script.async = true;
 		script.dataset.recaptchaApi = '';
-		script.addEventListener('error', () => {
-			script.remove();
-			pendingLoad = null;
-			reject(new Error('The reCAPTCHA API did not load.'));
-		});
+		script.addEventListener('error', () => fail('The reCAPTCHA API did not load.'));
 		document.head.appendChild(script);
 	});
 	return pendingLoad;
