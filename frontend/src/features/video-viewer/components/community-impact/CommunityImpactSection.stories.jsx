@@ -184,6 +184,7 @@ const meta = {
 		canAdd: true,
 		entries: impactsFor('public'),
 		onAddImpact: fn(),
+		onAddToPlaylist: fn(),
 		onDeleteImpact: fn(),
 		onEditImpact: fn(),
 		onThankImpact: fn(),
@@ -261,15 +262,56 @@ export const ViewAll = {
 	},
 };
 
+// Figma "Community Impact States", Variant4: no impacts and no playlists.
 export const Empty = {
 	args: {
 		entries: {},
+	},
+	play: async ({ args, canvasElement }) => {
+		const canvas = within(canvasElement);
+		const playlists = canvas.getByRole('region', { name: 'Playlists' });
+
+		await expect(canvas.getByText('Where has this film made an impact?')).toBeVisible();
+		await expect(canvas.getAllByRole('button', { name: 'ADD IMPACT' })).toHaveLength(2);
+		await expect(within(playlists).getByText('Not in Playlist')).toBeVisible();
+		await userEvent.click(within(playlists).getByRole('button', { name: 'ADD TO PLAYLIST' }));
+		await expect(args.onAddToPlaylist).toHaveBeenCalled();
+	},
+};
+
+// Figma Variant3: playlists hold the film, but no impact is listed yet.
+export const PlaylistsOnly = {
+	args: {
+		entries: { saves: impactsFor('public').saves },
 	},
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
 
 		await expect(canvas.getByText('Where has this film made an impact?')).toBeVisible();
-		await expect(canvas.getAllByRole('button', { name: 'ADD IMPACT' })).toHaveLength(1);
+		await expect(canvas.queryByText('Not in Playlist')).toBeNull();
+	},
+};
+
+// Impacts listed, no playlist yet: the empty PLAYLISTS card ends level with the impacts.
+export const ImpactsOnly = {
+	args: {
+		entries: { ...impactsFor('public'), saves: undefined },
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+
+		await expect(
+			within(canvas.getByRole('region', { name: 'Playlists' })).getByText('Not in Playlist')
+		).toBeVisible();
+	},
+};
+
+export const MobileEmpty = {
+	args: { entries: {} },
+	parameters: {
+		viewport: {
+			defaultViewport: 'mobile1',
+		},
 	},
 };
 
@@ -277,7 +319,7 @@ export const OpensDialog = {
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
 
-		await userEvent.click(canvas.getByRole('button', { name: 'ADD IMPACT' }));
+		await userEvent.click(canvas.getAllByRole('button', { name: 'ADD IMPACT' })[0]);
 		await expect(await within(document.body).findByRole('dialog', { name: 'Add community impact' })).toBeVisible();
 	},
 };

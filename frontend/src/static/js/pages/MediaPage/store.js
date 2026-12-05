@@ -1209,6 +1209,7 @@ class MediaPageStore extends EventEmitter {
 				}
 				i += 1;
 			}
+			this.syncCommunityImpactPlaylist(playlist_id, true);
 			this.emit('media_playlist_addition_completed', playlist_id);
 		} else {
 			// @todo
@@ -1242,6 +1243,7 @@ class MediaPageStore extends EventEmitter {
 				}
 				i += 1;
 			}
+			this.syncCommunityImpactPlaylist(playlist_id, false);
 			this.emit('media_playlist_removal_completed', playlist_id);
 		} else {
 			// @todo
@@ -1511,6 +1513,47 @@ class MediaPageStore extends EventEmitter {
 			.catch(() => {
 				this.emit('community_impact_thank_fail', uid);
 			});
+	}
+
+	// Keeps the Community Impact PLAYLISTS card in step with the viewer's own saves, which
+	// the server lists only on the next page load.
+	syncCommunityImpactPlaylist(playlistId, added) {
+		const currentImpacts = MediaPageStoreData[this.id].communityImpacts;
+
+		if (!currentImpacts) {
+			return;
+		}
+
+		const saves = currentImpacts.saves || {};
+		const listed = Array.isArray(saves.playlists) ? saves.playlists : [];
+		const others = listed.filter((playlist) => playlist.friendly_token !== playlistId);
+		const playlist = (MediaPageStoreData[this.id].playlists || []).find((item) => item.playlist_id === playlistId);
+		const member = this.mediacms_config.member;
+		const nextPlaylists =
+			added && playlist
+				? [
+						{
+							friendly_token: playlistId,
+							title: playlist.title,
+							url: '/playlists/' + playlistId,
+							add_date: playlist.add_date,
+							curator_name: member.name || member.username,
+						},
+					].concat(others)
+				: others;
+		const total = Number(saves.totalCount?.playlists) || listed.length;
+
+		this.setCommunityImpacts({
+			...currentImpacts,
+			saves: {
+				...saves,
+				playlists: nextPlaylists,
+				totalCount: {
+					...(saves.totalCount || {}),
+					playlists: Math.max(0, total + nextPlaylists.length - listed.length),
+				},
+			},
+		});
 	}
 
 	setCommunityImpacts(nextImpacts) {

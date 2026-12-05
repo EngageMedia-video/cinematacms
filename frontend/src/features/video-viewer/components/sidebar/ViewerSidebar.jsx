@@ -56,7 +56,7 @@ export default class ViewerSidebar extends React.PureComponent {
 					<AutoPlay />
 				) : null}
 
-				<RelatedMedia hideFirst={!this.state.isPlaylistPage} />
+				<RelatedMedia fillBeside={this.props.fillBeside} hideFirst={!this.state.isPlaylistPage} />
 			</>
 		);
 	}

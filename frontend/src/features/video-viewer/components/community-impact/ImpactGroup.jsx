@@ -10,7 +10,9 @@ export const IMPACT_GROUP_PREVIEW_COUNT = 3;
 
 export function ImpactGroup({
 	children,
+	className,
 	count,
+	emptyState = null,
 	expanded = false,
 	iconKey,
 	onToggleExpanded,
@@ -24,9 +26,13 @@ export function ImpactGroup({
 	return (
 		<section
 			aria-labelledby={headingId}
-			className="box-border flex w-full flex-col rounded-ds-8 border border-solid border-border p-4"
+			className={cn(
+				'box-border flex w-full flex-col rounded-ds-8 border border-solid border-border p-4',
+				className
+			)}
 		>
-			<div className="flex items-center justify-between gap-3">
+			{/* In the narrow PLAYLISTS column the toggle wraps below the title instead of covering the count. */}
+			<div className="flex flex-wrap items-center justify-between gap-x-3">
 				<div className="flex min-w-0 items-center gap-3">
 					<span
 						aria-hidden="true"
@@ -49,7 +55,7 @@ export function ImpactGroup({
 				{showToggle ? (
 					<Button
 						variant="text"
-						className="shrink-0 px-2 py-2 text-text-accent hover:text-text-link-hover focus-visible:ring-2 focus-visible:ring-ring-focus"
+						className="ml-auto shrink-0 px-2 py-2 text-text-accent hover:text-text-link-hover focus-visible:ring-2 focus-visible:ring-ring-focus"
 						aria-controls={listId}
 						aria-expanded={expanded}
 						onClick={onToggleExpanded}
@@ -59,16 +65,21 @@ export function ImpactGroup({
 				) : null}
 			</div>
 			<div aria-hidden="true" className="my-[7.5px] h-px w-full bg-border" />
-			<ul id={listId} className="m-0 flex list-none flex-col gap-3 p-0 sm:pl-[30px]">
-				{children}
-			</ul>
+			{emptyState ?? (
+				<ul id={listId} className="m-0 flex list-none flex-col gap-3 p-0 sm:pl-[30px]">
+					{children}
+				</ul>
+			)}
 		</section>
 	);
 }
 
 ImpactGroup.propTypes = {
 	children: PropTypes.node,
+	className: PropTypes.string,
 	count: PropTypes.number.isRequired,
+	// Shown in place of the list while the group has nothing to list.
+	emptyState: PropTypes.node,
 	expanded: PropTypes.bool,
 	iconKey: PropTypes.string.isRequired,
 	onToggleExpanded: PropTypes.func,

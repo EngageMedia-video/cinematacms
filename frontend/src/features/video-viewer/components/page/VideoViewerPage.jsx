@@ -55,9 +55,16 @@ export class VideoViewerPage extends Page {
 			// section remounts as on a page load. The viewer container is kept: it
 			// is the fullscreen element and must not change.
 			mediaGeneration: 0,
+			// The film's info column, which the sidebar's related list ends level with.
+			viewerInfoElement: null,
 		};
 
 		this.viewerContainerRef = React.createRef();
+		this.setViewerInfoElement = (viewerInfoElement) => {
+			if (this.state.viewerInfoElement !== viewerInfoElement) {
+				this.setState({ viewerInfoElement });
+			}
+		};
 
 		this.onWindowResize = this.onWindowResize.bind(this);
 		this.onMediaLoad = this.onMediaLoad.bind(this);
@@ -237,7 +244,10 @@ export class VideoViewerPage extends Page {
 					<div key="viewer-section-nested" className={viewerNestedClassname}>
 						{!this.state.wideLayout || (this.state.isVideoMedia && this.state.theaterMode)
 							? [
-									<ViewerInfoVideo key={'viewer-info-' + generation} />,
+									<ViewerInfoVideo
+										key={'viewer-info-' + generation}
+										containerRef={this.setViewerInfoElement}
+									/>,
 									<div className="viewer-sidebar" key="viewer-sidebar-panel">
 										{commentsPanel}
 										{this.state.pagePlaylistLoaded ? (
@@ -245,6 +255,7 @@ export class VideoViewerPage extends Page {
 												key={'viewer-sidebar-' + generation}
 												mediaId={MediaPageStore.get('media-id')}
 												playlistData={MediaPageStore.get('playlist-data')}
+												fillBeside={this.state.viewerInfoElement}
 											/>
 										) : null}
 									</div>,
@@ -257,10 +268,14 @@ export class VideoViewerPage extends Page {
 												key={'viewer-sidebar-' + generation}
 												mediaId={MediaPageStore.get('media-id')}
 												playlistData={MediaPageStore.get('playlist-data')}
+												fillBeside={this.state.viewerInfoElement}
 											/>
 										) : null}
 									</div>,
-									<ViewerInfoVideo key={'viewer-info-' + generation} />,
+									<ViewerInfoVideo
+										key={'viewer-info-' + generation}
+										containerRef={this.setViewerInfoElement}
+									/>,
 								]}
 					</div>,
 				]}
