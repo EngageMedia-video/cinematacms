@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditProfilePage } from './EditProfilePage';
@@ -197,6 +197,59 @@ describe('EditProfilePage', () => {
 		await user.upload(screen.getByLabelText('Profile photo or logo'), photo);
 
 		expect(screen.getByText('big.jpg is 2.5 MB. Choose an image up to 2 MB.')).toBeInTheDocument();
+	});
+
+	it('shows a saved photo without sending it again on the next update', async () => {
+		const fetch = respond(200, { success: true, url: '/user/rivers/', analytics_events: [] });
+		vi.stubGlobal('fetch', fetch);
+		// jsdom has no object URLs.
+		URL.createObjectURL = vi.fn(() => 'blob:new-photo');
+		try {
+			const user = userEvent.setup();
+			const { container } = render(<EditProfilePage config={pageConfig({ socialLinks: { rows: [] } })} />);
+			const photo = new File([new Uint8Array(1024)], 'new.jpg', { type: 'image/jpeg' });
+
+			await user.upload(screen.getByLabelText('Profile photo or logo'), photo);
+			await user.click(screen.getByRole('button', { name: 'Update profile' }));
+			await screen.findByText(/Profile updated/);
+			await user.click(screen.getByRole('button', { name: 'Update profile' }));
+
+			await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+			expect(fetch.mock.calls[0][1].body.get('logo').name).toBe('new.jpg');
+			expect(fetch.mock.calls[1][1].body.has('logo')).toBe(false);
+			expect(screen.queryByText('new.jpg · saved when you update your profile')).toBeNull();
+			expect(container.querySelector('img')).toHaveAttribute('src', 'blob:new-photo');
+		} finally {
+			delete URL.createObjectURL;
+		}
+	});
+
+	it('lets the member clear a refused photo and keep the one they have', async () => {
+		const fetch = respond(200, { success: true, url: '/user/rivers/', analytics_events: [] });
+		vi.stubGlobal('fetch', fetch);
+		const user = userEvent.setup();
+		render(<EditProfilePage config={pageConfig({ socialLinks: { rows: [] } })} />);
+		const photo = new File([new Uint8Array(2.5 * 1024 * 1024)], 'big.jpg', { type: 'image/jpeg' });
+
+		await user.upload(screen.getByLabelText('Profile photo or logo'), photo);
+		await user.click(screen.getByRole('button', { name: 'Clear' }));
+		await user.click(screen.getByRole('button', { name: 'Update profile' }));
+
+		expect(await screen.findByText(/Profile updated/)).toBeInTheDocument();
+		expect(screen.queryByText(/big.jpg is 2.5 MB/)).toBeNull();
+		expect(fetch.mock.calls[0][1].body.has('logo')).toBe(false);
+	});
+
+	it('drops a refused photo when the member closes the file picker without choosing', async () => {
+		const user = userEvent.setup();
+		render(<EditProfilePage config={pageConfig({ socialLinks: { rows: [] } })} />);
+		const input = screen.getByLabelText('Profile photo or logo');
+		const photo = new File([new Uint8Array(2.5 * 1024 * 1024)], 'big.jpg', { type: 'image/jpeg' });
+
+		await user.upload(input, photo);
+		fireEvent(input, new Event('cancel'));
+
+		expect(screen.queryByText(/big.jpg is 2.5 MB/)).toBeNull();
 	});
 
 	it('leaves social links out when the site turns them off', () => {

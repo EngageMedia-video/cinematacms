@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { FieldGroup } from '../add-media/single-upload/components/FieldGroup';
 import { Button, Dropdown, EditorField, Link, TextField } from '../shared/components';
 import { CheckboxButton } from '../shared/components/CheckboxButton';
-import { ProfilePhotoField } from './components/ProfilePhotoField';
+import { NO_PHOTO, ProfilePhotoField } from './components/ProfilePhotoField';
 import { SocialLinksField } from './components/SocialLinksField';
 import { useSaveProfile } from './hooks/useSaveProfile';
 import { readEditProfileConfig } from './pageConfig';
@@ -32,8 +32,6 @@ const ROLES = [
 	['is_editor', 'Editor', 'Can edit and manage all media on the platform.'],
 	['is_manager', 'Manager', 'Full administrative access, including users and settings.'],
 ];
-
-const NO_PHOTO = { file: null, preview: '', name: '', error: '' };
 
 function websiteError(value) {
 	const text = value.trim();
@@ -180,6 +178,8 @@ function EditProfileForm({ config }) {
 		save.mutate(body, {
 			onSuccess: () => {
 				setRows((current) => current.filter((row) => row.url.trim()).map((row) => ({ ...row, legacy: false })));
+				// The photo is saved: keep showing it, but do not send it again. A failed save keeps it for the retry.
+				setPhoto((current) => ({ ...current, file: null, name: '' }));
 				setServerErrors({});
 				setSummary(null);
 				setSavedText(
