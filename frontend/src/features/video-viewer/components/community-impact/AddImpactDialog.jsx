@@ -132,7 +132,7 @@ function CategoryOption({ category, checked, disabled = false, name, onSelect })
 	return (
 		<label
 			className={cn(
-				'box-border flex min-h-[92px] items-start gap-4 rounded-ds-8 p-4 outline-none transition-colors duration-200 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-ring-focus',
+				'box-border flex min-h-23 items-start gap-4 rounded-ds-8 p-4 outline-none transition-colors duration-200 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-ring-focus',
 				checked ? 'bg-bg-primary text-text-on-primary' : 'bg-bg-surface-raised text-text-strong',
 				disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
 			)}
@@ -548,7 +548,7 @@ export function AddImpactDialog({
 		>
 			<DialogContent
 				aria-label={impact ? 'Edit community impact' : 'Add community impact'}
-				className="impact-add-dialog w-full max-w-[640px] overflow-hidden rounded-[16px] bg-linear-to-br from-bg-surface from-35% to-bg-page p-0 shadow-lg"
+				className="impact-add-dialog w-full max-w-160 overflow-hidden rounded-2xl bg-linear-to-br from-bg-surface from-35% to-bg-page p-0 shadow-lg"
 			>
 				{/* Outside the scrolling form so the overhanging art cannot widen its scroll area. */}
 				<img
@@ -557,7 +557,7 @@ export function AddImpactDialog({
 					aria-hidden="true"
 					width={298}
 					height={295}
-					className="pointer-events-none absolute right-[-130px] bottom-[-120px] h-[295px] w-[298px] invert dark:invert-0"
+					className="pointer-events-none absolute -right-32.5 -bottom-30 h-73.75 w-74.5 invert dark:invert-0"
 				/>
 				<ImpactForm
 					key={impact?.uid ?? 'new'}
