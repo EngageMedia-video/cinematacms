@@ -17,6 +17,7 @@ from functools import cache
 from pathlib import Path
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 
@@ -80,20 +81,40 @@ def profile_share_image(user):
     if not user.is_active:
         return fallback
     try:
-        card = ProfileCard.for_user(user)
+        relative_path = _card_path(user, ProfileCard.for_user(user))
+        if not (Path(settings.MEDIA_ROOT) / relative_path).exists():
+            relative_path = _draw_current_card(user)
     except UnsupportedText:
         return fallback
-
-    relative_path = f"{CARD_DIR}/{user.pk}-{card.digest()}.jpg"
-    path = Path(settings.MEDIA_ROOT) / relative_path
-    if not path.exists():
-        try:
-            _save_atomically(card.render(), path)
-        except (OSError, ValueError, UnidentifiedImageError) as error:
-            logger.warning("Profile share card could not be drawn: %s", type(error).__name__)
-            return fallback
-        _remove_older_cards(user.pk, keep=path)
+    except (OSError, ValueError, UnidentifiedImageError) as error:
+        logger.warning("Profile share card could not be drawn: %s", type(error).__name__)
+        return fallback
+    if relative_path is None:
+        return fallback
     return ShareImage(helpers.url_from_path(relative_path), WIDTH, HEIGHT)
+
+
+def _card_path(user, card):
+    return f"{CARD_DIR}/{user.pk}-{card.digest()}.jpg"
+
+
+def _draw_current_card(user):
+    """Draw the card for the member as they are now, and remove their older cards.
+
+    The member's row stays locked meanwhile. A request that read the member before a change would
+    otherwise draw the old card and remove the new one, whose address another request returned.
+    """
+    with transaction.atomic():
+        member = type(user).objects.select_for_update().get(pk=user.pk)
+        if not member.is_active:
+            return None
+        card = ProfileCard.for_user(member)
+        relative_path = _card_path(member, card)
+        path = Path(settings.MEDIA_ROOT) / relative_path
+        if not path.exists():
+            _save_atomically(card.render(), path)
+            _remove_older_cards(member.pk, keep=path)
+    return relative_path
 
 
 @dataclass(frozen=True)

@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import date, datetime
 from html.parser import HTMLParser
 from pathlib import Path
+from unittest import mock
 
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -12,7 +13,7 @@ from PIL import Image
 from files.models import CommunityImpact
 from files.tests.helpers import create_test_media
 from users.models import User
-from users.share_card import joined_label
+from users.share_card import joined_label, profile_share_image
 
 HERMETIC_DJANGO_VITE = deepcopy(settings.DJANGO_VITE)
 HERMETIC_DJANGO_VITE["default"]["dev_mode"] = True
@@ -93,6 +94,16 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
         self.assertTrue(after.exists())
         self.assertFalse(before.exists())
 
+    def test_a_request_that_read_the_member_before_a_change_keeps_the_new_card(self):
+        read_before_the_change = User.objects.get(pk=self.member.pk)
+        User.objects.filter(pk=self.member.pk).update(name="Jen Tarnate Collective")
+        new_card_url = self.shared_tags()["og:image"]
+
+        share_image = profile_share_image(read_before_the_change)
+
+        self.assertTrue(self.card_file({"og:image": new_card_url}).exists())
+        self.assertEqual(f"{HOST}{share_image.url}", new_card_url)
+
     def test_films_visitors_cannot_open_leave_the_card_unchanged(self):
         before = self.shared_tags()["og:image"]
 
@@ -146,6 +157,15 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
         self.assertEqual(tags["og:image"], f"{HOST}{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
         self.assertFalse((self.media_root / "profile_cards").exists())
 
+    def test_an_account_deactivated_after_the_profile_was_read_shares_the_generic_banner(self):
+        read_before_deactivation = User.objects.get(pk=self.member.pk)
+        User.objects.filter(pk=self.member.pk).update(is_active=False)
+
+        share_image = profile_share_image(read_before_deactivation)
+
+        self.assertEqual(share_image.url, f"{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
+        self.assertFalse((self.media_root / "profile_cards").exists())
+
     def test_the_card_shows_an_uploaded_photo_in_the_avatar_circle(self):
         photo = self.media_root / "userlogos" / "jen-photo.jpg"
         photo.parent.mkdir(parents=True)
@@ -158,6 +178,22 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
 
         self.assertGreater(red, 200)
         self.assertLess(max(green, blue), 70)
+
+    def test_a_photo_removed_while_the_card_is_checked_shares_the_generic_banner(self):
+        photo = self.media_root / "userlogos" / "jen-photo.jpg"
+        photo.parent.mkdir(parents=True)
+        Image.new("RGB", (400, 400), (220, 20, 60)).save(photo)
+        User.objects.filter(pk=self.member.pk).update(logo="userlogos/jen-photo.jpg")
+        member = User.objects.get(pk=self.member.pk)
+
+        # The photo is deleted after the card finds it and before it reads the file's date.
+        with (
+            mock.patch("users.share_card.os.path.getmtime", side_effect=FileNotFoundError),
+            self.assertLogs("users.share_card", level="WARNING"),
+        ):
+            share_image = profile_share_image(member)
+
+        self.assertEqual(share_image.url, f"{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
 
     def test_the_default_logo_counts_as_no_photo(self):
         without_logo_file = self.shared_tags()["og:image"]
