@@ -23,7 +23,7 @@ def _create_user(username, email=None):
 class NotificationTypeEnumTest(TestCase):
     """Test NotificationType enum has all 9 types."""
 
-    def test_enum_has_all_seven_types(self):
+    def test_enum_has_every_type(self):
         expected = {
             "comment",
             "reply",
@@ -32,12 +32,21 @@ class NotificationTypeEnumTest(TestCase):
             "mention",
             "new_media",
             "added_to_playlist",
+            "impact_moderation",
+            "impact_on_film",
+            "impact_film_change",
+            "impact_reviewed",
+            "impact_removed",
+            "impact_thanked",
         }
         actual = {choice.value for choice in NotificationType}
         self.assertEqual(actual, expected)
 
-    def test_enum_count(self):
-        self.assertEqual(len(NotificationType.choices), 7)
+    def test_every_type_fits_the_column(self):
+        max_length = Notification._meta.get_field("notification_type").max_length
+        for value in NotificationType.values:
+            with self.subTest(value=value):
+                self.assertLessEqual(len(value), max_length)
 
 
 class NotificationModelTest(TestCase):

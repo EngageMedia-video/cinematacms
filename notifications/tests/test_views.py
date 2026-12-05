@@ -137,6 +137,19 @@ class NotificationListTest(TestCase):
         item = resp.json()["results"][0]
         self.assertIsNone(item["actor"])
 
+    def test_list_hides_the_moderator_behind_a_cinemata_card(self):
+        _create_notification(
+            self.user,
+            self.actor,
+            NotificationType.IMPACT_REVIEWED,
+            message="Your impact story on Test has been approved by a moderator. It is now published.",
+            metadata={"sender": "cinemata"},
+        )
+        resp = self.client.get("/api/v1/notifications/")
+        item = resp.json()["results"][0]
+        self.assertIsNone(item["actor"])
+        self.assertEqual(item["metadata"]["sender"], "cinemata")
+
     def test_list_filter_invalid_type_returns_400(self):
         """Invalid type param returns 400 with error detail."""
         resp = self.client.get("/api/v1/notifications/?type=nonexistent")
@@ -341,6 +354,12 @@ class NotificationPreferenceDetailTest(TestCase):
         "on_mention",
         "on_new_media_from_following",
         "on_added_to_playlist",
+        "on_impact_added_to_film",
+        "on_impact_changed_on_film",
+        "on_impact_reviewed",
+        "on_impact_deleted",
+        "on_impact_thanked",
+        "is_admin",
     )
 
     def setUp(self):
@@ -362,7 +381,39 @@ class NotificationPreferenceDetailTest(TestCase):
         self.assertEqual(data["on_reply"], NotificationChannel.EMAIL)
         self.assertEqual(data["on_follow"], NotificationChannel.EMAIL)
         self.assertEqual(data["on_mention"], NotificationChannel.EMAIL)
+        for field in (
+            "on_impact_added_to_film",
+            "on_impact_changed_on_film",
+            "on_impact_reviewed",
+            "on_impact_deleted",
+            "on_impact_thanked",
+        ):
+            self.assertEqual(data[field], NotificationChannel.IN_APP)
+        self.assertFalse(data["is_admin"])
         self.assertTrue(NotificationPreference.objects.filter(user=self.user).exists())
+
+    def test_get_marks_only_admins_and_superadmins_as_admin(self):
+        roles = {"is_superuser": True, "is_manager": True, "is_editor": False, "is_curator": False}
+        for role, expected in roles.items():
+            with self.subTest(role=role):
+                user = _create_user(f"role_{role}")
+                setattr(user, role, True)
+                user.save(update_fields=[role])
+                self.client.force_login(user)
+
+                resp = self.client.get("/api/v1/notifications/preferences/")
+
+                self.assertEqual(resp.json()["is_admin"], expected)
+
+    def test_patch_ignores_the_read_only_admin_flag(self):
+        resp = self.client.patch(
+            "/api/v1/notifications/preferences/",
+            data={"is_admin": True, "on_impact_reviewed": NotificationChannel.EMAIL},
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(resp.json()["is_admin"])
+        self.assertEqual(resp.json()["on_impact_reviewed"], NotificationChannel.EMAIL)
 
     def test_patch_updates_single_field_and_persists(self):
         resp = self.client.patch(

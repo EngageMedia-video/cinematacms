@@ -485,6 +485,52 @@ class SendNotificationEmailTest(TestCase):
         self.assertIn("preferences", envelope.text_body)
         self.assertEqual(envelope.recipient, recipient.email)
 
+    @override_settings(PORTAL_NAME="TestCMS", SSL_FRONTEND_HOST="https://test.example.com")
+    @patch("notifications.tasks.enqueue")
+    def test_sentence_message_keeps_a_single_period(self, mock_enqueue):
+        from notifications.tasks import send_notification_email
+
+        recipient = _create_user("impact_email_rcpt")
+        notif = Notification.objects.create(
+            recipient=recipient,
+            notification_type=NotificationType.IMPACT_REVIEWED,
+            message="Your impact story on Test has been approved by a moderator. It is now published.",
+            action_url="/view?m=abc&tab=impact",
+            metadata={},
+        )
+        send_notification_email(notif.id)
+
+        envelope = mock_enqueue.call_args.args[0]
+        self.assertEqual(
+            envelope.subject,
+            "[TestCMS] Your impact story on Test has been approved by a moderator. It is now published",
+        )
+        self.assertIn("It is now published.\n", envelope.text_body)
+        self.assertNotIn("published..", envelope.text_body)
+
+    @override_settings(PORTAL_NAME="TestCMS", SSL_FRONTEND_HOST="https://test.example.com")
+    @patch("notifications.tasks.enqueue")
+    def test_message_ending_in_an_exclamation_mark_gets_no_period(self, mock_enqueue):
+        from notifications.tasks import send_notification_email
+
+        recipient = _create_user("impact_thanks_rcpt")
+        notif = Notification.objects.create(
+            recipient=recipient,
+            notification_type=NotificationType.IMPACT_THANKED,
+            message="Film Owner appreciated your impact story on Test. Thanks for your help!",
+            action_url="/view?m=abc&tab=impact",
+            metadata={},
+        )
+        send_notification_email(notif.id)
+
+        envelope = mock_enqueue.call_args.args[0]
+        self.assertEqual(
+            envelope.subject,
+            "[TestCMS] Film Owner appreciated your impact story on Test. Thanks for your help!",
+        )
+        self.assertIn("Thanks for your help!\n", envelope.text_body)
+        self.assertNotIn("help!.", envelope.text_body)
+
     @patch("notifications.tasks.enqueue")
     def test_handles_missing_notification(self, mock_enqueue):
         from notifications.tasks import send_notification_email

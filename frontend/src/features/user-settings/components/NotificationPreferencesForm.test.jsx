@@ -13,6 +13,12 @@ const hookMocks = vi.hoisted(() => {
 		on_mention: 'email',
 		on_new_media_from_following: 'email',
 		on_reply: 'email',
+		on_impact_added_to_film: 'in_app',
+		on_impact_changed_on_film: 'in_app',
+		on_impact_reviewed: 'in_app',
+		on_impact_deleted: 'in_app',
+		on_impact_thanked: 'in_app',
+		is_admin: false,
 	};
 
 	return {
@@ -86,7 +92,7 @@ describe('NotificationPreferencesForm', () => {
 			expect(rowLabels[i - 1].compareDocumentPosition(rowLabels[i])).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 		}
 
-		expect(screen.getAllByText('Coming soon')).toHaveLength(1);
+		expect(section.getAllByText('Coming soon')).toHaveLength(1);
 		expect(
 			screen.queryByRole('group', { name: 'Replies to your comment notification channel' })
 		).not.toBeInTheDocument();
@@ -135,10 +141,11 @@ describe('NotificationPreferencesForm', () => {
 		expect(screen.queryByText('Account login from new device')).not.toBeInTheDocument();
 	});
 
-	it('only exposes Comments, Likes, Mentions, and Added to playlist as editable rows', () => {
+	it('only exposes Comments, Likes, Mentions, and Added to playlist as editable engagement rows', () => {
 		renderForm();
 
-		expect(screen.getAllByRole('group', { name: /notification channel/i })).toHaveLength(4);
+		const section = within(screen.getByRole('group', { name: 'Engagement & Discussions' }));
+		expect(section.getAllByRole('group', { name: /notification channel/i })).toHaveLength(4);
 		expect(channelGroup('New comment on your film')).toBeInTheDocument();
 		expect(channelGroup('New reactions to your film')).toBeInTheDocument();
 		expect(channelGroup('When someone mentions you')).toBeInTheDocument();
@@ -213,5 +220,85 @@ describe('NotificationPreferencesForm', () => {
 		await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
 		expect(hookMocks.mutate).toHaveBeenCalledWith({ on_mention: 'none' });
+	});
+
+	describe('Community Impact', () => {
+		function impactSection() {
+			return within(screen.getByRole('group', { name: 'Community Impact' }));
+		}
+
+		function channelLabels(container) {
+			return container
+				.getAllByRole('group', { name: /notification channel/i })
+				.map((group) => group.getAttribute('aria-label'));
+		}
+
+		it('shows a film owner and contributor both groups of rows with their descriptions', () => {
+			renderForm();
+
+			const yourFilm = within(impactSection().getByRole('group', { name: 'Your film' }));
+			expect(channelLabels(yourFilm)).toEqual([
+				'Impact added to your film notification channel',
+				'Changes to impact on your film notification channel',
+			]);
+			expect(
+				yourFilm.getByText('Live or waiting for review, and when someone else\u2019s entry is approved.')
+			).toBeInTheDocument();
+			expect(yourFilm.getByText('When a Moderator or Curator edits an entry on your film.')).toBeInTheDocument();
+
+			const youAdded = within(impactSection().getByRole('group', { name: 'Impact story you added' }));
+			expect(channelLabels(youAdded)).toEqual([
+				'Impact you added was reviewed notification channel',
+				'Impact you added was deleted notification channel',
+				'Thanks for impact you added notification channel',
+			]);
+			expect(
+				youAdded.getByText('When a moderator deleted an impact that was previously approved')
+			).toBeInTheDocument();
+			expect(youAdded.getByText('When a filmmaker thanks you for adding impact.')).toBeInTheDocument();
+			expect(youAdded.queryByText('Coming soon')).not.toBeInTheDocument();
+		});
+
+		it('shows an admin only the rows about impact they added', () => {
+			hookMocks.queryState.data = { ...hookMocks.defaultPreferences, is_admin: true };
+			renderForm();
+
+			expect(impactSection().queryByRole('group', { name: 'Your film' })).not.toBeInTheDocument();
+			const youAdded = within(impactSection().getByRole('group', { name: 'Impact story you added' }));
+			expect(channelLabels(youAdded)).toEqual([
+				'Impact you added was reviewed notification channel',
+				'Thanks for impact you added notification channel',
+			]);
+			expect(youAdded.queryByText('Impact you added was deleted')).not.toBeInTheDocument();
+		});
+
+		it('shows the saved impact channels and saves a change to one', async () => {
+			hookMocks.queryState.data = { ...hookMocks.defaultPreferences, on_impact_deleted: 'email' };
+			const user = userEvent.setup();
+			renderForm();
+
+			expect(
+				within(channelGroup('Impact you added was deleted')).getByRole('button', { name: 'In-App + Email' })
+			).toHaveAttribute('aria-pressed', 'true');
+
+			await user.click(
+				within(channelGroup('Impact you added was reviewed')).getByRole('button', { name: 'Off' })
+			);
+			await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+			expect(hookMocks.mutate).toHaveBeenCalledWith({ on_impact_reviewed: 'none' });
+		});
+
+		it('saves a change to the thanks channel', async () => {
+			const user = userEvent.setup();
+			renderForm();
+
+			await user.click(
+				within(channelGroup('Thanks for impact you added')).getByRole('button', { name: 'In-App + Email' })
+			);
+			await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+			expect(hookMocks.mutate).toHaveBeenCalledWith({ on_impact_thanked: 'email' });
+		});
 	});
 });

@@ -2,24 +2,99 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNotificationPreferences } from '../hooks/useNotificationPreferences';
 import { useUpdateNotificationPreferences } from '../hooks/useUpdateNotificationPreferences';
 
-const PREFERENCE_CATEGORIES = [
-	{
-		id: 'engagement',
-		title: 'Engagement & Discussions',
-		items: [
-			{ key: 'on_comment', label: 'New comment on your film', status: 'active' },
-			{ key: 'on_like', label: 'New reactions to your film', status: 'active' },
-			{ key: 'on_mention', label: 'When someone mentions you', status: 'active' },
-			{ key: 'on_added_to_playlist', label: 'Your film is added to a playlist', status: 'active' },
-			// The backend already sends on_reply; activate this row once comments can be replied to.
-			{ label: 'Replies to your comment', status: 'coming_soon' },
-		],
-	},
-];
+const ENGAGEMENT_CATEGORY = {
+	id: 'engagement',
+	title: 'Engagement & Discussions',
+	groups: [
+		{
+			id: 'engagement',
+			items: [
+				{ key: 'on_comment', label: 'New comment on your film', status: 'active' },
+				{ key: 'on_like', label: 'New reactions to your film', status: 'active' },
+				{ key: 'on_mention', label: 'When someone mentions you', status: 'active' },
+				{ key: 'on_added_to_playlist', label: 'Your film is added to a playlist', status: 'active' },
+				// The backend already sends on_reply; activate this row once comments can be replied to.
+				{ label: 'Replies to your comment', status: 'coming_soon' },
+			],
+		},
+	],
+};
 
-const ALL_KEYS = PREFERENCE_CATEGORIES.flatMap((cat) =>
-	cat.items.filter((i) => i.status === 'active' && i.key).map((i) => i.key)
-);
+const IMPACT_REVIEWED_ITEM = {
+	key: 'on_impact_reviewed',
+	label: 'Impact you added was reviewed',
+	description: 'Approved or not approved, with the reviewer\u2019s note if there is one.',
+	status: 'active',
+};
+
+const IMPACT_THANKS_ITEM = {
+	key: 'on_impact_thanked',
+	label: 'Thanks for impact you added',
+	description: 'When a filmmaker thanks you for adding impact.',
+	status: 'active',
+};
+
+const IMPACT_OWNER_CATEGORY = {
+	id: 'community-impact',
+	title: 'Community Impact',
+	groups: [
+		{
+			id: 'your-film',
+			title: 'Your film',
+			items: [
+				{
+					key: 'on_impact_added_to_film',
+					label: 'Impact added to your film',
+					description: 'Live or waiting for review, and when someone else\u2019s entry is approved.',
+					status: 'active',
+				},
+				{
+					key: 'on_impact_changed_on_film',
+					label: 'Changes to impact on your film',
+					description: 'When a Moderator or Curator edits an entry on your film.',
+					status: 'active',
+				},
+			],
+		},
+		{
+			id: 'impact-you-added',
+			title: 'Impact story you added',
+			items: [
+				IMPACT_REVIEWED_ITEM,
+				{
+					key: 'on_impact_deleted',
+					label: 'Impact you added was deleted',
+					description: 'When a moderator deleted an impact that was previously approved',
+					status: 'active',
+				},
+				IMPACT_THANKS_ITEM,
+			],
+		},
+	],
+};
+
+// Admins and superadmins review impact rather than receive it, so their layout keeps only these rows.
+const IMPACT_ADMIN_CATEGORY = {
+	id: 'community-impact',
+	title: 'Community Impact',
+	groups: [
+		{ id: 'impact-you-added', title: 'Impact story you added', items: [IMPACT_REVIEWED_ITEM, IMPACT_THANKS_ITEM] },
+	],
+};
+
+function getPreferenceCategories(isAdmin) {
+	return [ENGAGEMENT_CATEGORY, isAdmin ? IMPACT_ADMIN_CATEGORY : IMPACT_OWNER_CATEGORY];
+}
+
+const ALL_KEYS = [
+	...new Set(
+		[ENGAGEMENT_CATEGORY, IMPACT_OWNER_CATEGORY, IMPACT_ADMIN_CATEGORY].flatMap((category) =>
+			category.groups.flatMap((group) =>
+				group.items.filter((i) => i.status === 'active' && i.key).map((i) => i.key)
+			)
+		)
+	),
+];
 
 const CHANNEL_OPTIONS = [
 	{ value: 'none', label: 'Off' },
@@ -37,6 +112,30 @@ function ComingSoonPill() {
 		<span className="inline-flex min-h-[24px] items-center justify-self-start rounded-full bg-bg-surface-muted px-3 text-[11px] font-medium leading-[14px] tracking-normal text-text-muted">
 			Coming soon
 		</span>
+	);
+}
+
+function PreferenceRow({ item, value, disabled, onChange }) {
+	const isActive = item.status === 'active' && item.key;
+
+	return (
+		<div className="grid min-h-[24px] min-w-0 grid-cols-1 gap-2 pb-[1.3px] pt-[2.5px] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+			<span className="flex min-w-0 flex-col gap-[4px]">
+				<span className="text-[13px] font-normal leading-[20px] tracking-normal text-text-subtle">
+					{item.label}
+				</span>
+				{item.description ? (
+					<span className="text-[10px] font-normal leading-[10px] tracking-normal text-text-muted sm:max-w-[209px]">
+						{item.description}
+					</span>
+				) : null}
+			</span>
+			{isActive ? (
+				<ChannelSegmentedControl label={item.label} value={value} disabled={disabled} onChange={onChange} />
+			) : (
+				<ComingSoonPill />
+			)}
+		</div>
 	);
 }
 
@@ -145,7 +244,13 @@ export function NotificationPreferencesForm() {
 				</p>
 			</div>
 
-			{PREFERENCE_CATEGORIES.map((category, idx) => {
+			{getPreferenceCategories(Boolean(data.is_admin)).map((category, idx) => {
+				const hasGroupTitles = category.groups.some((group) => group.title);
+				// A legend sits outside the fieldset's flex gap, so titled groups set their own space below it.
+				let groupsSpacing = '';
+				if (hasGroupTitles) {
+					groupsSpacing = category.groups.length > 1 ? 'mt-[16px] gap-[24px]' : 'mt-[8px]';
+				}
 				return (
 					<React.Fragment key={category.id}>
 						{idx > 0 && <div className="h-px bg-border-subtle" aria-hidden="true" />}
@@ -153,29 +258,36 @@ export function NotificationPreferencesForm() {
 							<legend className="mb-0 p-0 text-[16px] font-normal leading-[24px] tracking-normal text-text">
 								{category.title}
 							</legend>
-							{category.items.map((item) => {
-								const isActive = item.status === 'active' && item.key;
-								return (
+							<div className={`flex flex-col ${groupsSpacing}`}>
+								{category.groups.map((group) => (
 									<div
-										key={item.label}
-										className="grid min-h-[24px] min-w-0 grid-cols-1 gap-2 pb-[1.3px] pt-[2.5px] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+										key={group.id}
+										role={group.title ? 'group' : undefined}
+										aria-labelledby={group.title ? `notification-group-${group.id}` : undefined}
+										className={`flex flex-col ${group.title ? 'gap-[6px]' : ''}`}
 									>
-										<span className="min-w-0 text-[13px] font-normal leading-[20px] tracking-normal text-text-subtle">
-											{item.label}
-										</span>
-										{isActive ? (
-											<ChannelSegmentedControl
-												label={item.label}
-												value={draft[item.key]}
-												disabled={isPending}
-												onChange={(channel) => setPreferenceChannel(item.key, channel)}
-											/>
-										) : (
-											<ComingSoonPill />
-										)}
+										{group.title ? (
+											<span
+												id={`notification-group-${group.id}`}
+												className="text-[10px] font-semibold uppercase leading-[10px] tracking-normal text-text-muted"
+											>
+												{group.title}
+											</span>
+										) : null}
+										<div className="flex flex-col gap-[8px]">
+											{group.items.map((item) => (
+												<PreferenceRow
+													key={item.label}
+													item={item}
+													value={item.key ? draft[item.key] : undefined}
+													disabled={isPending}
+													onChange={(channel) => setPreferenceChannel(item.key, channel)}
+												/>
+											))}
+										</div>
 									</div>
-								);
-							})}
+								))}
+							</div>
 						</fieldset>
 					</React.Fragment>
 				);

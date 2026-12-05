@@ -1,5 +1,5 @@
 import { act, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RelatedMedia } from './RelatedMedia';
 
@@ -140,6 +140,87 @@ describe('RelatedMedia', () => {
 		});
 
 		expect(screen.getByText('Media 5')).toBeVisible();
+	});
+
+	describe('beside the film column', () => {
+		let resize;
+		let restoreRect;
+		let frameSpy;
+
+		// Lays the sidebar out to the right of a 500px-tall film column: the list starts at
+		// y=100 and each card is 100px tall.
+		function layOut({ column }) {
+			const original = HTMLElement.prototype.getBoundingClientRect;
+			HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
+				if (this.dataset.testid === 'film-column') return column;
+				if (this.tagName === 'ARTICLE') {
+					const index = Array.from(this.parentElement.children).indexOf(this);
+					return { left: 620, right: 900, top: 100 + index * 100, bottom: 200 + index * 100 };
+				}
+				if (this.querySelector(':scope > article')) return { left: 620, right: 900, top: 100, bottom: 100 };
+				return original.call(this);
+			};
+			restoreRect = () => {
+				HTMLElement.prototype.getBoundingClientRect = original;
+			};
+		}
+
+		function renderBeside(count) {
+			const column = document.createElement('div');
+			column.dataset.testid = 'film-column';
+			document.body.appendChild(column);
+			storeMocks.state.mediaData = { related_media: makeRelatedMedia(count) };
+
+			return render(<RelatedMedia hideFirst={false} fillBeside={column} />);
+		}
+
+		beforeEach(() => {
+			resize = null;
+			globalThis.ResizeObserver = vi.fn(function ResizeObserverMock(callback) {
+				resize = () => act(() => callback([]));
+				return { observe: vi.fn(), disconnect: vi.fn() };
+			});
+			frameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+				callback();
+				return 1;
+			});
+		});
+
+		afterEach(() => {
+			restoreRect?.();
+			delete globalThis.ResizeObserver;
+			frameSpy.mockRestore();
+			document.body.innerHTML = '';
+		});
+
+		it('shows only the cards that end level with the film, and loads no more on scroll', () => {
+			layOut({ column: { left: 0, right: 600, top: 0, bottom: 500 } });
+
+			renderBeside(10);
+			resize();
+
+			expect(screen.getAllByRole('article')).toHaveLength(4);
+			expect(document.querySelector('[data-load-more]')).toBeNull();
+		});
+
+		it('keeps a few cards when the comments above already reach the bottom of the film', () => {
+			layOut({ column: { left: 0, right: 600, top: 0, bottom: 50 } });
+
+			renderBeside(10);
+			resize();
+
+			expect(screen.getAllByRole('article')).toHaveLength(3);
+		});
+
+		it('loads more on scroll again once the sidebar wraps below the film', () => {
+			layOut({ column: { left: 0, right: 900, top: 0, bottom: 500 } });
+
+			renderBeside(10);
+			resize();
+
+			expect(screen.getAllByRole('article')).toHaveLength(2);
+			expect(document.querySelector('[data-load-more]')).not.toBeNull();
+		});
 	});
 
 	it('shows the first category as a badge, matching the homepage tile', () => {
