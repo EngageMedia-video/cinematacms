@@ -5,35 +5,27 @@ import PageStore from '../../../../static/js/pages/_PageStore';
 import MediaPageStore from '../../../../static/js/pages/MediaPage/store.js';
 
 import { HorizontalMovieItem } from '../../../shared/components/MovieItem/MovieItem';
+import { cn } from '../../../shared/utils/classNames';
 import { getMediaDurationLabel } from '../../../home/utils/mediaList';
 import { buildMetadata, getAuthorLink, getAuthorName, getCategoryBadge } from '../../utils/mediaCardMetadata';
 
-// Beside the film, the list never shrinks below this many cards, however tall the
-// comments above it grow.
-const MIN_FILL_COUNT = 3;
+// Beside the film, the scrolling list never gets shorter than this many cards, however
+// tall the comments above it grow.
+const MIN_VISIBLE_CARDS = 3;
 
-// How many cards of `list` end above `bottom`, estimating the cards not rendered yet
-// from the height of those that are.
-function countCardsAbove(list, bottom) {
+// The height of `count` cards of `list`, measured from the cards rendered so far.
+function cardsHeight(list, count) {
 	const cards = Array.from(list.children).filter((child) => !child.hasAttribute('data-load-more'));
 	if (!cards.length) {
 		return 0;
 	}
 
-	let fits = 0;
-	while (fits < cards.length && cards[fits].getBoundingClientRect().bottom <= bottom) {
-		fits += 1;
-	}
-
-	if (fits < cards.length) {
-		return fits;
-	}
-
 	const gap = parseFloat(window.getComputedStyle(list).rowGap) || 0;
-	const lastBottom = cards[cards.length - 1].getBoundingClientRect().bottom;
-	const step = (lastBottom - list.getBoundingClientRect().top + gap) / cards.length;
+	const first = cards[0].getBoundingClientRect();
+	const last = cards[cards.length - 1].getBoundingClientRect();
+	const step = (last.bottom - first.top + gap) / cards.length;
 
-	return step > 0 ? fits + Math.max(0, Math.floor((bottom - lastBottom) / step)) : fits;
+	return Math.max(0, step * count - gap);
 }
 
 function readRelatedMedia() {
@@ -43,9 +35,10 @@ function readRelatedMedia() {
 
 /**
  * Related media under Up next. While the sidebar sits beside the film's column
- * (`fillBeside`), the list shows only the cards that end level with that column, so
- * the sidebar leaves no blank space under the film. Once the sidebar wraps below the
- * film, the list loads more as the page scrolls.
+ * (`fillBeside`), the list scrolls on its own and ends level with that column, so the
+ * page grows no taller than the film and leaves no blank space under it. The list loads
+ * more as it scrolls. Once the sidebar wraps below the film, it loads more as the page
+ * scrolls.
  */
 export function RelatedMedia({ fillBeside = null, hideFirst = true }) {
 	const [items, setItems] = useState(readRelatedMedia());
@@ -54,8 +47,9 @@ export function RelatedMedia({ fillBeside = null, hideFirst = true }) {
 	const [visibleCount, setVisibleCount] = useState(initialSize);
 	const loadMoreRef = useRef(null);
 	const listRef = useRef(null);
-	// How many cards fit beside the film's column; null while the sidebar is below it.
-	const [fillCount, setFillCount] = useState(null);
+	// While the sidebar sits beside the film's column: the list's maximum height and the
+	// width of its scrollbar. Null while the sidebar is below the film.
+	const [besideBox, setBesideBox] = useState(null);
 
 	useEffect(() => {
 		function onMediaDataLoad() {
@@ -72,16 +66,16 @@ export function RelatedMedia({ fillBeside = null, hideFirst = true }) {
 	const mediaItems = items?.length ? items : [];
 	const relatedItems =
 		hideFirst && (mediaType === 'video' || mediaType === 'audio') ? mediaItems.slice(1) : mediaItems;
-	const fillsBeside = fillCount !== null;
-	const displayItems = relatedItems.slice(0, fillsBeside ? fillCount : visibleCount);
-	const hasMoreItems = !fillsBeside && visibleCount < relatedItems.length;
+	const scrollsBeside = besideBox !== null;
+	const displayItems = relatedItems.slice(0, visibleCount);
+	const hasMoreItems = visibleCount < relatedItems.length;
 	const hasItems = displayItems.length > 0;
 
 	useEffect(() => {
 		const list = listRef.current;
 
 		if (!fillBeside || !list || typeof ResizeObserver === 'undefined') {
-			setFillCount(null);
+			setBesideBox(null);
 			return undefined;
 		}
 
@@ -93,13 +87,19 @@ export function RelatedMedia({ fillBeside = null, hideFirst = true }) {
 			const beside = listBox.left >= column.right - 1 || listBox.right <= column.left + 1;
 
 			if (!beside) {
-				setFillCount(null);
+				setBesideBox(null);
 				return;
 			}
 
 			// The sidebar's own bottom padding stays inside the film column's height.
 			const sidebarPadding = parseFloat(window.getComputedStyle(list.parentElement).paddingBottom) || 0;
-			setFillCount(Math.max(MIN_FILL_COUNT, countCardsAbove(list, column.bottom - sidebarPadding)));
+			const room = column.bottom - sidebarPadding - listBox.top;
+			const height = Math.floor(Math.max(room, cardsHeight(list, MIN_VISIBLE_CARDS)));
+			// Zero where scrollbars overlay the content, as on macOS by default.
+			const scrollbar = list.offsetWidth - list.clientWidth;
+			setBesideBox((current) =>
+				current?.height === height && current?.scrollbar === scrollbar ? current : { height, scrollbar }
+			);
 		}
 
 		// Measuring after layout keeps the observer from reporting its own resize loop.
@@ -112,6 +112,8 @@ export function RelatedMedia({ fillBeside = null, hideFirst = true }) {
 		observer.observe(fillBeside);
 		// The sidebar grows as the comments above the list load.
 		observer.observe(list.parentElement ?? list);
+		// The list narrows when its scrollbar appears.
+		observer.observe(list);
 		scheduleMeasure();
 
 		return () => {
@@ -129,38 +131,66 @@ export function RelatedMedia({ fillBeside = null, hideFirst = true }) {
 
 		if (!hasMoreItems || !loadMoreElement) return undefined;
 
+		// Beside the film the list scrolls on its own, so the end of the list is watched
+		// inside it rather than in the page.
+		const scroller = scrollsBeside ? listRef.current : null;
+
 		if (typeof IntersectionObserver === 'undefined') {
+			const scrollTarget = scroller ?? window;
+
 			function onScroll() {
-				if (loadMoreElement.getBoundingClientRect().top <= window.innerHeight) {
+				const bottom = scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight;
+				if (loadMoreElement.getBoundingClientRect().top <= bottom) {
 					loadNextPage();
 				}
 			}
 
-			window.addEventListener('scroll', onScroll, { passive: true });
+			scrollTarget.addEventListener('scroll', onScroll, { passive: true });
 			window.addEventListener('resize', onScroll);
 			onScroll();
 
 			return () => {
-				window.removeEventListener('scroll', onScroll);
+				scrollTarget.removeEventListener('scroll', onScroll);
 				window.removeEventListener('resize', onScroll);
 			};
 		}
 
-		const observer = new IntersectionObserver((entries) => {
-			if (entries.some((entry) => entry.isIntersecting)) {
-				loadNextPage();
-			}
-		});
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) {
+					loadNextPage();
+				}
+			},
+			{ root: scroller }
+		);
 
 		observer.observe(loadMoreElement);
 
 		return () => observer.disconnect();
-	}, [hasMoreItems, loadNextPage, visibleCount]);
+	}, [hasMoreItems, loadNextPage, scrollsBeside, visibleCount]);
 
 	if (!displayItems.length) return null;
 
 	return (
-		<div ref={listRef} className="flex flex-col gap-size-20 mt-6 items-start">
+		<div
+			ref={listRef}
+			className={cn(
+				'flex flex-col gap-size-20 mt-6 items-start',
+				// The padding keeps the cards' focus rings inside the scrolling box.
+				scrollsBeside && '-ml-0.5 overflow-y-auto overscroll-contain p-0.5'
+			)}
+			style={
+				scrollsBeside
+					? {
+							maxHeight: besideBox.height,
+							// The right margin is inline because the utilities are !important. A
+							// scrollbar that takes room moves into the sidebar's right padding, so
+							// the cards keep their width.
+							marginRight: `calc(-0.125rem - ${besideBox.scrollbar}px)`,
+						}
+					: undefined
+			}
+		>
 			{displayItems.map((item) => (
 				<HorizontalMovieItem
 					key={item.friendly_token || item.url}
@@ -182,7 +212,7 @@ export function RelatedMedia({ fillBeside = null, hideFirst = true }) {
 }
 
 RelatedMedia.propTypes = {
-	// The film's column; the list ends level with it while the two sit side by side.
+	// The film's column; the list scrolls and ends level with it while the two sit side by side.
 	fillBeside: PropTypes.instanceOf(typeof Element === 'undefined' ? Object : Element),
 	hideFirst: PropTypes.bool,
 };
