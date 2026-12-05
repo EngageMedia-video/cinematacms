@@ -110,6 +110,7 @@ rules. The wiki helps contributors find those sources.
 - [📱 Mobile Interface](features/mobile_interface.md)
 - [♿ Accessibility & Keyboard Shortcuts](features/Cinemata_Accessibility_Keyboard_Shortcuts.md)
 - [🎙️ Automatic Transcription](features/automatic_transcription.md)
+- [🌱 Community Impact Notifications](features/community_impact_notifications.md)
 - [🚩 Feature Flags](features/feature_flags.md)
 
 ---
