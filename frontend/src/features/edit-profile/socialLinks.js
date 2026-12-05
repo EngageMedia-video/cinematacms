@@ -14,6 +14,15 @@ function platformFor(host, platforms) {
 	);
 }
 
+// A platform reads "%73tatus" as "status". A segment whose escapes do not decode is kept as typed, as the server does.
+function decoded(segment) {
+	try {
+		return decodeURIComponent(segment);
+	} catch {
+		return segment;
+	}
+}
+
 // "" means the platform's home page; null means a post or another page.
 function handleFor(platform, url) {
 	const segments = url.pathname.split('/').filter(Boolean);
@@ -26,7 +35,7 @@ function handleFor(platform, url) {
 	if (platform.handle_prefixes.includes(first)) return segments[1] || '';
 	if (platform.prefix_required || platform.not_profiles.includes(first)) return null;
 	if (platform.numeric_posts && /^\d+$/.test(first)) return null;
-	if (segments.length > 1 && platform.post_segments.includes(segments[1].toLowerCase())) return null;
+	if (segments.length > 1 && platform.post_segments.includes(decoded(segments[1]).toLowerCase())) return null;
 	if (platform.at_handles) return segments[0].startsWith('@') && segments[0].length > 1 ? segments[0].slice(1) : null;
 	return segments[0].replace(/^@/, '') || null;
 }

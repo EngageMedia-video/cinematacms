@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import asdict, dataclass
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -259,8 +259,16 @@ def _handle(platform, url):
         return None
     if platform.numeric_posts and first.isdigit():
         return None
-    if len(segments) > 1 and segments[1].lower() in platform.post_segments:
+    if len(segments) > 1 and _decoded(segments[1]).lower() in platform.post_segments:
         return None
     if platform.at_handles:
         return segments[0][1:] if segments[0].startswith("@") and len(segments[0]) > 1 else None
     return segments[0].removeprefix("@") or None
+
+
+def _decoded(segment):
+    """A platform reads "%73tatus" as "status". A segment whose escapes do not decode is kept as typed, as the client does."""
+    try:
+        return unquote(segment, errors="strict")
+    except UnicodeDecodeError:
+        return segment

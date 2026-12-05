@@ -113,6 +113,7 @@ describe('checkSocialLinks', () => {
 			'https://vimeo.com/123456',
 			'https://www.tiktok.com/tag/film',
 			'https://www.tiktok.com/@rivers/video/7234567890123456789',
+			'https://www.tiktok.com/@rivers/%76ideo/7234567890123456789',
 			'https://www.linkedin.com/feed/',
 			'https://evil.example\\@www.instagram.com/x'
 		);
@@ -123,6 +124,7 @@ describe('checkSocialLinks', () => {
 			'Link to your Instagram profile, not the Instagram home page.',
 			'Link to your YouTube profile, not a post or page on YouTube.',
 			'Link to your Vimeo profile, not a post or page on Vimeo.',
+			'Link to your TikTok profile, not a post or page on TikTok.',
 			'Link to your TikTok profile, not a post or page on TikTok.',
 			'Link to your TikTok profile, not a post or page on TikTok.',
 			'Link to your LinkedIn profile, not a post or page on LinkedIn.',
@@ -152,6 +154,13 @@ describe('checkSocialLinks', () => {
 		const results = check('https://bit.ly/AbC', 'https://bit.ly/abc', 'https://Bit.ly/abc');
 
 		expect(results.map((result) => result.error ?? null)).toEqual([null, null, 'You already added this link.']);
+	});
+
+	it('keeps a path segment whose escapes do not decode as it was typed', () => {
+		const [result] = check('https://www.tiktok.com/@rivers/%E0%A4%A');
+
+		expect(result.error).toBeUndefined();
+		expect(describeSocialLink(result)).toBe('TikTok · shows as @rivers');
 	});
 
 	it('moves an http link to https without losing an explicit port', () => {

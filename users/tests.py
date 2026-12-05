@@ -595,6 +595,7 @@ class EditProfileSocialLinksTest(TestCase):
             ("https://x.com/Interior/status/463440424141459456", "X"),
             ("https://www.tiktok.com/@festival/video/7234567890123456789", "TikTok"),
             ("https://www.threads.net/@festival/post/C0abc123", "Threads"),
+            ("https://x.com/Interior/%73tatus/463440424141459456", "X"),
         ):
             with self.subTest(link=link):
                 response = self._save_profile(link)
@@ -623,6 +624,11 @@ class EditProfileSocialLinksTest(TestCase):
                 response = self._save_profile(link)
 
                 self.assertRedirects(response, self.user.get_absolute_url(), fetch_redirect_response=False)
+
+    def test_a_profile_link_with_an_escape_that_does_not_decode_is_saved(self):
+        response = self._save_profile("https://x.com/Interior/%E0%A4%A")
+
+        self.assertRedirects(response, self.user.get_absolute_url(), fetch_redirect_response=False)
 
     def test_a_facebook_profile_link_by_id_is_checked_by_its_id(self):
         same_id = self._save_profile(
