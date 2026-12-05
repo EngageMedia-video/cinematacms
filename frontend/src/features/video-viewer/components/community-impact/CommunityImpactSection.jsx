@@ -6,14 +6,13 @@ import { AddImpactDialog } from './AddImpactDialog';
 import { ImpactEmptyState, PlaylistsEmptyState } from './ImpactEmptyState';
 import { ImpactEntry } from './ImpactEntry';
 import { IMPACT_GROUP_PREVIEW_COUNT, ImpactGroup, ImpactPlaylistItem } from './ImpactGroup';
+import { ImpactGroupDialog } from './ImpactGroupDialog';
 import { getImpactPlaylists, groupImpactEntries } from './utils/groupImpactEntries';
 
 const ADD_BUTTON_CLASSES =
 	'h-10 shrink-0 justify-center bg-bg-secondary px-4 py-0 text-text-on-primary hover:bg-bg-secondary-hover focus-visible:ring-2 focus-visible:ring-ring-focus';
 
-function previewOf(items, expanded) {
-	return expanded ? items : items.slice(0, IMPACT_GROUP_PREVIEW_COUNT);
-}
+const PLAYLISTS_GROUP = { key: 'saves', title: 'Playlists' };
 
 export function CommunityImpactSection({
 	canAdd = true,
@@ -33,7 +32,8 @@ export function CommunityImpactSection({
 	// The entry being edited; null while the dialog adds a new impact.
 	const [editingEntry, setEditingEntry] = useState(null);
 	const [deletingEntry, setDeletingEntry] = useState(null);
-	const [expandedGroups, setExpandedGroups] = useState(() => new Set());
+	// The key of the group whose VIEW ALL dialog is open.
+	const [viewAllKey, setViewAllKey] = useState(null);
 	const headingId = useId();
 	const groups = useMemo(() => groupImpactEntries(entries), [entries]);
 	const { playlists, count: playlistCount } = useMemo(() => getImpactPlaylists(entries), [entries]);
@@ -49,9 +49,16 @@ export function CommunityImpactSection({
 		setDialogOpen(true);
 	}
 
+	// EDIT and DELETE also sit in the VIEW ALL dialog. It closes first: one dialog shows at a time.
 	function openEditDialog(entry) {
+		setViewAllKey(null);
 		setEditingEntry(entry);
 		setDialogOpen(true);
+	}
+
+	function openDeleteDialog(entry) {
+		setViewAllKey(null);
+		setDeletingEntry(entry);
 	}
 
 	function handleSubmit(values) {
@@ -69,38 +76,75 @@ export function CommunityImpactSection({
 		setDeletingEntry(null);
 	}
 
-	function toggleGroup(key) {
-		setExpandedGroups((current) => {
-			const next = new Set(current);
-			if (next.has(key)) {
-				next.delete(key);
-			} else {
-				next.add(key);
-			}
-			return next;
-		});
+	function viewAllHandler(items, key) {
+		return items.length > IMPACT_GROUP_PREVIEW_COUNT ? () => setViewAllKey(key) : undefined;
+	}
+
+	function renderEntries(items) {
+		return items.map((entry) => (
+			<ImpactEntry
+				key={entry.uid ?? `${entry.category}-${entry.title}`}
+				entry={entry}
+				onEdit={onEditImpact ? openEditDialog : undefined}
+				onDelete={onDeleteImpact ? openDeleteDialog : undefined}
+				onThank={onThankImpact}
+			/>
+		));
+	}
+
+	function renderPlaylistItems(items) {
+		return items.map((playlist) => (
+			<ImpactPlaylistItem key={playlist.friendly_token ?? playlist.url} playlist={playlist} />
+		));
 	}
 
 	function renderPlaylists() {
-		const expanded = expandedGroups.has('saves');
-
 		return (
 			<ImpactGroup
-				title="Playlists"
-				iconKey="saves"
+				title={PLAYLISTS_GROUP.title}
+				iconKey={PLAYLISTS_GROUP.key}
 				count={playlistCount}
 				// An empty card fills its column, so it ends level with the impacts beside it.
 				className={playlists.length ? undefined : 'min-h-[360px] flex-1'}
 				emptyState={playlists.length ? null : <PlaylistsEmptyState onAddToPlaylist={onAddToPlaylist} />}
-				expanded={expanded}
-				showToggle={playlists.length > IMPACT_GROUP_PREVIEW_COUNT}
-				onToggleExpanded={() => toggleGroup('saves')}
+				onViewAll={viewAllHandler(playlists, PLAYLISTS_GROUP.key)}
 			>
-				{previewOf(playlists, expanded).map((playlist) => (
-					<ImpactPlaylistItem key={playlist.friendly_token ?? playlist.url} playlist={playlist} />
-				))}
+				{renderPlaylistItems(playlists.slice(0, IMPACT_GROUP_PREVIEW_COUNT))}
 			</ImpactGroup>
 		);
+	}
+
+	function renderViewAllDialog() {
+		const viewAllProps = {
+			open: true,
+			onOpenChange: (nextOpen) => {
+				if (!nextOpen) {
+					setViewAllKey(null);
+				}
+			},
+		};
+
+		if (viewAllKey === PLAYLISTS_GROUP.key && playlists.length) {
+			return (
+				<ImpactGroupDialog
+					{...viewAllProps}
+					title={PLAYLISTS_GROUP.title}
+					iconKey={PLAYLISTS_GROUP.key}
+					count={playlistCount}
+					variant="playlists"
+				>
+					{renderPlaylistItems(playlists)}
+				</ImpactGroupDialog>
+			);
+		}
+
+		// The group can empty while its dialog is open, for example when the last entry is deleted.
+		const group = groups.find((candidate) => candidate.key === viewAllKey);
+		return group ? (
+			<ImpactGroupDialog {...viewAllProps} title={group.title} iconKey={group.key} count={group.entries.length}>
+				{renderEntries(group.entries)}
+			</ImpactGroupDialog>
+		) : null;
 	}
 
 	return (
@@ -126,37 +170,25 @@ export function CommunityImpactSection({
 			<div className="grid grid-cols-1 gap-4 @2xl:grid-cols-3">
 				<div className="flex flex-col gap-5 @2xl:col-span-2 @2xl:self-start">
 					{groups.length ? (
-						groups.map((group) => {
-							const expanded = expandedGroups.has(group.key);
-
-							return (
-								<ImpactGroup
-									key={group.key}
-									title={group.title}
-									iconKey={group.key}
-									count={group.entries.length}
-									expanded={expanded}
-									showToggle={group.entries.length > IMPACT_GROUP_PREVIEW_COUNT}
-									onToggleExpanded={() => toggleGroup(group.key)}
-								>
-									{previewOf(group.entries, expanded).map((entry) => (
-										<ImpactEntry
-											key={entry.uid ?? `${entry.category}-${entry.title}`}
-											entry={entry}
-											onEdit={onEditImpact ? openEditDialog : undefined}
-											onDelete={onDeleteImpact ? setDeletingEntry : undefined}
-											onThank={onThankImpact}
-										/>
-									))}
-								</ImpactGroup>
-							);
-						})
+						groups.map((group) => (
+							<ImpactGroup
+								key={group.key}
+								title={group.title}
+								iconKey={group.key}
+								count={group.entries.length}
+								onViewAll={viewAllHandler(group.entries, group.key)}
+							>
+								{renderEntries(group.entries.slice(0, IMPACT_GROUP_PREVIEW_COUNT))}
+							</ImpactGroup>
+						))
 					) : (
 						<ImpactEmptyState canAdd={canAdd} onAddImpact={openAddDialog} />
 					)}
 				</div>
 				<div className={cn('flex flex-col', playlists.length && '@2xl:self-start')}>{renderPlaylists()}</div>
 			</div>
+
+			{renderViewAllDialog()}
 
 			<AddImpactDialog
 				open={dialogOpen}
