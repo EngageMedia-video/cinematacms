@@ -23,6 +23,12 @@ formatting, lint, import ordering, and Django upgrade rules. Run
 Apply these project rules:
 
 - Put a new `files/urls.py` route above the catch-all slug pattern.
+- Change a Media's `state`, `is_reviewed` or `encoding_status` only through
+  `files/media_operations.py`, passing the Actor (`None` for the system).
+  The operations record Published. `scripts/check_media_listing_writes.py`
+  fails on any other write outside migrations and tests, including
+  `QuerySet.update()`; loop over the operation instead. See
+  [ADR 0002](docs/adr/0002-media-listing-changes-go-through-domain-operations.md).
 
 ## Protect Django request boundaries
 

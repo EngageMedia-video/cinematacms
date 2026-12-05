@@ -12,6 +12,7 @@ from users.models import User
 from users.serializers import UserSerializer
 
 from . import lists
+from .media_operations import change_visibility
 from .methods import is_mediacms_manager
 from .models import (
     Category,
@@ -22,7 +23,6 @@ from .models import (
     Media,
     Topic,
     get_language_choices,
-    invalidate_playlists_after_state_change,
 )
 from .permissions import (
     IsFilmImpactManager,
@@ -218,12 +218,11 @@ class MyUploadsBulkState(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            original_states = dict(qs.values_list("pk", "state"))
-            updated = qs.update(state=new_state)
-            # update() skips the Media post_save receiver, so refresh the
-            # affected playlists once the new state is committed.
-            transaction.on_commit(lambda: invalidate_playlists_after_state_change(original_states, new_state))
-        return Response({"updated": updated}, status=status.HTTP_200_OK)
+            medias = list(qs.order_by("pk"))
+            for media in medias:
+                # This change never sent the legacy "published" email.
+                change_visibility(media, new_state, request.user, send_published_email=False)
+        return Response({"updated": len(medias)}, status=status.HTTP_200_OK)
 
 
 def _normalize_license_field(value):

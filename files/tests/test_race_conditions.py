@@ -860,34 +860,30 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertTrue(Media.objects.get(pk=media.pk).sprites.name)
 
     def test_unscoped_save_still_fires_its_hooks(self):
-        """The guards must not suppress hooks on an ordinary full save."""
+        """The guards must not suppress hooks on an ordinary full save.
+
+        The "published" email is sent by files.media_operations.change_visibility,
+        not by save(); test_media_operations covers it.
+        """
         media = create_test_media(self.user, title="original", state="private")
         fresh = Media.objects.get(pk=media.pk)
         fresh.state = "public"
 
-        with (
-            patch("files.methods.notify_users") as notify_users,
-            patch.object(Media, "_invalidate_permission_cache") as invalidate,
-        ):
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
             fresh.save()
 
-        self.assertTrue(notify_users.called, "published notification did not fire on a full save")
         self.assertTrue(invalidate.called, "permission cache was not invalidated on a full save")
         self.assertEqual(Media.objects.get(pk=media.pk).state, "public")
 
     def test_explicitly_scoped_save_of_state_still_fires_its_hooks(self):
-        """A caller that does persist state must still get the notification."""
+        """A caller that does persist state must still get its hooks."""
         media = create_test_media(self.user, title="original", state="private")
         fresh = Media.objects.get(pk=media.pk)
         fresh.state = "public"
 
-        with (
-            patch("files.methods.notify_users") as notify_users,
-            patch.object(Media, "_invalidate_permission_cache") as invalidate,
-        ):
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
             fresh.save(update_fields=["state"])
 
-        self.assertTrue(notify_users.called, "published notification did not fire for a persisted state")
         self.assertTrue(invalidate.called, "permission cache was not invalidated for a persisted state")
         self.assertEqual(Media.objects.get(pk=media.pk).state, "public")
 

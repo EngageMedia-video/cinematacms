@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.db import OperationalError, connection
 from django.test import TestCase
 
+from files.media_operations import change_visibility
 from files.models import Media
 from files.tests.helpers import create_test_media, create_test_user
 from files.token_utils import generate_token, invalidate_media_tokens, validate_token
@@ -45,17 +46,16 @@ class MediaDeferredSaveTest(TestCase):
         stored = create_test_media(self.user, state="private")
         media = Media.objects.only("id", "title").get(pk=stored.pk)
 
-        media.state = "public"
         with patch("files.methods.notify_users") as notify_users:
-            media.save()
+            change_visibility(media, "public", None)
 
         self.assertEqual(Media.objects.get(pk=stored.pk).state, "public")
         notify_users.assert_any_call(friendly_token=stored.friendly_token, action="media_published")
 
-    def test_retrying_a_save_after_the_originals_lookup_fails_still_notifies_users(self):
+    def test_retrying_a_save_after_the_originals_lookup_fails_still_reads_them(self):
         stored = create_test_media(self.user, state="private")
         media = Media.objects.only("id", "title").get(pk=stored.pk)
-        media.state = "public"
+        media.title = "Edited title"
         failed_sql = []
 
         def fail_first_query(execute, sql, params, many, context):
@@ -68,10 +68,12 @@ class MediaDeferredSaveTest(TestCase):
             media.save()
         self.assertIn('"files_media"."state"', failed_sql[0])
 
-        with patch("files.methods.notify_users") as notify_users:
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
             media.save()
 
-        notify_users.assert_any_call(friendly_token=stored.friendly_token, action="media_published")
+        # Unread originals would make the unchanged state and password look changed.
+        invalidate.assert_not_called()
+        self.assertEqual(Media.objects.get(pk=stored.pk).title, "Edited title")
 
     def test_editing_the_title_of_a_media_loaded_with_only_keeps_viewer_access(self):
         stored = create_test_media(self.user, state="restricted", password="viewer-secret")
