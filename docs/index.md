@@ -51,6 +51,7 @@ rules. The wiki helps contributors find those sources.
 - [🏷️ Site Branding](customization/site-branding.md)
 - [📑 Sidebar Content Guide](customization/sidebar-content-about-editorial-contact.md)
 - [📱 Social Media Links](customization/Customise-social-media-links.md)
+- [🔗 Profile Social Links](customization/profile-social-links.md)
 - [💻 Frontend Development](customization/frontend-development.md)
 
 ## 🛡️ Security
