@@ -132,7 +132,7 @@ function CategoryOption({ category, checked, disabled = false, name, onSelect })
 	return (
 		<label
 			className={cn(
-				'box-border flex min-h-23 items-start gap-4 rounded-ds-8 p-4 outline-none transition-colors duration-200 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-ring-focus',
+				'box-border m-0 flex min-h-23 items-start gap-4 rounded-ds-8 p-4 outline-none transition-colors duration-200 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-ring-focus',
 				checked ? 'bg-bg-primary text-text-on-primary' : 'bg-bg-surface-raised text-text-strong',
 				disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
 			)}
