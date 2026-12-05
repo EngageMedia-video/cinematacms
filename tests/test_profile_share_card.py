@@ -1,0 +1,261 @@
+import tempfile
+from copy import deepcopy
+from datetime import date, datetime
+from html.parser import HTMLParser
+from pathlib import Path
+from unittest import mock
+
+from django.conf import settings
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
+from PIL import Image
+
+from files.models import CommunityImpact
+from files.tests.helpers import create_test_media
+from users.models import User
+from users.share_card import joined_label, profile_share_image
+
+HERMETIC_DJANGO_VITE = deepcopy(settings.DJANGO_VITE)
+HERMETIC_DJANGO_VITE["default"]["dev_mode"] = True
+HOST = "https://cinemata.example"
+
+
+class _MetaTagParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tags = {}
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        key = attributes.get("property") or attributes.get("name")
+        if tag == "meta" and key:
+            self.tags[key] = attributes.get("content")
+
+
+def meta_tags(response):
+    parser = _MetaTagParser()
+    parser.feed(response.content.decode())
+    return parser.tags
+
+
+@override_settings(DJANGO_VITE=HERMETIC_DJANGO_VITE, FRONTEND_HOST=HOST)
+class ProfileShareCardTestCase(TestCase):
+    def setUp(self):
+        media_root = tempfile.TemporaryDirectory()
+        self.addCleanup(media_root.cleanup)
+        self.media_root = Path(media_root.name)
+        media_settings = override_settings(MEDIA_ROOT=f"{media_root.name}/")
+        media_settings.enable()
+        self.addCleanup(media_settings.disable)
+        self.member = User.objects.create_user(username="jen", password="sample-password-849", name="Jen Tarnate")
+
+    def add_impact(self, media, *, status=CommunityImpact.APPROVED, category=CommunityImpact.SCREENING):
+        submitter, _ = User.objects.get_or_create(username="impact-submitter")
+        CommunityImpact.objects.create(
+            media=media,
+            user=submitter,
+            category=category,
+            status=status,
+            title="Screening",
+            event_date=date(2026, 6, 30),
+        )
+
+    def shared_tags(self):
+        return meta_tags(self.client.get(self.member.get_absolute_url()))
+
+    def card_file(self, tags):
+        prefix = f"{HOST}{settings.MEDIA_URL}profile_cards/"
+        self.assertTrue(tags["og:image"].startswith(prefix), tags["og:image"])
+        return self.media_root / "profile_cards" / tags["og:image"].removeprefix(prefix).split("?")[0]
+
+
+class ProfileShareCardTests(ProfileShareCardTestCase):
+    def test_a_shared_profile_link_previews_the_members_card(self):
+        tags = self.shared_tags()
+
+        with Image.open(self.card_file(tags)) as card:
+            self.assertEqual((card.format, card.size), ("JPEG", (1200, 630)))
+        self.assertEqual(tags["og:image:width"], "1200")
+        self.assertEqual(tags["og:image:height"], "630")
+        self.assertEqual(tags["og:url"], f"{HOST}{self.member.get_absolute_url()}")
+        self.assertEqual(tags["og:site_name"], settings.PORTAL_NAME)
+        self.assertEqual(tags["twitter:card"], "summary_large_image")
+        self.assertEqual(tags["twitter:image"], tags["og:image"])
+        self.assertEqual(tags["og:image:alt"], f"Jen Tarnate's profile on {settings.PORTAL_NAME}")
+        self.assertEqual(tags["twitter:image:alt"], tags["og:image:alt"])
+
+    def test_a_new_listed_film_redraws_the_card_and_drops_the_old_one(self):
+        before = self.card_file(self.shared_tags())
+
+        create_test_media(self.member)
+        after = self.card_file(self.shared_tags())
+
+        self.assertNotEqual(after, before)
+        self.assertTrue(after.exists())
+        self.assertFalse(before.exists())
+
+    def test_a_request_that_read_the_member_before_a_change_keeps_the_new_card(self):
+        read_before_the_change = User.objects.get(pk=self.member.pk)
+        User.objects.filter(pk=self.member.pk).update(name="Jen Tarnate Collective")
+        new_card_url = self.shared_tags()["og:image"]
+
+        share_image = profile_share_image(read_before_the_change)
+
+        self.assertTrue(self.card_file({"og:image": new_card_url}).exists())
+        self.assertEqual(f"{HOST}{share_image.url}", new_card_url)
+
+    def test_films_visitors_cannot_open_leave_the_card_unchanged(self):
+        before = self.shared_tags()["og:image"]
+
+        create_test_media(self.member, state="private")
+        create_test_media(self.member, state="unlisted")
+        create_test_media(self.member, is_reviewed=False)
+        create_test_media(self.member, encoding_status="fail")
+
+        self.assertEqual(self.shared_tags()["og:image"], before)
+
+    def test_an_approved_impact_entry_redraws_the_card(self):
+        film = create_test_media(self.member)
+        before = self.shared_tags()["og:image"]
+
+        self.add_impact(film)
+
+        self.assertNotEqual(self.shared_tags()["og:image"], before)
+
+    def test_impact_entries_the_impact_tab_hides_leave_the_card_unchanged(self):
+        film = create_test_media(self.member)
+        before = self.shared_tags()["og:image"]
+
+        self.add_impact(film, status=CommunityImpact.WAITING_APPROVAL)
+        self.add_impact(create_test_media(self.member, state="private"))
+        self.add_impact(film, category=CommunityImpact.SAVES)
+        self.add_impact(film, category=CommunityImpact.CURATED)
+
+        self.assertEqual(self.shared_tags()["og:image"], before)
+
+    def test_a_name_the_card_fonts_cannot_draw_shares_the_generic_banner(self):
+        User.objects.filter(pk=self.member.pk).update(name="สมชาย ใจดี")
+
+        tags = self.shared_tags()
+
+        self.assertEqual(tags["og:image"], f"{HOST}{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
+        self.assertNotIn("og:image:width", tags)
+        self.assertFalse((self.media_root / "profile_cards").exists())
+
+    def test_a_vietnamese_name_gets_its_own_card(self):
+        User.objects.filter(pk=self.member.pk).update(name="Nguyễn Thị Ánh")
+
+        tags = self.shared_tags()
+
+        self.assertTrue(self.card_file(tags).exists())
+
+    def test_a_deactivated_account_shares_the_generic_banner(self):
+        User.objects.filter(pk=self.member.pk).update(is_active=False)
+
+        tags = self.shared_tags()
+
+        self.assertEqual(tags["og:image"], f"{HOST}{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
+        self.assertFalse((self.media_root / "profile_cards").exists())
+
+    def test_an_account_deactivated_after_the_profile_was_read_shares_the_generic_banner(self):
+        read_before_deactivation = User.objects.get(pk=self.member.pk)
+        User.objects.filter(pk=self.member.pk).update(is_active=False)
+
+        share_image = profile_share_image(read_before_deactivation)
+
+        self.assertEqual(share_image.url, f"{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
+        self.assertFalse((self.media_root / "profile_cards").exists())
+
+    def test_the_card_shows_an_uploaded_photo_in_the_avatar_circle(self):
+        photo = self.media_root / "userlogos" / "jen-photo.jpg"
+        photo.parent.mkdir(parents=True)
+        Image.new("RGB", (400, 400), (220, 20, 60)).save(photo)
+        User.objects.filter(pk=self.member.pk).update(logo="userlogos/jen-photo.jpg")
+
+        with Image.open(self.card_file(self.shared_tags())) as card:
+            # The avatar circle is 314px wide at (791, 109) on the 1200x630 card.
+            red, green, blue = card.convert("RGB").getpixel((948, 266))
+
+        self.assertGreater(red, 200)
+        self.assertLess(max(green, blue), 70)
+
+    def test_a_photo_removed_while_the_card_is_checked_shares_the_generic_banner(self):
+        photo = self.media_root / "userlogos" / "jen-photo.jpg"
+        photo.parent.mkdir(parents=True)
+        Image.new("RGB", (400, 400), (220, 20, 60)).save(photo)
+        User.objects.filter(pk=self.member.pk).update(logo="userlogos/jen-photo.jpg")
+        member = User.objects.get(pk=self.member.pk)
+
+        # The photo is deleted after the card finds it and before it reads the file's date.
+        with (
+            mock.patch("users.share_card.os.path.getmtime", side_effect=FileNotFoundError),
+            self.assertLogs("users.share_card", level="WARNING"),
+        ):
+            share_image = profile_share_image(member)
+
+        self.assertEqual(share_image.url, f"{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
+
+    def test_the_default_logo_counts_as_no_photo(self):
+        without_logo_file = self.shared_tags()["og:image"]
+        default_logo = self.media_root / self.member.logo.name
+        default_logo.parent.mkdir(parents=True)
+        Image.new("RGB", (64, 64), (220, 20, 60)).save(default_logo)
+
+        self.assertEqual(self.shared_tags()["og:image"], without_logo_file)
+
+    def test_the_card_uses_the_background_the_member_picks_on_edit_profile(self):
+        # UserForm.clean_logo reads the size of the default logo, which a deployment ships.
+        default_logo = self.media_root / self.member.logo.name
+        default_logo.parent.mkdir(parents=True)
+        default_logo.write_bytes(b"logo")
+        self.client.force_login(self.member)
+
+        response = self.client.post(
+            self.member.edit_url(),
+            {"name": "Jen Tarnate", "email": "jen@example.org", "share_card_gradient": "sunset"},
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        with Image.open(self.card_file(self.shared_tags())) as card:
+            # Above the name, the sunset background is orange where the default teal is navy.
+            red, _, blue = card.convert("RGB").getpixel((450, 12))
+        self.assertGreater(red, blue)
+
+    @override_settings(USE_X_ACCEL_REDIRECT=False)
+    def test_a_crawler_that_is_not_signed_in_can_fetch_the_card(self):
+        card_url = self.shared_tags()["og:image"].removeprefix(HOST)
+
+        response = self.client.get(card_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/jpeg")
+
+    def test_a_card_that_cannot_be_saved_falls_back_to_the_generic_banner(self):
+        # A file where the card folder belongs makes every save fail.
+        (self.media_root / "profile_cards").write_bytes(b"")
+
+        with self.assertLogs("users.share_card", level="WARNING"):
+            response = self.client.get(self.member.get_absolute_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            meta_tags(response)["og:image"], f"{HOST}{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png"
+        )
+
+
+def noon(year, month, day):
+    return timezone.make_aware(datetime(year, month, day, 12))
+
+
+class JoinedLabelTests(SimpleTestCase):
+    # Worked examples of the profile header label (frontend/src/features/profile/utils/joinedDate.js).
+    def test_whole_years_count_from_the_day_the_member_joined(self):
+        today = noon(2026, 12, 5)
+
+        self.assertEqual(joined_label(noon(2020, 12, 5), today), "Member for 6 years")
+        self.assertEqual(joined_label(noon(2020, 12, 6), today), "Member for 5 years")
+        self.assertEqual(joined_label(noon(2025, 12, 5), today), "Member for 1 year")
+
+    def test_a_member_in_their_first_year_shows_the_month_they_joined(self):
+        self.assertEqual(joined_label(noon(2026, 3, 10), noon(2026, 12, 5)), "Joined Mar 2026")

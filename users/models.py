@@ -14,6 +14,14 @@ import files.helpers as helpers
 from files.lists import video_countries
 from files.models import Media, Tag
 
+from .validators import validate_social_media_links
+
+
+class ShareCardGradient(models.TextChoices):
+    TEAL = "teal", "Teal"
+    BLUE = "blue", "Blue"
+    SUNSET = "sunset", "Sunset"
+
 
 class User(AbstractUser):
     logo = ProcessedImageField(
@@ -64,7 +72,12 @@ class User(AbstractUser):
         blank=True,
         help_text="Link to your website, blog, or online portfolio",
     )
-    social_media_links = models.TextField("Social Media links", blank=True, help_text="Comma separated list of URLs")
+    social_media_links = models.TextField(
+        "Social Media links",
+        blank=True,
+        help_text="Comma separated list of URLs",
+        validators=[validate_social_media_links],
+    )
     is_editor = models.BooleanField(
         "MediaCMS Editor",
         default=False,
@@ -92,6 +105,13 @@ class User(AbstractUser):
         "Mentions",
         default=True,
         help_text="Let other members @mention you in comments",
+    )
+    share_card_gradient = models.CharField(
+        "Share card background",
+        max_length=10,
+        choices=ShareCardGradient,
+        default=ShareCardGradient.TEAL,
+        help_text="Background of the image shown when your profile link is shared",
     )
     last_published_video_datetime = models.DateTimeField(
         "datetime of the last video that was published",

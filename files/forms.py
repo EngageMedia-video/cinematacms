@@ -437,7 +437,8 @@ class EditSubtitleForm(forms.Form):
 
 class ContactForm(forms.Form):
     from_email = forms.EmailField(required=True)
-    name = forms.CharField(required=False)
+    # The Contact design (#681) asks every visitor for a name; members send under their account's name.
+    name = forms.CharField(required=True)
     message = forms.CharField(widget=forms.Textarea, required=True)
 
     def __init__(self, user, *args, **kwargs):

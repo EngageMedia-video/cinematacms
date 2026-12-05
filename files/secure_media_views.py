@@ -128,6 +128,8 @@ PUBLIC_MEDIA_PATHS = [
     "original/topics/",
     # Composite thumbnails for playlist social sharing
     "composite_thumbnails/",
+    # Profile share cards; users.share_card draws them only from what a visitor can see
+    "profile_cards/",
 ]
 
 # Security headers for different content types
