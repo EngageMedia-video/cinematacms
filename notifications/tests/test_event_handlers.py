@@ -246,16 +246,20 @@ class MediaAddedToPlaylistTest(TestCase):
         )
 
     def test_adding_media_already_in_the_playlist_adds_no_row_and_no_event(self):
-        # The film is first, so the next position (2) is not its own.
-        PlaylistMedia.objects.create(playlist=self.playlist, media=self.media, ordering=1)
+        # The film is first, so the next position (2) is not its own. Earlier releases could store it twice.
+        for rows in (1, 2):
+            with self.subTest(rows=rows):
+                PlaylistMedia.objects.all().delete()
+                for ordering in range(1, rows + 1):
+                    PlaylistMedia.objects.create(playlist=self.playlist, media=self.media, ordering=ordering)
 
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self._add()
+                with self.captureOnCommitCallbacks(execute=True):
+                    response = self._add()
 
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(PlaylistMedia.objects.filter(playlist=self.playlist, media=self.media).count(), 1)
-        self.assertFalse(DomainEvent.objects.exists())
-        self.assertFalse(Notification.objects.exists())
+                self.assertEqual(response.status_code, 201)
+                self.assertEqual(PlaylistMedia.objects.filter(playlist=self.playlist, media=self.media).count(), rows)
+                self.assertFalse(DomainEvent.objects.exists())
+                self.assertFalse(Notification.objects.exists())
 
     def test_a_playlist_deleted_before_the_handler_runs_completes_quietly(self):
         with self.captureOnCommitCallbacks(execute=False) as callbacks:
