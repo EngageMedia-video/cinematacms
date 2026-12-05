@@ -11,7 +11,7 @@ from tinymce.widgets import TinyMCE
 from users.models import User
 from users.validators import validate_internal_html
 
-from .media_operations import LISTING_FIELDS, change_listing
+from .media_operations import LISTING_FIELDS, change_listing, prepare_new_media
 from .models import (
     Category,
     Comment,
@@ -124,13 +124,16 @@ class MediaAdmin(admin.ModelAdmin):
         return form
 
     def save_model(self, request, obj, form, change):
+        if not change:
+            # A new media is stored with the submitted review, so media_init sees it.
+            prepare_new_media(obj, reviewed=form.cleaned_data["is_reviewed"])
         super().save_model(request, obj, form, change)
         # Adding a media keeps the owner's default Visibility, as Media.save() always
         # gave it, and the encoding status media_init gave it unless the editor chose one.
         changed = {
             field: form.cleaned_data[field]
             for field in LISTING_FIELDS
-            if field in form.changed_data and (change or field != "state")
+            if field in form.changed_data and (change or field not in ("state", "is_reviewed"))
         }
         change_listing(
             obj,

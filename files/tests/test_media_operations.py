@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from django.apps import apps
 from django.contrib.auth.models import AnonymousUser
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -382,6 +383,39 @@ class PublishedThroughTheSitesTests(TestCase):
         self.assertRedirects(response, reverse("admin:files_media_changelist"), fetch_redirect_response=False)
         row = stored(media)
         self.assertEqual((row["state"], row["is_reviewed"]), ("public", False))
+        self.assertEqual((row["published_at"], row["published_by"]), (None, None))
+
+    @override_settings(PORTAL_WORKFLOW="public")
+    def test_admin_adding_an_unreviewed_media_stores_it_unreviewed_before_media_init(self):
+        superuser = create_test_user(is_superuser=True, is_staff=True)
+        self.client.force_login(superuser)
+        add_url = reverse("admin:files_media_add")
+        data = _admin_change_form_data(self.client.get(add_url))
+        self.assertEqual(data.get("is_reviewed"), "on")
+        data.update(
+            user=self.owner.pk,
+            title="Film",
+            summary="summary",
+            search="film",
+            media_file=SimpleUploadedFile("film.jpg", b"image"),
+        )
+        del data["is_reviewed"]
+        seen_by_media_init = []
+
+        def media_init(media):
+            # As for an image: inspection settles the encoding while the media is new.
+            seen_by_media_init.append(media.is_reviewed)
+            set_encoding_status(media, "success")
+
+        with patch.object(Media, "media_init", media_init), patch("files.methods.notify_users"):
+            response = self.client.post(add_url, data)
+
+        self.assertRedirects(response, reverse("admin:files_media_changelist"), fetch_redirect_response=False)
+        self.assertEqual(seen_by_media_init, [False])
+        row = Media.objects.values("state", "is_reviewed", "encoding_status", "published_at", "published_by").get(
+            title="Film"
+        )
+        self.assertEqual((row["state"], row["is_reviewed"], row["encoding_status"]), ("public", False, "success"))
         self.assertEqual((row["published_at"], row["published_by"]), (None, None))
 
 
