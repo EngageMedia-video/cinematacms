@@ -2587,7 +2587,7 @@ class PlaylistDetail(APIView):
                             obj, created = PlaylistMedia.objects.get_or_create(
                                 playlist=playlist,
                                 media=media,
-                                ordering=media_in_playlist + 1,
+                                defaults={"ordering": media_in_playlist + 1},
                             )
                             obj.save()
                             if created:

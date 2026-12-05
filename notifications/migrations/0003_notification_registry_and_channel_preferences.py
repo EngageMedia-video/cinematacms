@@ -1,3 +1,5 @@
+import json
+
 from django.conf import settings
 from django.db import migrations, models
 
@@ -31,6 +33,60 @@ SET_CHANNELS_DEFAULT = (
     "ALTER TABLE notifications_notificationpreference ALTER COLUMN channels_by_type SET DEFAULT '{}'::jsonb"
 )
 DROP_CHANNELS_DEFAULT = "ALTER TABLE notifications_notificationpreference ALTER COLUMN channels_by_type DROP DEFAULT"
+
+
+def _channels_for_column(column, notification_type, default):
+    cases = " ".join(
+        f"WHEN '{value}' THEN jsonb_set(channels, '{{{notification_type}}}', '{json.dumps(channels)}'::jsonb)"
+        for value, channels in CHANNELS.items()
+        if value != default
+    )
+    return (
+        f"    IF NEW.{column} IS DISTINCT FROM previous.{column} THEN\n"
+        f"        channels := CASE NEW.{column} {cases} ELSE channels - '{notification_type}' END;\n"
+        "    END IF;"
+    )
+
+
+# A process of the previous release writes only the old columns. Until a later release drops them, this trigger
+# copies each column such a write changes into channels_by_type, so a choice saved between migrate and restart, or
+# after a rollback of the code, is not lost. An unchanged column is left alone: the old columns are stale for any
+# choice this release saved. This release never writes the old columns, so it never fires the update trigger, and
+# it fires the insert trigger only for a row with no channels, whose old columns hold their defaults.
+CREATE_SYNC_TRIGGER = (
+    """
+CREATE FUNCTION notifications_copy_legacy_preferences() RETURNS trigger AS $$
+DECLARE
+    channels jsonb := COALESCE(NEW.channels_by_type, '{}'::jsonb);
+    previous notifications_notificationpreference%ROWTYPE;
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        previous := OLD;
+    END IF;
+"""
+    + "\n".join(_channels_for_column(column, *spec) for column, spec in COLUMNS.items())
+    + f"""
+    NEW.channels_by_type := channels;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER notifications_copy_legacy_preferences_on_update
+    BEFORE UPDATE OF {", ".join(COLUMNS)} ON notifications_notificationpreference
+    FOR EACH ROW EXECUTE FUNCTION notifications_copy_legacy_preferences();
+
+CREATE TRIGGER notifications_copy_legacy_preferences_on_insert
+    BEFORE INSERT ON notifications_notificationpreference
+    FOR EACH ROW WHEN (NEW.channels_by_type = '{{}}'::jsonb)
+    EXECUTE FUNCTION notifications_copy_legacy_preferences();
+"""
+)
+DROP_SYNC_TRIGGER = """
+DROP TRIGGER notifications_copy_legacy_preferences_on_insert ON notifications_notificationpreference;
+DROP TRIGGER notifications_copy_legacy_preferences_on_update ON notifications_notificationpreference;
+DROP FUNCTION notifications_copy_legacy_preferences();
+"""
+
 
 DROP_FILTER_COLUMNS = """
 ALTER TABLE notifications_notificationpreference
@@ -91,8 +147,7 @@ class Migration(migrations.Migration):
     ]
 
     # Rolling back past this migration restores the columns from channels_by_type; a choice made with a type the
-    # columns cannot hold is lost. A choice made through a process of the previous release after the copy runs
-    # stays in the old columns only.
+    # columns cannot hold is lost.
     operations = [
         migrations.AddField(
             model_name="notificationpreference",
@@ -101,6 +156,7 @@ class Migration(migrations.Migration):
         ),
         migrations.RunSQL(sql=SET_CHANNELS_DEFAULT, reverse_sql=DROP_CHANNELS_DEFAULT),
         migrations.RunPython(copy_columns_to_channels, copy_channels_to_columns),
+        migrations.RunSQL(sql=CREATE_SYNC_TRIGGER, reverse_sql=DROP_SYNC_TRIGGER),
         migrations.SeparateDatabaseAndState(
             database_operations=[migrations.RunSQL(sql=SET_COLUMN_DEFAULTS, reverse_sql=DROP_COLUMN_DEFAULTS)],
             state_operations=[
