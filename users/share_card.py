@@ -126,7 +126,8 @@ class ProfileCard:
 
     @classmethod
     def for_user(cls, user):
-        name = unicodedata.normalize("NFC", (user.name or user.username).strip()).upper()
+        # User.save turns a name of only tags, such as "<b> </b>", into spaces; the card shows the username then.
+        name = unicodedata.normalize("NFC", (user.name or "").strip() or user.username).upper()
         handle = unicodedata.normalize("NFC", f"@{user.username}")
         _text_runs(name)
         _text_runs(handle)

@@ -149,6 +149,15 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
 
         self.assertTrue(self.card_file(tags).exists())
 
+    def test_a_name_that_is_blank_once_its_tags_are_removed_shows_the_username(self):
+        User.objects.filter(pk=self.member.pk).update(name="")
+        card_without_a_name = self.shared_tags()["og:image"]
+        # User.save removes the tags and keeps the space between them.
+        self.member.name = "<b> </b>"
+        self.member.save()
+
+        self.assertEqual(self.shared_tags()["og:image"], card_without_a_name)
+
     def test_a_deactivated_account_shares_the_generic_banner(self):
         User.objects.filter(pk=self.member.pk).update(is_active=False)
 
