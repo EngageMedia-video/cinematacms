@@ -4,6 +4,10 @@ Home, Media, Upload, Edit Media, and Profile always use the revamp UI.
 Their legacy templates and page entries have been removed as part of
 [issue #755](https://github.com/EngageMedia-video/cinematacms/issues/755).
 
+Edit Profile and Contact are in rollout behind the `ui_v2_edit_profile` and
+`ui_v2_contact` flags. Visitors keep the v1 page until you turn a flag on; see
+[Roll out a migrated page](../features/feature_flags.md#roll-out-a-migrated-page).
+
 ## Remove retired configuration
 
 Remove these settings from deployment environment files and any remaining

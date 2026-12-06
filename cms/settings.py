@@ -86,6 +86,7 @@ INSTALLED_APPS = [
     "actions.apps.ActionsConfig",
     "notifications.apps.NotificationsConfig",
     "email_delivery.apps.EmailDeliveryConfig",
+    "events.apps.EventsConfig",
     "mptt",
     "crispy_forms",
     "crispy_forms_bootstrap2",
@@ -401,6 +402,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "cleanup_email_delivery_receipts",
         "schedule": crontab(hour="2", minute="30"),
     },
+    "recover_domain_events": {
+        "task": "recover_domain_events",
+        "schedule": timedelta(minutes=1),
+    },
+    "cleanup_domain_events": {
+        "task": "cleanup_domain_events",
+        "schedule": crontab(hour="2", minute="45"),
+    },
     # Re-encode profiles whose worker died mid-encode
     "check_running_states": {
         "task": "check_running_states",
@@ -415,6 +424,11 @@ CELERY_BEAT_SCHEDULE = {
     "update_listings_thumbnails": {
         "task": "update_listings_thumbnails",
         "schedule": crontab(minute="*/30"),
+    },
+    # Recompute the list behind /recommended and /popular before its cache entry expires
+    "get_list_of_popular_media": {
+        "task": "get_list_of_popular_media",
+        "schedule": crontab(minute="0", hour="*/10"),
     },
     # Clean up orphaned upload files daily at 2:00 AM
     "cleanup_orphaned_uploads": {
@@ -493,6 +507,10 @@ MFA_TOTP_ISSUER = "Cinemata"
 USERS_CAN_SELF_REGISTER = True
 
 RESTRICTED_DOMAINS_FOR_USER_REGISTRATION = ["xxx.com", "emaildomainwhatever.com"]
+
+# The most social links a profile shows. 0 turns social links off.
+# See docs/customization/profile-social-links.md.
+SOCIAL_MEDIA_LINKS_MAX = max(env_int("SOCIAL_MEDIA_LINKS_MAX", 5), 0)
 
 # valid options include 'all', 'email_verified', 'advancedUser'
 CAN_ADD_MEDIA = "all"
@@ -630,8 +648,6 @@ CURATOR_CONTACT_EMAIL = "curators@cinemata.org"
 # NOTIFICATIONS
 USERS_NOTIFICATIONS = {
     "MEDIA_ADDED": True,
-    "MEDIA_ENCODED": False,
-    "MEDIA_REPORTED": False,
     "MEDIA_PUBLISHED": True,
     "MEDIA_VISIBILITY_ENDED": True,
 }
@@ -639,7 +655,6 @@ USERS_NOTIFICATIONS = {
 ADMINS_NOTIFICATIONS = {
     "NEW_USER": True,
     "MEDIA_ADDED": True,
-    "MEDIA_ENCODED": False,
     "MEDIA_REPORTED": True,
 }
 

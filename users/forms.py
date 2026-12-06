@@ -2,6 +2,7 @@ import logging
 
 from django import forms
 from django.apps import apps
+from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
 from django.utils.translation import gettext_lazy as _
 from kombu.exceptions import OperationalError
@@ -10,6 +11,7 @@ from files.lists import video_countries
 from files.tasks import subscribe_user
 
 from .models import Channel, User
+from .social_links import PLATFORMS
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +130,15 @@ class UserForm(forms.ModelForm):
             self.fields.pop("is_manager")
             self.fields.pop("is_editor")
             self.fields.pop("is_curator")
+        if settings.SOCIAL_MEDIA_LINKS_MAX > 0:
+            names = [platform.name for platform in PLATFORMS]
+            self.fields["social_media_links"].help_text = (
+                f"Up to {settings.SOCIAL_MEDIA_LINKS_MAX} links, separated by commas. "
+                f"{', '.join(names[:-1])} and {names[-1]} show as your @handle. "
+                "Any other link shows its full address."
+            )
+        else:
+            self.fields.pop("social_media_links")
 
 
 class ChannelForm(forms.ModelForm):

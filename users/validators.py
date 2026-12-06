@@ -1,9 +1,12 @@
 import re
 
+from django.conf import settings
 from django.core import validators
 from django.core.exceptions import ValidationError
 from django.utils.deconstruct import deconstructible
 from django.utils.translation import gettext_lazy as _
+
+from .social_links import social_link_rows, split_social_links
 
 
 @deconstructible
@@ -147,3 +150,28 @@ def is_valid_url(url):
     """
     url = url.strip()
     return url.startswith("/") or url.startswith("#") or url.startswith("http://") or url.startswith("https://")
+
+
+def validate_social_media_links(value):
+    links = split_social_links(value)
+    if links and settings.SOCIAL_MEDIA_LINKS_MAX <= 0:
+        raise ValidationError(
+            "Remove %(links)s. This site does not accept social links.",
+            code="social_links_turned_off",
+            params={"links": ", ".join(links)},
+        )
+    errors = [
+        ValidationError(
+            "%(link)s: %(reason)s", code="invalid_social_link", params={"link": row["url"], "reason": row["error"]}
+        )
+        for row in social_link_rows(value)
+        if row["error"]
+    ]
+    if errors:
+        raise ValidationError(errors)
+    if len(links) > settings.SOCIAL_MEDIA_LINKS_MAX:
+        raise ValidationError(
+            "Add at most %(limit)d social links.",
+            code="too_many_social_links",
+            params={"limit": settings.SOCIAL_MEDIA_LINKS_MAX},
+        )
