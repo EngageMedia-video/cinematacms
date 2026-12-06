@@ -22,7 +22,7 @@ from django.utils import timezone
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 
 from files import helpers
-from files.models import CommunityImpact, Media
+from files.models import CommunityImpact, Media, listed_q
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,6 @@ GRADIENTS = {
     "sunset": Gradient(((0.0894, "#0f1a25"), (0.4883, "#026690"), (0.967, "#ed7c30")), "#f6a474", "#1a3f61"),
 }
 DEFAULT_GRADIENT = "teal"
-LISTED = {"state": "public", "is_reviewed": True, "encoding_status": "success"}
 
 
 @dataclass(frozen=True)
@@ -137,16 +136,12 @@ class ProfileCard:
             details.append(("location", location))
         details.append(("calendar", joined_label(user.date_added)))
         # Crawlers are anonymous, so the card counts only the films a visitor can open.
-        videos = Media.objects.filter(user=user, **LISTED).count()
+        videos = Media.objects.filter(listed_q(), user=user).count()
         if videos:
             details.append(("video", f"{videos} {'video' if videos == 1 else 'videos'}"))
         # The same entries the Impact tab lists (users.views.UserCommunityImpactList).
         impact = (
-            CommunityImpact.objects.filter(
-                media__user=user,
-                status=CommunityImpact.APPROVED,
-                **{f"media__{field}": value for field, value in LISTED.items()},
-            )
+            CommunityImpact.objects.filter(listed_q("media"), media__user=user, status=CommunityImpact.APPROVED)
             .exclude(category__in=(CommunityImpact.CURATED, CommunityImpact.SAVES))
             .count()
         )
