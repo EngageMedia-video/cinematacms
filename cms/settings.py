@@ -508,6 +508,10 @@ USERS_CAN_SELF_REGISTER = True
 
 RESTRICTED_DOMAINS_FOR_USER_REGISTRATION = ["xxx.com", "emaildomainwhatever.com"]
 
+# The most social links a profile shows. 0 turns social links off.
+# See docs/customization/profile-social-links.md.
+SOCIAL_MEDIA_LINKS_MAX = max(env_int("SOCIAL_MEDIA_LINKS_MAX", 5), 0)
+
 # valid options include 'all', 'email_verified', 'advancedUser'
 CAN_ADD_MEDIA = "all"
 

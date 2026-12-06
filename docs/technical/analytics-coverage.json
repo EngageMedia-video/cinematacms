@@ -496,7 +496,11 @@
       ],
       "tests": [
         "tests/test_analytics.py",
-        "frontend/src/static/js/cinemata-analytics.test.js"
+        "tests/test_edit_profile_page.py",
+        "tests/test_contact_page.py",
+        "frontend/src/static/js/cinemata-analytics.test.js",
+        "frontend/src/features/edit-profile/EditProfilePage.test.jsx",
+        "frontend/src/features/contact/ContactPage.test.jsx"
       ]
     },
     {
