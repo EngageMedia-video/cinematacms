@@ -234,6 +234,24 @@
       ]
     },
     {
+      "id": "site-donate",
+      "events": [
+        "donate_click"
+      ],
+      "trigger": "Click intent on the topbar DONATE link to the site donation page; the browser cannot confirm a donation. The tracker also sends outbound_click with the destination domain.",
+      "privacy": "Fixed event name with no properties; the outbound_click that follows carries the destination domain only, never the donation URL path or query. Filmmaker donations are a separate feature.",
+      "sources": [
+        {
+          "path": "frontend/src/features/layout/topbar/TopbarDonateButton.jsx",
+          "contains": "data-analytics-action=\"donate_click\""
+        }
+      ],
+      "tests": [
+        "frontend/src/static/js/cinemata-analytics.test.js",
+        "frontend/src/features/layout/topbar/TopbarDonateButton.test.jsx"
+      ]
+    },
+    {
       "id": "navigation",
       "events": [
         "home_media_click",

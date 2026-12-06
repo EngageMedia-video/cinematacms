@@ -3,6 +3,7 @@ import React, { useContext, useEffect, useState } from 'react';
 import UserContext from '../../../static/js/contexts/UserContext';
 import { Icon } from '../../shared/components/Icon';
 import { Text } from '../../shared/components/Text';
+import { TopbarDonateButton } from './TopbarDonateButton';
 import { TopbarUploadButton } from './TopbarUploadButton';
 import { useIsHomeRoute } from './useIsHomeRoute';
 import { useSidebarVisible } from './useSidebarVisible';
@@ -100,10 +101,10 @@ export function TopbarMobileBar() {
 
 	const isAnonymous = Boolean(user?.is?.anonymous);
 
-	// Sidebar drawer open OR home → row 2 collapses to a single full-width
-	// primary action. Anonymous users see a search-bar affordance (search is
-	// their only useful action surface, so the row never goes blank); logged-in
-	// users see the UPLOAD MEDIA action they care about.
+	// Sidebar drawer open OR home → row 2 holds the primary actions. Anonymous
+	// users see a search-bar affordance (search is their only useful action
+	// surface, so the row never goes blank); logged-in users see DONATE and the
+	// UPLOAD MEDIA action they care about. Anonymous users get DONATE in row 1.
 	if (sidebarVisible || home) {
 		if (isAnonymous) {
 			return (
@@ -123,13 +124,15 @@ export function TopbarMobileBar() {
 			);
 		}
 		return (
-			<div className="flex sm:hidden items-center px-4 h-16 bg-bg-overlay">
-				<TopbarUploadButton className="flex w-full" />
+			<div className="flex sm:hidden items-center gap-3 px-4 h-16 bg-bg-overlay">
+				<TopbarDonateButton showIcon={false} />
+				<TopbarUploadButton className="flex flex-1" />
 			</div>
 		);
 	}
 
-	// Non-home → back + page title + (UPLOAD if user can upload).
+	// Non-home → back + page title + (UPLOAD if user can upload). DONATE would
+	// crush the title here; opening the menu swaps this row to the one above.
 	return (
 		<div className="flex sm:hidden items-center justify-between gap-3 px-4 h-16 bg-bg-overlay">
 			<button
