@@ -9,6 +9,21 @@ import { MediaGrid } from '../MediaGrid';
 import { ProfileSectionHeader } from '../ProfileSectionHeader';
 import { SimilarProfiles } from '../SimilarProfiles';
 
+// The profile shows links that people typed, so search engines should not treat them as Cinemata's endorsement.
+const USER_LINK_REL = 'nofollow ugc noopener noreferrer';
+
+const PLATFORM_ICONS = {
+	instagram: 'socialInstagram',
+	facebook: 'socialFacebook',
+	youtube: 'socialYoutube',
+	vimeo: 'socialVimeo',
+	tiktok: 'socialTiktok',
+	x: 'socialX',
+	threads: 'socialThreads',
+	bluesky: 'socialBluesky',
+	linkedin: 'socialLinkedin',
+};
+
 function getSafeExternalUrl(value) {
 	try {
 		const url = new URL(value);
@@ -18,38 +33,56 @@ function getSafeExternalUrl(value) {
 	}
 }
 
+// The address a person sees is the one the browser opens: host and port without "www.", then path and query.
+function displayAddress(href) {
+	const url = new URL(href);
+	return (url.host.replace(/^www\./, '') + url.pathname + url.search).replace(/\/$/, '');
+}
+
+function toSocialLink(link) {
+	const href = getSafeExternalUrl(link?.url);
+	if (!href) return null;
+	if (link.platform && link.handle) {
+		return {
+			href,
+			icon: PLATFORM_ICONS[link.platform] || 'socialLink',
+			label: `@${link.handle}`,
+			title: `${link.platform_name}: @${link.handle}`,
+			ariaLabel: `${link.handle} on ${link.platform_name}, opens in a new tab`,
+		};
+	}
+	const address = displayAddress(href);
+	return { href, icon: 'socialLink', label: address, title: address, ariaLabel: `${address}, opens in a new tab` };
+}
+
 function Details({ author }) {
 	const location = author.location || author.location_info?.[0]?.title;
-	const socialLinks = String(author.social_media_links || '')
-		.split(',')
-		.map((link) => link.trim())
-		.map(getSafeExternalUrl)
-		.filter(Boolean);
+	const socialLinks = (author.social_links || []).map(toSocialLink).filter(Boolean);
 	const homePage = getSafeExternalUrl(author.home_page);
 	const rows = [
-		{ label: 'Location', value: location, icon: 'members' },
-		{ label: 'Website', value: homePage, href: homePage, icon: 'link' },
+		{ label: 'Location', value: location, icon: 'profileLocation' },
+		{ label: 'Website', value: homePage && displayAddress(homePage), href: homePage, icon: 'link' },
 	];
 
 	return (
 		<section className="rounded-lg border border-border p-4">
 			<ProfileSectionHeader icon="profileDetails" title="Details" />
-			<dl className="mt-4 grid gap-3 sm:ml-[57px]">
+			<dl className="mt-4 grid gap-3 sm:ml-10">
 				{rows
 					.filter((row) => row.value)
 					.map((row) => (
-						<div key={row.label} className="grid gap-1 sm:grid-cols-[120px_1fr]">
+						<div key={row.label} className="grid gap-1">
 							<dt className="body-body-14-regular inline-flex items-center gap-2 text-text-muted">
 								<Icon name={row.icon} size="xs" decorative />
 								{row.label}
 							</dt>
-							<dd className="body-body-14-regular m-0 min-w-0 break-words text-text">
+							<dd className="body-body-14-regular m-0 min-w-0 break-words pl-[22px] text-text">
 								{row.href ? (
 									<a
 										href={row.href}
 										target="_blank"
-										rel="noreferrer"
-										className="text-text-link hover:text-text-link-hover"
+										rel={USER_LINK_REL}
+										className="rounded-[2px] text-text-link no-underline hover:text-text-link-hover hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus"
 									>
 										{row.value}
 									</a>
@@ -59,22 +92,36 @@ function Details({ author }) {
 							</dd>
 						</div>
 					))}
+				{socialLinks.length ? (
+					<div className="grid gap-1">
+						<dt className="body-body-14-regular inline-flex items-center gap-2 text-text-muted">
+							<Icon name="profileLinks" size="xs" decorative />
+							Links
+						</dt>
+						<dd className="body-body-14-regular m-0 min-w-0 pl-[22px] text-text">
+							<ul aria-label="Social and other links" className="m-0 flex list-none flex-col gap-1.5 p-0">
+								{socialLinks.map((link) => (
+									<li key={link.href} className="flex min-w-0 leading-5">
+										<a
+											href={link.href}
+											target="_blank"
+											rel={USER_LINK_REL}
+											aria-label={link.ariaLabel}
+											title={link.title}
+											className="group inline-flex max-w-full items-center gap-2 rounded-[2px] text-text-link no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring-focus"
+										>
+											<Icon name={link.icon} size={16} decorative className="text-text-muted" />
+											<span className="min-w-0 [overflow-wrap:anywhere] group-hover:text-text-link-hover group-hover:underline">
+												{link.label}
+											</span>
+										</a>
+									</li>
+								))}
+							</ul>
+						</dd>
+					</div>
+				) : null}
 			</dl>
-			{socialLinks.length ? (
-				<div className="mt-4 flex flex-wrap gap-3 sm:ml-[57px]">
-					{socialLinks.map((url) => (
-						<a
-							key={url}
-							href={url}
-							target="_blank"
-							rel="noreferrer"
-							className="body-body-12-regular text-text-link hover:text-text-link-hover"
-						>
-							{new URL(url).hostname.replace(/^www\./, '')}
-						</a>
-					))}
-				</div>
-			) : null}
 		</section>
 	);
 }
@@ -89,7 +136,7 @@ function RecentPlaylists({ playlists, author }) {
 				title="Recent Playlists"
 				action={<Link href={`/user/${encodeURIComponent(author.username)}/playlists`}>View all</Link>}
 			/>
-			<ul className="mt-4 grid list-none gap-4 p-0 sm:ml-[57px]">
+			<ul className="mt-4 grid list-none gap-4 p-0 sm:ml-10">
 				{playlists.slice(0, 4).map((playlist) => (
 					<li key={playlist.url || playlist.title} className="flex min-w-0 gap-3">
 						<a
@@ -144,11 +191,11 @@ export function AboutSection({ author }) {
 					<ProfileSectionHeader icon="profileBionote" title="Bionote" />
 					{sanitizedBiography ? (
 						<div
-							className="body-body-14-regular mt-4 space-y-3 whitespace-pre-line text-text sm:ml-[57px] [&_a]:text-text-link [&_p]:m-0"
+							className="body-body-14-regular mt-4 space-y-3 whitespace-pre-line text-text sm:ml-10 [&_a]:text-text-link [&_p]:m-0"
 							dangerouslySetInnerHTML={{ __html: sanitizedBiography }}
 						/>
 					) : (
-						<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-muted sm:ml-[57px]">
+						<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-muted sm:ml-10">
 							{author.is_owner
 								? 'Tell the Cinemata community about yourself.'
 								: `${author.name || author.username} has not added a biography yet.`}
@@ -167,19 +214,19 @@ export function AboutSection({ author }) {
 							<ProfileSectionHeader icon="profileFavoriteFilms" title="Favorite Films" />
 							{favoritesQuery.isLoading ? (
 								<div
-									className="mt-4 h-24 animate-pulse rounded-lg bg-bg-skeleton sm:ml-[57px]"
+									className="mt-4 h-24 animate-pulse rounded-lg bg-bg-skeleton sm:ml-10"
 									aria-label="Loading favorite films"
 								/>
 							) : favoritesQuery.isError ? (
-								<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-danger sm:ml-[57px]">
+								<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-danger sm:ml-10">
 									Favorite films could not be loaded.
 								</Text>
 							) : favorites.length ? (
-								<div className="mt-4 sm:ml-[57px]">
+								<div className="mt-4 sm:ml-10">
 									<MediaGrid items={favorites} layout="compact" />
 								</div>
 							) : (
-								<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-muted sm:ml-[57px]">
+								<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-muted sm:ml-10">
 									No favorite films yet.
 								</Text>
 							)}
@@ -189,14 +236,14 @@ export function AboutSection({ author }) {
 						<section className="rounded-lg border border-border p-4">
 							<ProfileSectionHeader icon="profileRecentPlaylists" title="Recent Playlists" />
 							<div
-								className="mt-4 h-24 animate-pulse rounded-lg bg-bg-skeleton sm:ml-[57px]"
+								className="mt-4 h-24 animate-pulse rounded-lg bg-bg-skeleton sm:ml-10"
 								aria-label="Loading playlists"
 							/>
 						</section>
 					) : author.is_owner && playlistsError ? (
 						<section className="rounded-lg border border-border p-4">
 							<ProfileSectionHeader icon="profileRecentPlaylists" title="Recent Playlists" />
-							<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-danger sm:ml-[57px]">
+							<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-danger sm:ml-10">
 								Playlists could not be loaded.
 							</Text>
 						</section>

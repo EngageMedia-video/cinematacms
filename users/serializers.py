@@ -4,6 +4,7 @@ from files.lists import video_countries
 from files.serializers import PrivateJournalNoteSerializer
 
 from .models import User
+from .social_links import social_links_to_show
 
 # Pre-build country dict once at module level to avoid rebuilding on every serialization
 VIDEO_COUNTRIES_DICT = dict(video_countries)
@@ -145,6 +146,13 @@ class UserDetailSerializer(serializers.ModelSerializer):
         if not thumbnail_url:
             return None
         return self.context["request"].build_absolute_uri(thumbnail_url)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        links = social_links_to_show(instance.social_media_links)
+        data["social_media_links"] = ", ".join(link.url for link in links)
+        data["social_links"] = [link.as_dict() for link in links]
+        return data
 
     class Meta:
         model = User

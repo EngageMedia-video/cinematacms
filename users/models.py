@@ -14,6 +14,8 @@ import files.helpers as helpers
 from files.lists import video_countries
 from files.models import Media, Tag
 
+from .validators import validate_social_media_links
+
 
 class User(AbstractUser):
     logo = ProcessedImageField(
@@ -64,7 +66,12 @@ class User(AbstractUser):
         blank=True,
         help_text="Link to your website, blog, or online portfolio",
     )
-    social_media_links = models.TextField("Social Media links", blank=True, help_text="Comma separated list of URLs")
+    social_media_links = models.TextField(
+        "Social Media links",
+        blank=True,
+        help_text="Comma separated list of URLs",
+        validators=[validate_social_media_links],
+    )
     is_editor = models.BooleanField(
         "MediaCMS Editor",
         default=False,
@@ -199,8 +206,6 @@ class Channel(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, db_index=True, related_name="channels")
     add_date = models.DateTimeField(auto_now_add=True, db_index=True)
     subscribers = models.ManyToManyField(User, related_name="subscriptions", blank=True)
-    # TODO: When subscribe API is built, call:
-    # NotificationService.on_follow(actor=subscriber, followed_user=channel.user)
     friendly_token = models.CharField(blank=True, max_length=12)
     banner_logo = ProcessedImageField(
         upload_to="userlogos/%Y/%m/%d",

@@ -1,4 +1,4 @@
-import { Avatar, Card, Icon, Link, Text, UserRoleBadge } from '../../shared/components';
+import { Avatar, Icon, Link, Text, UserRoleBadge } from '../../shared/components';
 import { useSimilarProfiles } from '../hooks/useSimilarProfiles';
 import { getJoinedLabel } from '../utils/joinedDate';
 import { ProfileSectionHeader } from './ProfileSectionHeader';
@@ -8,8 +8,8 @@ import { ProfileSectionHeader } from './ProfileSectionHeader';
 // a card's stats line needs. Three profiles never use four tracks, and four
 // never use three, so neither leaves a lone card on the last row.
 const GRID_COLUMNS = {
-	three: '@lg:ml-[57px] @lg:grid-cols-2 @3xl:grid-cols-3',
-	four: '@lg:ml-[57px] @lg:grid-cols-2 @min-[58rem]:ml-0 @min-[58rem]:grid-cols-4',
+	three: '@lg:grid-cols-2 @3xl:grid-cols-3',
+	four: '@lg:grid-cols-2 @min-[58rem]:grid-cols-4',
 };
 
 function normalizeProfiles(data) {
@@ -41,7 +41,7 @@ export function SimilarProfiles({ author }) {
 					? Array.from({ length: 4 }, (_, index) => (
 							<div
 								key={index}
-								className="h-[310px] animate-pulse rounded-xl bg-bg-skeleton"
+								className="h-[280px] animate-pulse rounded-xl bg-bg-skeleton"
 								aria-hidden="true"
 							/>
 						))
@@ -50,25 +50,25 @@ export function SimilarProfiles({ author }) {
 							const mediaCount = Number(profile.media_count || 0);
 							const joinedLabel = getJoinedLabel(profile.date_added);
 							return (
-								<Card
+								<article
 									key={profile.username}
-									variant="outlined"
-									className="flex min-h-[310px] min-w-0 flex-col items-center gap-4 bg-bg-surface-raised p-6 text-center"
+									className="flex min-w-0 flex-col items-center gap-3 rounded-xl bg-bg-surface-raised p-5 text-center"
 								>
 									<Avatar
 										name={name}
 										src={profile.thumbnail_url || ''}
 										alt={`${name}'s profile photo`}
-										style={{ width: 80, height: 80 }}
+										initialsClassName="text-[24px] font-semibold"
+										style={{ width: 64, height: 64 }}
 									/>
 									<div className="w-full min-w-0">
-										<Text as="h3" variant="h5-bold" className="m-0 break-words text-text">
+										<Text as="h3" variant="h6-medium" className="m-0 break-words text-text">
 											{name}
 										</Text>
 										<div className="mt-1 flex items-center justify-center gap-1">
 											<Text
 												as="span"
-												variant="body-16-medium"
+												variant="body-14-medium"
 												className="min-w-0 break-all text-text-accent"
 											>
 												@{profile.username}
@@ -118,12 +118,12 @@ export function SimilarProfiles({ author }) {
 									</div>
 									<Link
 										href={profile.url || `/user/${encodeURIComponent(profile.username)}`}
-										variant="primary"
-										className="mt-auto uppercase"
+										variant="secondary"
+										className="mt-auto w-full"
 									>
-										View Profile
+										View profile
 									</Link>
-								</Card>
+								</article>
 							);
 						})}
 			</div>

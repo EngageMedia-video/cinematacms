@@ -141,6 +141,8 @@ export default defineConfig({
 				liked: 'src/entries/liked.js',
 				'add-media': 'src/entries/add-media.js',
 				'edit-media': 'src/entries/edit-media.js',
+				'edit-profile': 'src/entries/edit-profile.js',
+				contact: 'src/entries/contact.js',
 				error: 'src/entries/error.js',
 				'modern-demo': 'src/entries/modern-demo.js',
 				notifications: 'src/entries/notifications.js',
