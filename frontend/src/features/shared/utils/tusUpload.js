@@ -192,7 +192,7 @@ export function createTusUploader({
 		const subtle = globalThis.crypto?.subtle;
 		if (!item.fingerprint || !subtle) return null;
 		const mode = metadata.is_draft ? 'draft' : 'final';
-		const identity = [endpoint, mode, account, item.fingerprint, item.file.name].join('\n');
+		const identity = [endpoint, mode, account, item.fingerprint, item.name].join('\n');
 		return PENDING_UPLOAD_PREFIX + toHex(await subtle.digest('SHA-256', new TextEncoder().encode(identity)));
 	}
 
@@ -245,7 +245,7 @@ export function createTusUploader({
 
 	function reportStoredBytes(item) {
 		if (item.acceptedBytes != null) {
-			notify('onProgress', item.id, item.file.name, item.acceptedBytes, item.file.size);
+			notify('onProgress', item.id, item.name, item.acceptedBytes, item.file.size);
 		}
 	}
 
@@ -258,7 +258,7 @@ export function createTusUploader({
 
 	function fail(item, message) {
 		setStatus(item, UPLOAD_STATUS.FAILED, message);
-		notify('onError', item.id, item.file.name, message);
+		notify('onError', item.id, item.name, message);
 	}
 
 	function refusal(file) {
@@ -283,7 +283,7 @@ export function createTusUploader({
 	async function findUpload(item) {
 		if (!item.fingerprint) return null;
 		const query = new URLSearchParams({
-			filename: item.file.name,
+			filename: item.name,
 			total_size: String(item.file.size),
 			fingerprint: item.fingerprint,
 			// A draft (bulk) upload and a non-draft (single) upload of one file are different uploads.
@@ -334,7 +334,7 @@ export function createTusUploader({
 	}
 
 	function buildUpload(item, uploadUrl) {
-		return new Upload(item.file, {
+		const upload = new Upload(item.file, {
 			endpoint,
 			uploadUrl,
 			chunkSize,
@@ -343,7 +343,7 @@ export function createTusUploader({
 			storeFingerprintForResuming: false,
 			metadata: {
 				...metadata,
-				filename: item.file.name,
+				filename: item.name,
 				...(item.fingerprint ? { fingerprint: item.fingerprint } : {}),
 			},
 			...(httpStack ? { httpStack } : {}),
@@ -377,17 +377,21 @@ export function createTusUploader({
 				if (error.causingError instanceof SignInRequired || error.causingError instanceof UploadGone) {
 					return false;
 				}
+				// A chunk of a file the browser cannot read fails like a lost connection, at every attempt.
+				if (item.fileLost && !error.originalResponse && error.originalRequest?.getMethod() === 'PATCH') {
+					return false;
+				}
 				const status = error.originalResponse ? error.originalResponse.getStatus() : 0;
 				const retryable = status < 400 || status >= 500 || status === 409 || status === 423;
 				return retryable && globalThis.navigator?.onLine !== false;
 			},
 			onProgress(sentBytes, totalBytes) {
-				notify('onProgress', item.id, item.file.name, sentBytes, totalBytes);
+				notify('onProgress', item.id, item.name, sentBytes, totalBytes);
 			},
 			onSuccess() {
 				setPendingUrl(item, null);
 				setStatus(item, UPLOAD_STATUS.COMPLETE);
-				notify('onComplete', item.id, item.file.name, { media_url: item.mediaUrl || '' });
+				notify('onComplete', item.id, item.name, { media_url: item.mediaUrl || '' });
 			},
 			onError(error) {
 				const cause = error instanceof DetailedError ? error.causingError : null;
@@ -409,25 +413,26 @@ export function createTusUploader({
 					const failedWith = item.upload;
 					// Pausing and continuing during the check starts another transfer of the same Upload.
 					const failedStart = item.startToken;
+					const failedMethod = error?.originalRequest?.getMethod?.();
 					isReadable(item.file).then((readable) => {
 						if (items.get(item.id) !== item || item.upload !== failedWith) return;
 						if (item.startToken !== failedStart || item.status !== UPLOAD_STATUS.UPLOADING) return;
-						if (readable) fail(item, 'Upload failed.');
-						else setStatus(item, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE);
+						const knownLost = item.fileLost;
+						item.fileLost = !readable;
+						// Without an answer from the server, Retry asks it again; it may need no more bytes.
+						if (readable || failedMethod !== 'PATCH') fail(item, 'Upload failed.');
+						// The server asked for more bytes after the file was found lost.
+						else if (knownLost) setStatus(item, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE);
+						// The server may hold the whole file, as when the last response was lost.
+						else item.upload.start();
 					});
 				}
 			},
 		});
-	}
-
-	/** The server's offset of the upload at `url`, or null when it does not give one. */
-	async function askStoredBytes(item, url) {
-		const request = (httpStack ?? new DefaultHttpStack()).createRequest('HEAD', url);
-		const headers = { 'Tus-Resumable': '1.0.0', ...requestHeaders(item) };
-		Object.entries(headers).forEach(([name, value]) => request.setHeader(name, value));
-		const response = await request.send();
-		const offset = Number.parseInt(response.getHeader('Upload-Offset'), 10);
-		return response.getStatus() < 400 && !Number.isNaN(offset) ? offset : null;
+		// tus-js-client sets the URL only once start() resolves; until then abort(true) could not
+		// delete the stored bytes.
+		if (uploadUrl) upload.resumeFromPreviousUpload({ uploadUrl });
+		return upload;
 	}
 
 	// How much of an interrupted chunk the server keeps depends on what sits in front of it: a
@@ -442,8 +447,12 @@ export function createTusUploader({
 			// The server stops writing the interrupted chunk once the request is gone.
 			await aborted;
 			if (upload?.url && !stale()) {
-				const offset = await askStoredBytes(item, upload.url);
-				if (offset != null && !stale()) item.acceptedBytes = offset;
+				const request = (httpStack ?? new DefaultHttpStack()).createRequest('HEAD', upload.url);
+				const headers = { 'Tus-Resumable': '1.0.0', ...requestHeaders(item) };
+				Object.entries(headers).forEach(([name, value]) => request.setHeader(name, value));
+				const response = await request.send();
+				const offset = Number.parseInt(response.getHeader('Upload-Offset'), 10);
+				if (response.getStatus() < 400 && !Number.isNaN(offset) && !stale()) item.acceptedBytes = offset;
 			}
 		} catch {
 			// Continue asks the server again before it sends anything.
@@ -477,6 +486,11 @@ export function createTusUploader({
 		const free = (url) => (url && !drivenByAnotherItem(item, url) ? url : null);
 		const found = free(unfinished?.url);
 		const remembered = found ? null : free(pendingUrl(item));
+		if (item.fileLost && !(found ?? remembered)) {
+			// Nothing on the server to finish, and nothing to send.
+			setStatus(item, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE);
+			return;
+		}
 		item.recalled = Boolean(remembered);
 		const partlyStored = found && unfinished.offset > 0 && unfinished.offset < item.file.size;
 		if (partlyStored && callbacks.onResumeFound) {
@@ -484,10 +498,10 @@ export function createTusUploader({
 			item.acceptedBytes = unfinished.offset;
 			// No transfer exists during the wait, so discard() needs the URL to delete the stored bytes.
 			item.resumeUrl = found;
-			notify('onProgress', item.id, item.file.name, unfinished.offset, item.file.size);
+			notify('onProgress', item.id, item.name, unfinished.offset, item.file.size);
 			await new Promise((resolve) => {
 				item.confirmResume = resolve;
-				notify('onResumeFound', item.id, item.file.name, unfinished.offset, item.file.size);
+				notify('onResumeFound', item.id, item.name, unfinished.offset, item.file.size);
 			});
 			item.confirmResume = null;
 			if (stale()) return;
@@ -498,23 +512,15 @@ export function createTusUploader({
 		item.upload.start();
 	}
 
-	// An upload the server holds in full, such as one whose last response was lost, needs no more bytes.
-	async function heldInFull(item) {
-		if (!item.upload?.url) return false;
-		try {
-			return (await askStoredBytes(item, item.upload.url)) === item.file.size;
-		} catch {
-			return false;
-		}
-	}
-
-	// Without this check a lost file fails every request as a network error, and its retries with it.
+	// A lost file fails every request like a lost connection, and its retries with it, so the transfer
+	// is told first. It still asks the server: the server may hold the whole file, or answer for a
+	// sign-in or an expiry. Only a request for more bytes leaves the upload waiting for its file.
 	async function restart(item) {
 		const stale = claimStart(item);
-		const needsFile = !(await isReadable(item.file)) && !(await heldInFull(item));
+		const readable = await isReadable(item.file);
 		if (stale()) return;
-		if (needsFile) setStatus(item, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE);
-		else if (item.upload) item.upload.start();
+		item.fileLost = !readable;
+		if (item.upload) item.upload.start();
 		else begin(item);
 	}
 
@@ -525,12 +531,12 @@ export function createTusUploader({
 		if (stale()) return;
 		if (!item.fingerprint) {
 			// Name, size and date do not show that the content is the same.
-			const message = `This browser cannot check that the selected file is ${item.file.name}. Cancel this upload, then upload the file again.`;
+			const message = `This browser cannot check that the selected file is ${item.name}. Cancel this upload, then upload the file again.`;
 			setStatus(item, UPLOAD_STATUS.FILE_NEEDED, message);
 			return;
 		}
 		if (fingerprint !== item.fingerprint) {
-			const message = `This is not the file the upload started with. Select ${item.file.name} again to continue the upload.`;
+			const message = `This is not the file the upload started with. Select ${item.name} again to continue the upload.`;
 			setStatus(item, UPLOAD_STATUS.FILE_NEEDED, message);
 			return;
 		}
@@ -568,7 +574,14 @@ export function createTusUploader({
 					notify('onError', null, file.name, message);
 					continue;
 				}
-				const item = { id: nextId++, uuid: newUploadId(), file, status: UPLOAD_STATUS.UPLOADING };
+				// `name` is the upload's name; a file selected again (continueWithFile) only gives its bytes.
+				const item = {
+					id: nextId++,
+					uuid: newUploadId(),
+					file,
+					name: file.name,
+					status: UPLOAD_STATUS.UPLOADING,
+				};
 				item.provisionalUuid = item.uuid;
 				items.set(item.id, item);
 				notify('onSubmitted', item.id, file.name);

@@ -94,6 +94,13 @@ function makeFile(text = CONTENT, name = 'clip.mp4') {
 	return new File([text], name, { type: 'video/mp4', lastModified: 1700000000000 });
 }
 
+// Like a file moved or deleted on disk: the page keeps the File, and reading it fails.
+function loseAccess(file) {
+	const gone = () => Promise.reject(new DOMException('The file is gone.', 'NotFoundError'));
+	file.slice = () => ({ size: 0, arrayBuffer: gone, text: gone });
+	return file;
+}
+
 function memoryStorage() {
 	const entries = new Map();
 	return {
@@ -688,13 +695,6 @@ describe('createTusUploader', () => {
 	describe('a file the browser can no longer read', () => {
 		const FILE_NEEDED_MESSAGE = 'The browser can no longer read this file. Select it again to continue the upload.';
 
-		// Like a file moved or deleted on disk: the page keeps the File, and reading it fails.
-		function loseAccess(file) {
-			const gone = () => Promise.reject(new DOMException('The file is gone.', 'NotFoundError'));
-			file.slice = () => ({ size: 0, arrayBuffer: gone, text: gone });
-			return file;
-		}
-
 		function waitForSignInAfterFirstChunk(context) {
 			let signedIn = true;
 			context.server.intercept = (request) => {
@@ -724,8 +724,11 @@ describe('createTusUploader', () => {
 			await context.settled(UPLOAD_STATUS.FILE_NEEDED);
 
 			expect(context.statuses.at(-1)).toEqual([0, UPLOAD_STATUS.FILE_NEEDED, FILE_NEEDED_MESSAGE]);
-			// Only the check whether the server still needs bytes.
-			expect(context.server.requests.slice(requestsBefore).map((request) => request.method)).toEqual(['HEAD']);
+			// The server asked for more bytes, and the chunk that could not be read stored nothing.
+			expect(context.server.requests.slice(requestsBefore).map((request) => request.method)).toEqual([
+				'HEAD',
+				'PATCH',
+			]);
 			expect(context.storedText()).toEqual([CONTENT.slice(0, 10)]);
 			expect(context.events.filter(([name]) => name === 'error')).toEqual([]);
 		});
@@ -750,8 +753,10 @@ describe('createTusUploader', () => {
 
 			expect(context.storedText()).toEqual([CONTENT]);
 			expect(context.server.requests.filter((request) => request.method === 'POST')).toHaveLength(1);
+			// Refused for the sign-in, then unreadable after Continue, then sent from the file selected again.
 			expect(context.patches().map((request) => request.headers['Upload-Offset'])).toEqual([
 				'0',
+				'10',
 				'10',
 				'10',
 				'20',
@@ -889,6 +894,144 @@ describe('createTusUploader', () => {
 			expect(statuses.at(-1)[1]).toBe(UPLOAD_STATUS.COMPLETE);
 			expect(events.at(-1)).toEqual(['complete', 0, { media_url: MEDIA_URL }]);
 			expect(patches()).toHaveLength(3);
+		});
+
+		const STOPPED = [UPLOAD_STATUS.COMPLETE, UPLOAD_STATUS.FILE_NEEDED, UPLOAD_STATUS.FAILED];
+
+		// The last chunk is stored, its response is lost, and the file is moved at the same moment.
+		function loseFileWithLastResponse({ server }, file, then = () => null) {
+			server.intercept = (request) => {
+				if (request.method !== 'PATCH' || request.headers['Upload-Offset'] !== '20') return null;
+				server.uploads.get(new URL(request.url, 'http://localhost').pathname).text += CONTENT.slice(20);
+				loseAccess(file);
+				server.intercept = then;
+				return { networkError: true };
+			};
+		}
+
+		it('finishes an upload whose last response was lost when its file is lost at the same time', async () => {
+			const context = setup({ retryDelays: [] });
+			const file = makeFile();
+			loseFileWithLastResponse(context, file);
+
+			context.uploader.addFiles([file]);
+			await vi.waitFor(() => expect(STOPPED).toContain(context.statuses.at(-1)?.[1]));
+
+			expect(context.statuses.at(-1)[1]).toBe(UPLOAD_STATUS.COMPLETE);
+			expect(context.events.at(-1)).toEqual(['complete', 0, { media_url: MEDIA_URL }]);
+			expect(context.patches()).toHaveLength(3);
+		});
+
+		it('fails when the server cannot be reached after the file is lost, and Retry finishes without the file', async () => {
+			const context = setup({ retryDelays: [] });
+			const file = makeFile();
+			let reachable = false;
+			loseFileWithLastResponse(context, file, () => (reachable ? null : { networkError: true }));
+
+			context.uploader.addFiles([file]);
+			await vi.waitFor(() => expect(STOPPED).toContain(context.statuses.at(-1)?.[1]));
+
+			expect(context.statuses.at(-1)).toEqual([0, UPLOAD_STATUS.FAILED, 'Upload failed.']);
+
+			reachable = true;
+			expect(context.uploader.retry(0)).toBe(true);
+			await context.settled(UPLOAD_STATUS.COMPLETE);
+			expect(context.patches()).toHaveLength(3);
+		});
+
+		it('waits for a sign-in, not for the file, when Continue finds the session still ended', async () => {
+			const context = setup();
+			const { file } = waitForSignInAfterFirstChunk(context);
+			await context.settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+			loseAccess(file);
+
+			context.statuses.length = 0;
+			expect(context.uploader.continueUpload(0)).toBe(true);
+			await vi.waitFor(() => expect(context.statuses.at(-1)?.[1]).not.toBe(UPLOAD_STATUS.UPLOADING));
+
+			expect(context.statuses.at(-1)).toEqual([0, UPLOAD_STATUS.AWAITING_SIGN_IN, SIGN_IN_MESSAGE]);
+		});
+
+		it('shows an upload that expired during the wait as expired, not as needing its file', async () => {
+			const context = setup();
+			const { file } = waitForSignInAfterFirstChunk(context);
+			await context.settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+			loseAccess(file);
+			context.server.intercept = (request) => (request.method === 'HEAD' ? { status: 410 } : null);
+
+			context.statuses.length = 0;
+			expect(context.uploader.continueUpload(0)).toBe(true);
+			await vi.waitFor(() => expect(context.statuses.at(-1)?.[1]).not.toBe(UPLOAD_STATUS.UPLOADING));
+
+			expect(context.statuses.at(-1)).toEqual([0, UPLOAD_STATUS.EXPIRED, EXPIRED_MESSAGE]);
+		});
+
+		it('sends nothing more when the upload is cancelled while Continue checks the file', async () => {
+			const context = setup();
+			const { file, signIn } = waitForSignInAfterFirstChunk(context);
+			await context.settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+			signIn();
+			const slice = file.slice.bind(file);
+			let failRead = null;
+			file.slice = (start, end) => {
+				if (start !== 0 || end !== 1) return slice(start, end);
+				const read = new Promise((resolve, reject) => {
+					failRead = () => reject(new DOMException('The file is gone.', 'NotFoundError'));
+				});
+				return { size: 1, arrayBuffer: () => read };
+			};
+
+			context.uploader.continueUpload(0);
+			await vi.waitFor(() => expect(failRead).not.toBeNull());
+			const requestsBefore = context.server.requests.length;
+			context.uploader.cancel(0);
+			failRead();
+			await new Promise((resolve) => setTimeout(resolve, 20));
+
+			expect(context.server.requests.slice(requestsBefore).map((request) => request.method)).toEqual(['DELETE']);
+		});
+
+		it('deletes the stored part when cancelled while the file selected again is read', async () => {
+			const context = await waitForFileAfterSignIn();
+			const again = makeFile();
+			const slice = again.slice.bind(again);
+			let reading = false;
+			again.slice = (start, end) => {
+				if (start !== 0 || end !== 1) return slice(start, end);
+				reading = true;
+				return { size: 1, arrayBuffer: () => new Promise(() => {}) };
+			};
+
+			expect(context.uploader.selectFileAgain(0, again)).toBe(true);
+			await vi.waitFor(() => expect(reading).toBe(true));
+			context.uploader.cancel(0);
+
+			await vi.waitFor(() => expect(context.server.requests.at(-1)?.method).toBe('DELETE'));
+			expect(context.storedText()).toEqual([]);
+		});
+
+		it('keeps the name the upload started with when a renamed copy is selected again', async () => {
+			const context = setup();
+			context.fetchImpl.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) });
+			const file = makeFile();
+			context.uploader.addFiles([file]);
+			await context.settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+			loseAccess(file);
+			context.statuses.length = 0;
+			context.uploader.continueUpload(0);
+			await context.settled(UPLOAD_STATUS.FILE_NEEDED);
+			// Nothing to finish on the server, and nothing to send: no upload is created.
+			expect(context.server.requests).toEqual([]);
+
+			expect(context.uploader.selectFileAgain(0, makeFile(CONTENT, 'renamed.mp4'))).toBe(true);
+			await context.settled(UPLOAD_STATUS.COMPLETE);
+
+			const names = context.fetchImpl.mock.calls.map(([url]) =>
+				new URL(url, 'http://localhost').searchParams.get('filename')
+			);
+			expect(names).toEqual(['clip.mp4', 'clip.mp4', 'clip.mp4']);
+			const create = context.server.requests.find((request) => request.method === 'POST');
+			expect(create.headers['Upload-Metadata']).toContain(`filename ${btoa('clip.mp4')}`);
 		});
 	});
 
@@ -1081,6 +1224,24 @@ describe('createTusUploader', () => {
 			expect(second.server.requests.map((request) => request.method)).toEqual(['HEAD']);
 			expect(second.events.at(-1)).toEqual(['complete', 0, { media_url: MEDIA_URL }]);
 			expect(second.server.uploads.size).toBe(1);
+		});
+
+		it('finishes the remembered upload when Continue repeats the lookup for a file that cannot be read', async () => {
+			const first = await uploadWithLostFinalResponse();
+			const second = reloadedPage(first);
+			second.fetchImpl.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) });
+			const file = makeFile();
+			second.uploader.addFiles([file]);
+			await second.settled(UPLOAD_STATUS.AWAITING_SIGN_IN);
+			loseAccess(file);
+
+			second.statuses.length = 0;
+			expect(second.uploader.continueUpload(0)).toBe(true);
+			await vi.waitFor(() => expect(second.statuses.at(-1)?.[1]).not.toBe(UPLOAD_STATUS.UPLOADING));
+
+			expect(second.statuses.at(-1)[1]).toBe(UPLOAD_STATUS.COMPLETE);
+			expect(second.server.requests.map((request) => request.method)).toEqual(['HEAD']);
+			expect(second.events.at(-1)).toEqual(['complete', 0, { media_url: MEDIA_URL }]);
 		});
 
 		it('uploads a renamed copy as a new file instead of taking the first upload', async () => {
