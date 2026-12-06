@@ -13,6 +13,7 @@ from cms.error_tracking import capture_unexpected_exception
 from cms.http_telemetry import upload_reference
 from cms.permissions import is_trusted_uploader, user_allowed_to_upload
 from files.helpers import cleanup_temp_upload_files, rm_file
+from files.media_operations import prepare_new_media
 from files.models import Media
 
 logger = logging.getLogger(__name__)
@@ -71,12 +72,8 @@ def create_media_from_upload(request, assembly, *, is_draft, upload_ref=None):
     media_file = os.path.join(settings.MEDIA_ROOT, assembly.real_path)
     with open(media_file, "rb") as f:
         myfile = File(f)
-        new = Media(
-            media_file=myfile,
-            user=request.user,
-            is_draft=is_draft,
-            is_reviewed=is_trusted_uploader(request.user),
-        )
+        new = Media(media_file=myfile, user=request.user, is_draft=is_draft)
+        prepare_new_media(new, reviewed=is_trusted_uploader(request.user))
         # Every upload stays private until its details are saved: the details
         # form or bulk submit sets the chosen state, and an upload whose form
         # is never saved waits for orphan cleanup unseen. Inserting it private

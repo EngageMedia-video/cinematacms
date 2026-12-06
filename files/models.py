@@ -570,6 +570,17 @@ class Media(models.Model):
         ),
     )
     encoding_status = models.CharField(max_length=20, choices=MEDIA_ENCODING_STATUS, default="pending", db_index=True)
+    # Published: the first time the media became Listed. files/media_operations.py sets both once.
+    published_at = models.DateTimeField(null=True, blank=True, editable=False)
+    published_by = models.ForeignKey(
+        "users.User",
+        null=True,
+        blank=True,
+        editable=False,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The Actor whose change published the media. Blank for the system or a backfilled record.",
+    )
     featured = models.BooleanField(
         default=False,
         db_index=True,
@@ -724,18 +735,23 @@ class Media(models.Model):
     # is a CharField with its own version (hls_version), so it is not listed.
     FILE_FIELDS = frozenset({"media_file", "thumbnail", "poster", "uploaded_thumbnail", "uploaded_poster", "sprites"})
 
-    def _columns_except_report_count(self):
-        """Name the loaded columns a full save writes, leaving out reported_times.
+    # Columns that only one writer changes: recount_reported_times() for the count,
+    # files/media_operations.py for the Published record.
+    _SINGLE_WRITER_COLUMNS = frozenset({"reported_times", "published_at", "published_by"})
 
-        recount_reported_times() is the only writer of the count. A full save from an
-        instance loaded before a Report arrived would write the old count back. Deferred
-        columns stay out, as in Django's own deferred save.
+    def _columns_for_full_save(self):
+        """Name the loaded columns a full save writes, leaving out the single-writer columns.
+
+        A full save from an instance loaded before that writer ran would write the old
+        value back: an old report count, or an empty Published record that would let
+        Published be recorded twice. Deferred columns stay out, as in Django's own
+        deferred save.
         """
         deferred = self.get_deferred_fields()
         return frozenset(
             field.name
             for field in self._meta.concrete_fields
-            if not field.primary_key and field.attname not in deferred and field.name != "reported_times"
+            if not field.primary_key and field.attname not in deferred and field.name not in self._SINGLE_WRITER_COLUMNS
         )
 
     def _updates_stored_row(self, force_insert):
@@ -897,7 +913,9 @@ class Media(models.Model):
         else:
             # A caller may insert a new row in a stricter state, as uploads do, so it
             # is never stored in the role default first. Others get the default.
-            self.state = initial_state or helpers.get_default_state(user=self.user)
+            from .media_operations import prepare_new_media
+
+            prepare_new_media(self, visibility=initial_state or helpers.get_default_state(user=self.user))
             self.license = License.objects.filter(id=10).first()
         # Defense-in-depth: hash plaintext passwords that bypassed set_password()
         if self.password:
@@ -930,10 +948,13 @@ class Media(models.Model):
                 update_fields = frozenset(update_fields) | {"edit_date"}
             written_fields = update_fields
         elif self._updates_stored_row(force_insert):
-            written_fields = self._columns_except_report_count()
+            written_fields = self._columns_for_full_save()
         else:
-            # A new row has no Reports yet, even when copied from a loaded media.
+            # A new row has no Reports and has never been Published, even when
+            # copied from a loaded media.
             self.reported_times = 0
+            self.published_at = None
+            self.published_by = None
             written_fields = None
         django_save_options = {
             "force_insert": force_insert,
@@ -973,17 +994,6 @@ class Media(models.Model):
         else:
             super(Media, self).save(**django_save_options)
         self._remove_replaced_files(replaced_thumbnail_files)
-        # Notify user when video is published (state changed to public)
-        if (
-            self.pk
-            and persists("state")
-            and self.__original_state
-            and self.__original_state != "public"
-            and self.state == "public"
-        ):
-            from .methods import notify_users
-
-            notify_users(friendly_token=self.friendly_token, action="media_published")
         # Invalidate permission cache if state or password changed
         state_changed = persists("state") and self.state != self.__original_state
         password_changed = persists("password") and self.password != self.__original_password
@@ -1181,8 +1191,9 @@ class Media(models.Model):
         if not is_media_allowed_type(self):
             helpers.rm_file(self.media_file.path)
             if self.state == "public":
-                self.state = "unlisted"
-                self.save(update_fields=["state"])
+                from .media_operations import change_visibility
+
+                change_visibility(self, "unlisted", None)
             return False
         if self.media_type == "video":
             try:
@@ -1211,13 +1222,16 @@ class Media(models.Model):
                 self.media_type = "audio"
             else:
                 self.media_type = "video"
+        # Inspection settles the encoding status of a file that needs no encode
+        # (image, PDF, audio) or cannot be read. A video keeps its status.
+        encoding_status = None
         if self.media_type in ["image", "pdf"]:
-            self.encoding_status = "success"
+            encoding_status = "success"
         else:
             ret = helpers.media_file_info(self.media_file.path)
             if ret.get("fail"):
                 self.media_type = ""
-                self.encoding_status = "fail"
+                encoding_status = "fail"
             elif ret.get("is_video") or ret.get("is_audio"):
                 try:
                     self.media_info = json.dumps(ret)
@@ -1227,7 +1241,7 @@ class Media(models.Model):
                 self.size = helpers.show_file_size(ret.get("file_size"))
             else:
                 self.media_type = ""
-                self.encoding_status = "fail"
+                encoding_status = "fail"
             if ret.get("is_video"):
                 self.media_type = "video"
                 self.duration = int(round(float(ret.get("video_duration", 0))))
@@ -1235,19 +1249,23 @@ class Media(models.Model):
             elif ret.get("is_audio"):
                 self.media_type = "audio"
                 self.duration = int(float(ret.get("audio_info", {}).get("duration", 0)))
-                self.encoding_status = "success"
+                encoding_status = "success"
         if save:
-            self.save(
-                update_fields=[
-                    "media_type",
-                    "duration",
-                    "media_info",
-                    "video_height",
-                    "size",
-                    "md5sum",
-                    "encoding_status",
-                ]
-            )
+            from .media_operations import set_encoding_status
+
+            with transaction.atomic(using=self._state.db):
+                self.save(
+                    update_fields=[
+                        "media_type",
+                        "duration",
+                        "media_info",
+                        "video_height",
+                        "size",
+                        "md5sum",
+                    ]
+                )
+                if encoding_status is not None:
+                    set_encoding_status(self, encoding_status)
         return True
 
     def set_thumbnail(self, force=False, save=True):
@@ -1439,7 +1457,8 @@ class Media(models.Model):
     def post_encode_actions(self, encoding=None, action=None):
         # perform things after encode has run
         # (whether it has failed or succeeded)
-        self.set_encoding_status()
+        from .media_operations import set_encoding_status
+
         # set a preview url
         if encoding:
             if self.media_type == "video" and encoding.profile.extension == "gif":
@@ -1448,8 +1467,8 @@ class Media(models.Model):
                 else:
                     # Use .name to store relative path from MEDIA_ROOT
                     self.preview_file_path = encoding.media_file.name
-                self.save(update_fields=["encoding_status", "preview_file_path"])
-        self.save(update_fields=["encoding_status"])
+                self.save(update_fields=["preview_file_path"])
+        set_encoding_status(self, self.encoding_status_from_encodings())
         if encoding and encoding.status == "success" and encoding.profile.codec == "h264" and action == "add":
             from . import tasks
 
@@ -1457,8 +1476,8 @@ class Media(models.Model):
             tasks.create_hls.delay(self.friendly_token)
         return True
 
-    def set_encoding_status(self):
-        # set status. set success if at least 1mp4 exist
+    def encoding_status_from_encodings(self):
+        # success if at least 1mp4 exist
         # disregard a few encode profiles as preview
         mp4_statuses = {encoding.status for encoding in self.encodings.filter(profile__extension="mp4", chunk=False)}
         if not mp4_statuses:
@@ -1470,8 +1489,7 @@ class Media(models.Model):
             encoding_status = "running"
         else:
             encoding_status = "fail"
-        self.encoding_status = encoding_status
-        return True
+        return encoding_status
 
     @property
     def encodings_info(self, full=False):
@@ -2527,9 +2545,10 @@ class Comment(MPTTModel):
         super(Comment, self).save(*args, **kwargs)
         if settings.UNLISTED_WORKFLOW_MAKE_PUBLIC_UPON_COMMENTARY_ADD:
             if self.media.state == "unlisted":
-                self.media.state = "public"
-                self.media.save(update_fields=["state"])
-                # Cache invalidation will be handled by Media.save() method
+                from .media_operations import change_visibility
+
+                # A rule of the site, not the commenter's choice, so the system made it.
+                change_visibility(self.media, "public", None)
 
     def get_absolute_url(self):
         return reverse("get_media") + f"?m={self.media.friendly_token}"
@@ -3450,9 +3469,9 @@ def comment_delete(sender, instance, **kwargs):
     if instance.media.state == "public":
         if settings.UNLISTED_WORKFLOW_MAKE_PRIVATE_UPON_COMMENTARY_DELETE:
             if instance.media.comments.exclude(uid=instance.uid).count() == 0:
-                instance.media.state = "unlisted"
-                instance.media.save(update_fields=["state"])
-                # Cache invalidation will be handled by Media.save() method
+                from .media_operations import change_visibility
+
+                change_visibility(instance.media, "unlisted", None)
 
 
 def delete_composite_thumbnail(friendly_token):
@@ -3563,9 +3582,8 @@ def invalidate_playlist_composites_on_state_change(sender, instance, created, up
 def invalidate_playlists_after_state_change(original_states, new_state):
     """Invalidate cached playlists that contain media whose state changed.
 
-    `original_states` maps a Media pk to its state before the change. Paths
-    that bypass `post_save`, such as a bulk `QuerySet.update()`, call this
-    directly. See `invalidate_playlist_composites_on_state_change`.
+    `original_states` maps a Media pk to its state before the change. See
+    `invalidate_playlist_composites_on_state_change`.
     """
     changed = {pk for pk, state in original_states.items() if state != new_state}
     if not changed:

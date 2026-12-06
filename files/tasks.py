@@ -45,6 +45,7 @@ from .helpers import (
     rm_file,
     run_command,
 )
+from .media_operations import change_visibility
 from .methods import notify_users, pre_save_action
 from .metrics import observe_media_pipeline, record_domain_outcome, record_stale_encoding
 from .models import (
@@ -1290,8 +1291,7 @@ def save_user_action(user_or_session, friendly_token=None, action="watch", extra
         # Need to refresh to check the threshold
         media.refresh_from_db()
         if media.reported_times >= settings.REPORTED_TIMES_THRESHOLD:
-            media.state = "private"
-            media.save(update_fields=["state"])
+            change_visibility(media, "private", None)
 
         if _claim_report_notification(user, session_key, media):
             notify_users(
@@ -2041,7 +2041,9 @@ def _apply_visibility_schedules_inner():
                 if media.state == expected and not settled:
                     continue
 
-                update_fields = []
+                # Keep Media.save() from interpreting this state-only transition as a
+                # thumbnail-time edit and dispatching encoding work.
+                media._Media__original_thumbnail_time = media.thumbnail_time
                 if media.state != expected:
                     logger.info(
                         "Applying visibility schedule for media %s: %s -> %s",
@@ -2049,11 +2051,8 @@ def _apply_visibility_schedules_inner():
                         media.state,
                         expected,
                     )
-                    media.state = expected
-                    update_fields.append("state")
-                # Keep Media.save() from interpreting this state-only transition as a
-                # thumbnail-time edit and dispatching encoding work.
-                media._Media__original_thumbnail_time = media.thumbnail_time
+                    # A move to public sends the "published" email.
+                    change_visibility(media, expected, None)
 
                 if settled:
                     window_ended = (media.friendly_token, media.visibility_expires_at, expected)
@@ -2061,15 +2060,14 @@ def _apply_visibility_schedules_inner():
                     media.visibility_expires_at = None
                     media.visibility_after_expiry = None
                     media.visibility_window_state = None
-                    update_fields += [
-                        "visibility_start_date",
-                        "visibility_expires_at",
-                        "visibility_after_expiry",
-                        "visibility_window_state",
-                    ]
-
-                # A move to public sends the "published" email from Media.save().
-                media.save(update_fields=update_fields)
+                    media.save(
+                        update_fields=[
+                            "visibility_start_date",
+                            "visibility_expires_at",
+                            "visibility_after_expiry",
+                            "visibility_window_state",
+                        ]
+                    )
 
             transition_count += 1
             if window_ended:
