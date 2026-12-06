@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { UploadMediaItem } from './UploadMediaItem';
@@ -30,6 +30,52 @@ describe('UploadMediaItem', () => {
 		expect(screen.getByText('100% (12 MB)')).toHaveClass('text-text-muted');
 		expect(screen.getByRole('button', { name: 'Reupload' })).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+	});
+
+	it('links to the sign-in page in a new tab while an upload waits for a sign-in', () => {
+		const { rerender } = render(
+			<UploadMediaItem
+				status="paused"
+				statusText="Your session ended. Sign in again in another tab, then continue this upload."
+				signInHref="/accounts/login/"
+				title="Road home.mp4"
+			/>
+		);
+
+		const link = screen.getByRole('link', { name: 'Sign in (opens in a new tab)' });
+		expect(link).toHaveAttribute('href', '/accounts/login/');
+		expect(link).toHaveAttribute('target', '_blank');
+		expect(screen.getByRole('button', { name: 'Continue' })).toBeInTheDocument();
+
+		rerender(<UploadMediaItem status="paused" title="Road home.mp4" />);
+
+		expect(screen.queryByRole('link')).not.toBeInTheDocument();
+	});
+
+	it('asks for the file again and passes the selected file on', async () => {
+		const user = userEvent.setup();
+		const onSelectFile = vi.fn();
+		const openPicker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+		const { container } = render(
+			<UploadMediaItem
+				status="file-needed"
+				statusText="The browser can no longer read this file. Select it again to continue the upload."
+				title="Road home.mp4"
+				onSelectFile={onSelectFile}
+			/>
+		);
+
+		await user.click(screen.getByRole('button', { name: 'Select file' }));
+		const file = new File(['video'], 'Road home.mp4', { type: 'video/mp4' });
+		fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [file] } });
+
+		expect(openPicker).toHaveBeenCalledTimes(1);
+		expect(onSelectFile).toHaveBeenCalledWith(file);
+		expect(
+			screen.getByText('The browser can no longer read this file. Select it again to continue the upload.')
+		).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+		openPicker.mockRestore();
 	});
 
 	it('renders failed state with retry and delete actions', () => {

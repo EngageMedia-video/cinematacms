@@ -1,6 +1,7 @@
 """HTTP endpoints of the tus 1.0.0 upload protocol; see ``uploader.tus``."""
 
 import os
+from urllib.parse import unquote
 
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse, JsonResponse
@@ -40,20 +41,35 @@ def _drain(request):
         pass
 
 
+def _finish(request, response):
+    if request.method == "PATCH" and response.status_code >= 400:
+        _drain(request)
+    response["Tus-Resumable"] = tus.VERSION
+    return response
+
+
 class TusView(UploadTargetMixin, generic.View):
     """Applies the rules every tus request shares: sign-in, protocol version, and response headers."""
 
+    @classmethod
+    def csrf_failure(cls, request):
+        """Answers a request that CsrfViewMiddleware refused; see ``cms.authentication_telemetry.csrf_failure``."""
+        if request.user.is_anonymous:
+            # Signing in again issues a new CSRF token, so a signed-out request asks for that first.
+            return _finish(request, _error(401, tus.SIGN_IN_MESSAGE))
+        # JSON, unlike Django's page, so the browser shows why, and not as a permission denial.
+        return _finish(request, _error(403, tus.CSRF_MESSAGE))
+
     def dispatch(self, request, *args, **kwargs):
-        response = self._respond(request, *args, **kwargs)
-        if request.method == "PATCH" and response.status_code >= 400:
-            _drain(request)
-        response["Tus-Resumable"] = tus.VERSION
-        return response
+        return _finish(request, self._respond(request, *args, **kwargs))
 
     def _respond(self, request, *args, **kwargs):
         if request.user.is_anonymous:
             # 401, unlike the 403 of a permission denial, tells the browser that signing in again helps.
             return _error(401, tus.SIGN_IN_MESSAGE)
+        page_account = request.headers.get(tus.ACCOUNT_HEADER)
+        if page_account and unquote(page_account) != request.user.get_username():
+            return _error(401, tus.OTHER_ACCOUNT_MESSAGE, {tus.SIGN_IN_HEADER: tus.SIGN_IN_OTHER_ACCOUNT})
         if request.method in TUS_METHODS and request.headers.get("Tus-Resumable") != tus.VERSION:
             response = _error(412, "Unsupported tus version.")
             response["Tus-Version"] = tus.VERSION
