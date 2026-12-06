@@ -45,7 +45,9 @@ the handler, instead of during the request.
 
 For `comment.posted`, each person gets at most one notification. The handler
 tries `mention`, then `reply`, then `comment`, and stops at the first type that
-applies to the person and that they have not turned off.
+applies to the person and that they have not turned off. A person who already
+has a notification for the comment, of any type, is skipped, so a retry after
+they changed a preference does not add a second one.
 
 ## Rules
 

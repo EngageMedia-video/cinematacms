@@ -6,6 +6,7 @@ Each handler finds its subject, returns quietly when the subject is gone, and ca
 
 from events.registry import handles
 
+from .models import Notification
 from .services import Outcome, notify
 
 
@@ -47,16 +48,25 @@ def notify_comment_posted(event):
     if comment is None:
         return
     actor = event.actor
-    for recipient, types in comment_recipients(
+    source_key = f"comment:{comment.pk}"
+    recipients = comment_recipients(
         actor=actor,
         owner=comment.media.user,
         parent_author=comment.parent.user if comment.parent else None,
         mentioned=resolve_mentioned_users(comment.text, exclude=actor),
-    ):
+    )
+    # The duplicate check in notify() is per type. A retry after the Recipient changed a preference would pick
+    # another type for the same comment, so anyone already notified about this comment, by any type, is skipped.
+    notified = set(
+        Notification.objects.filter(
+            source_key=source_key, recipient_id__in=[recipient.pk for recipient, _ in recipients]
+        ).values_list("recipient_id", flat=True)
+    )
+    for recipient, types in recipients:
+        if recipient.pk in notified:
+            continue
         for notification_type in types:
-            result = notify(
-                notification_type, recipient, actor=actor, target=comment, source_key=f"comment:{comment.pk}"
-            )
+            result = notify(notification_type, recipient, actor=actor, target=comment, source_key=source_key)
             if result.outcome != Outcome.OFF:
                 break
 

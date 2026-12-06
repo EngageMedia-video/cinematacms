@@ -116,6 +116,28 @@ class CommentPostedTest(TestCase):
         self.assertEqual(send_email.call_count, emails)
         self.assertEqual(Notification.objects.filter(recipient=mentioned).count(), 1)
 
+    def test_a_replay_after_the_recipient_changed_a_preference_notifies_once(self, _):
+        cases = [
+            ("mentions turned off", {}, {"mention": []}, "mention"),
+            ("mentions turned back on", {"mention": []}, {}, "reply"),
+        ]
+        for name, before, after, expected in cases:
+            with self.subTest(name):
+                Notification.objects.all().delete()
+                DomainEvent.objects.all().delete()
+                NotificationPreference.objects.update_or_create(user=self.owner, defaults={"channels_by_type": before})
+                own_comment = Comment.objects.create(user=self.owner, media=self.media, text="thanks for watching")
+                run_on_commit(self, self.client)
+                self._post(f"@{self.owner.username} replying to you", parent=own_comment)
+                NotificationPreference.objects.filter(user=self.owner).update(channels_by_type=after)
+
+                notify_comment_posted(DomainEvent.objects.get())
+
+                self.assertEqual(
+                    list(Notification.objects.filter(recipient=self.owner).values_list("notification_type", flat=True)),
+                    [expected],
+                )
+
     def test_a_user_mentioned_in_a_reply_on_their_own_media_gets_one_mention(self, _):
         own_comment = Comment.objects.create(user=self.owner, media=self.media, text="thanks for watching")
         run_on_commit(self, self.client)
