@@ -31,7 +31,7 @@ export function useReplacementUploadState() {
 		setStatus(EMPTY_REPLACEMENT_UPLOAD_STATE);
 	}
 
-	const uploadBusy = ['uploading', 'paused'].includes(status.phase);
+	const uploadBusy = ['uploading', 'paused', 'file-needed'].includes(status.phase);
 
 	return {
 		status,

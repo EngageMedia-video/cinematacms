@@ -29,7 +29,7 @@ const meta = {
 	argTypes: {
 		status: {
 			control: 'radio',
-			options: ['uploading', 'paused', 'complete', 'failed'],
+			options: ['uploading', 'paused', 'file-needed', 'complete', 'failed'],
 			description: 'Visual upload state for the file row.',
 		},
 		progress: {
@@ -82,6 +82,38 @@ export const Paused = {
 	},
 };
 
+export const AwaitingSignIn = {
+	args: {
+		status: 'paused',
+		progress: 42,
+		statusText: 'Your session ended. Sign in again in another tab, then continue this upload.',
+		signInHref: '/accounts/login/',
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+
+		await expect(canvas.getByRole('link', { name: 'Sign in (opens in a new tab)' })).toHaveAttribute(
+			'target',
+			'_blank'
+		);
+		await expect(canvas.getByRole('button', { name: 'Continue' })).toBeVisible();
+	},
+};
+
+export const FileNeeded = {
+	args: {
+		status: 'file-needed',
+		progress: 42,
+		statusText: 'The browser can no longer read this file. Select it again to continue the upload.',
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+
+		await expect(canvas.getByRole('button', { name: 'Select file' })).toBeVisible();
+		await expect(canvas.getByRole('button', { name: 'Cancel' })).toBeVisible();
+	},
+};
+
 export const Complete = {
 	args: {
 		status: 'complete',
@@ -118,6 +150,7 @@ export const Gallery = {
 		<div className="grid w-full max-w-[720px] gap-4 bg-bg-page p-6">
 			<UploadMediaItem {...baseArgs} status="uploading" progress={36} />
 			<UploadMediaItem {...baseArgs} status="paused" progress={58} />
+			<UploadMediaItem {...baseArgs} status="file-needed" progress={58} />
 			<UploadMediaItem {...baseArgs} status="complete" progress={100} thumbnailSrc={sampleThumbnail} />
 			<UploadMediaItem {...baseArgs} status="failed" progress={18} />
 		</div>
