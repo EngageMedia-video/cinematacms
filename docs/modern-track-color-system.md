@@ -554,7 +554,7 @@ the primary Button in both themes. Do not introduce a second alias for it.
 | NotificationDialog.jsx | `bg-bg-surface`, `text-text-strong`, `text-text-link` | Popup chrome and actions |
 | NotificationItem.jsx | `bg-bg-surface`, `bg-bg-surface-highlight`, `text-text`, `text-text-muted` | Row read/unread state and copy |
 | NotificationPage.jsx | `bg-bg-surface`, `bg-bg-surface-muted`, `text-text-link` | Tabs and mark-all action |
-| NotificationPreferencesForm.jsx | `text-text-strong`, `text-text-subtle`, `bg-border-subtle` | Preference panel text and section dividers |
+| NotificationPreferencesForm.jsx | `text-text-strong`, `text-text-subtle`, `text-text-muted`, `border-border-subtle`, `bg-bg-surface` | Preference grid text, row dividers and the sticky type column |
 | notificationBadge.js | `bg-bg-badge-*` | Fixed action-type avatar badge emblems |
 
 ### comments
@@ -604,7 +604,7 @@ the primary Button in both themes. Do not introduce a second alias for it.
 
 | File | Color class / token | Element |
 |------|---------------------|---------|
-| NotificationPreferencesForm.jsx | `backgroundColor: 'var(--btn-primary-bg-color)'` (inline) | Button (legacy var) |
+| NotificationPreferencesForm.jsx | `bg-bg-primary`, `text-text-on-primary`, `text-text-success`, `text-text-danger` | Save button and save status |
 
 ### account / mfa (auth pages — Django templates + Tailwind)
 

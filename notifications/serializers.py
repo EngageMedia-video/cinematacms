@@ -1,9 +1,9 @@
-from django.db import models
 from rest_framework import serializers
 from rest_framework.pagination import PageNumberPagination
 
 from .models import Notification
-from .registry import EMAIL, IN_APP
+from .preferences import settings_categories
+from .registry import DELIVERY_CHANNEL_LABELS, DELIVERY_CHANNELS, IN_APP, get_spec
 
 
 class NotificationActorSerializer(serializers.Serializer):
@@ -51,57 +51,60 @@ class NotificationPagination(PageNumberPagination):
     max_page_size = 100
 
 
-class NotificationChannel(models.TextChoices):
-    """The v1 preferences API's value for one type. Part 4 (#1150) replaces it with a list of channels."""
+class ChannelsByTypeSerializer(serializers.Serializer):
+    """A change to some types' Delivery channels: ``{"channels_by_type": {"like": [], "comment": ["in_app"]}}``.
 
-    IN_APP = "in_app", "In-App Only"
-    EMAIL = "email", "In-App + Email"
-    NONE = "none", "Disabled"
+    Types left out keep their current choice.
+    """
+
+    channels_by_type = serializers.DictField(
+        child=serializers.ListField(child=serializers.ChoiceField(choices=DELIVERY_CHANNELS)),
+        allow_empty=False,
+    )
+
+    def validate_channels_by_type(self, value):
+        errors = {}
+        cleaned = {}
+        for key, channels in value.items():
+            try:
+                spec = get_spec(key)
+            except LookupError:
+                errors[key] = "Unknown notification type."
+                continue
+            if len(set(channels)) != len(channels):
+                errors[key] = "Each delivery channel can appear once."
+            elif channels and IN_APP not in channels:
+                errors[key] = "Another delivery channel needs the in-app notification."
+            elif not channels and not spec.user_can_disable:
+                errors[key] = "This notification cannot be turned off."
+            else:
+                cleaned[key] = [channel for channel in DELIVERY_CHANNELS if channel in channels]
+        if errors:
+            raise serializers.ValidationError(errors)
+        return cleaned
 
 
-# v1 field name -> notification type
-V1_PREFERENCE_FIELDS = {
-    "on_comment": "comment",
-    "on_reply": "reply",
-    "on_like": "like",
-    "on_follow": "follow",
-    "on_mention": "mention",
-    "on_new_media_from_following": "new_media",
-    "on_added_to_playlist": "added_to_playlist",
-}
+def preferences_page(preferences) -> dict:
+    """The settings page: the Delivery channels, then each type by category with the user's choice."""
 
-_V1_TO_CHANNELS = {
-    NotificationChannel.NONE: [],
-    NotificationChannel.IN_APP: [IN_APP],
-    NotificationChannel.EMAIL: [IN_APP, EMAIL],
-}
-
-
-def v1_channel(channels) -> str:
-    if not channels:
-        return NotificationChannel.NONE
-    return NotificationChannel.EMAIL if EMAIL in channels else NotificationChannel.IN_APP
-
-
-class NotificationPreferenceSerializer(serializers.Serializer):
-    """The v1 shape, one field per type, read from and written to ``channels_by_type``."""
-
-    on_comment = serializers.ChoiceField(choices=NotificationChannel.choices)
-    on_reply = serializers.ChoiceField(choices=NotificationChannel.choices)
-    on_like = serializers.ChoiceField(choices=NotificationChannel.choices)
-    on_follow = serializers.ChoiceField(choices=NotificationChannel.choices)
-    on_mention = serializers.ChoiceField(choices=NotificationChannel.choices)
-    on_new_media_from_following = serializers.ChoiceField(choices=NotificationChannel.choices)
-    on_added_to_playlist = serializers.ChoiceField(choices=NotificationChannel.choices)
-
-    def to_representation(self, instance):
-        return {
-            field: v1_channel(instance.channels_for(notification_type))
-            for field, notification_type in V1_PREFERENCE_FIELDS.items()
-        }
-
-    def update(self, instance, validated_data):
-        for field, value in validated_data.items():
-            instance.set_channels(V1_PREFERENCE_FIELDS[field], _V1_TO_CHANNELS[value])
-        instance.save(update_fields=["channels_by_type", "updated_at"])
-        return instance
+    return {
+        "delivery_channels": [
+            {"key": channel, "label": DELIVERY_CHANNEL_LABELS[channel]} for channel in DELIVERY_CHANNELS
+        ],
+        "categories": [
+            {
+                "key": category.key,
+                "label": category.label,
+                "types": [
+                    {
+                        "key": spec.key,
+                        "label": spec.label,
+                        "user_can_disable": spec.user_can_disable,
+                        "channels": list(preferences.channels_for(spec.key)),
+                    }
+                    for spec in specs
+                ],
+            }
+            for category, specs in settings_categories()
+        ],
+    }

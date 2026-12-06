@@ -15,6 +15,8 @@ IN_APP = "in_app"
 EMAIL = "email"
 # Push is the third Delivery channel and ships in a follow-up issue (#1151).
 DELIVERY_CHANNELS = (IN_APP, EMAIL)
+# The settings page names each Delivery channel with these labels, in DELIVERY_CHANNELS order.
+DELIVERY_CHANNEL_LABELS = {IN_APP: "App", EMAIL: "Email"}
 
 THROTTLE_WINDOW = timedelta(minutes=5)
 TYPE_KEY_MAX_LENGTH = 20  # Notification.notification_type
@@ -29,6 +31,14 @@ class Rendered:
     metadata: dict = field(default_factory=dict)
     email_subject: str = ""
     email_body: str = ""
+
+
+@dataclass(frozen=True)
+class NotificationCategory:
+    """A settings page group. Categories appear in the order they are defined."""
+
+    key: str
+    label: str
 
 
 @dataclass(frozen=True)
@@ -59,7 +69,15 @@ class NotificationSpec:
         return tuple(channel for channel in DELIVERY_CHANNELS if channel in chosen)
 
 
+_categories: dict[str, NotificationCategory] = {}
 _specs: dict[str, NotificationSpec] = {}
+
+
+def define_category(category: NotificationCategory) -> NotificationCategory:
+    if category.key in _categories:
+        raise ImproperlyConfigured(f"Notification category {category.key!r} is already defined")
+    _categories[category.key] = category
+    return category
 
 
 def define(spec: NotificationSpec) -> NotificationSpec:
@@ -67,6 +85,8 @@ def define(spec: NotificationSpec) -> NotificationSpec:
         raise ImproperlyConfigured(f"Notification type {spec.key!r} is already defined")
     if len(spec.key) > TYPE_KEY_MAX_LENGTH:
         raise ImproperlyConfigured(f"Notification type {spec.key!r} is longer than {TYPE_KEY_MAX_LENGTH} characters")
+    if spec.category not in _categories:
+        raise ImproperlyConfigured(f"Notification type {spec.key!r} names unknown category {spec.category!r}")
     unknown = set(spec.default_channels) - set(DELIVERY_CHANNELS)
     if unknown:
         raise ImproperlyConfigured(f"Notification type {spec.key!r} names unknown channels {sorted(unknown)}")
@@ -87,3 +107,7 @@ def get_spec(key: str) -> NotificationSpec:
 
 def all_specs() -> list[NotificationSpec]:
     return list(_specs.values())
+
+
+def all_categories() -> list[NotificationCategory]:
+    return list(_categories.values())

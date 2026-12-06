@@ -4,47 +4,52 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NotificationPreferencesForm } from './NotificationPreferencesForm';
 
-const hookMocks = vi.hoisted(() => {
-	const defaultPreferences = {
-		on_comment: 'email',
-		on_like: 'in_app',
-		on_added_to_playlist: 'in_app',
-		on_follow: 'email',
-		on_mention: 'email',
-		on_new_media_from_following: 'email',
-		on_reply: 'email',
-	};
+// The preferences API's answer for a member who has saved nothing, trimmed to three categories.
+const PAGE = {
+	delivery_channels: [
+		{ key: 'in_app', label: 'App' },
+		{ key: 'email', label: 'Email' },
+	],
+	categories: [
+		{
+			key: 'comments',
+			label: 'Comments',
+			types: [
+				{
+					key: 'comment',
+					label: 'New comment on your media',
+					user_can_disable: true,
+					channels: ['in_app', 'email'],
+				},
+				{ key: 'mention', label: 'You were mentioned in a comment', user_can_disable: true, channels: [] },
+			],
+		},
+		{
+			key: 'activity',
+			label: 'Activity',
+			types: [{ key: 'like', label: 'Someone liked your media', user_can_disable: true, channels: ['in_app'] }],
+		},
+		{
+			key: 'staff',
+			label: 'Staff',
+			types: [
+				{
+					key: 'media_reported',
+					label: 'Media was reported',
+					user_can_disable: false,
+					channels: ['in_app', 'email'],
+				},
+			],
+		},
+	],
+};
 
-	return {
-		defaultPreferences,
-		mutate: vi.fn(),
-		reset: vi.fn(),
-		queryState: {
-			data: defaultPreferences,
-			isLoading: false,
-			isError: false,
-			error: null,
-		},
-		mutationState: {
-			isPending: false,
-			isSuccess: false,
-			isError: false,
-			error: null,
-		},
-		resetMocks() {
-			this.mutate.mockReset();
-			this.reset.mockReset();
-			this.queryState.data = { ...defaultPreferences };
-			this.queryState.isLoading = false;
-			this.queryState.isError = false;
-			this.queryState.error = null;
-			this.mutationState.isPending = false;
-			this.mutationState.isSuccess = false;
-			this.mutationState.isError = false;
-			this.mutationState.error = null;
-		},
-	};
-});
+const hookMocks = vi.hoisted(() => ({
+	mutate: vi.fn(),
+	reset: vi.fn(),
+	queryState: {},
+	mutationState: {},
+}));
 
 vi.mock('../hooks/useNotificationPreferences', () => ({
 	useNotificationPreferences: () => hookMocks.queryState,
@@ -58,160 +63,161 @@ vi.mock('../hooks/useUpdateNotificationPreferences', () => ({
 	}),
 }));
 
+function box(channel, type) {
+	return screen.getByRole('checkbox', { name: `${channel} for ${type}` });
+}
+
 function renderForm() {
 	return render(<NotificationPreferencesForm />);
 }
 
-function channelGroup(label) {
-	return screen.getByRole('group', { name: `${label} notification channel` });
-}
-
 describe('NotificationPreferencesForm', () => {
 	beforeEach(() => {
-		hookMocks.resetMocks();
+		hookMocks.mutate.mockReset();
+		hookMocks.reset.mockReset();
+		hookMocks.queryState = { data: PAGE, isLoading: false, isError: false, error: null };
+		hookMocks.mutationState = { isPending: false, isSuccess: false, isError: false, error: null };
 	});
 
-	it('lists the working rows under Engagement & Discussions, with Replies last as coming soon', () => {
+	it('lists every type from the API once, under its category, in API order', () => {
 		renderForm();
 
-		const section = within(screen.getByRole('group', { name: 'Engagement & Discussions' }));
-		const rowLabels = [
-			'New comment on your film',
-			'New reactions to your film',
-			'When someone mentions you',
-			'Your film is added to a playlist',
-			'Replies to your comment',
-		].map((label) => section.getByText(label));
-		for (let i = 1; i < rowLabels.length; i += 1) {
-			expect(rowLabels[i - 1].compareDocumentPosition(rowLabels[i])).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-		}
-
-		expect(screen.getAllByText('Coming soon')).toHaveLength(1);
+		const comments = within(screen.getByRole('group', { name: 'Comments' }));
+		const first = comments.getByText('New comment on your media');
+		const second = comments.getByText('You were mentioned in a comment');
+		expect(first.compareDocumentPosition(second)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 		expect(
-			screen.queryByRole('group', { name: 'Replies to your comment notification channel' })
-		).not.toBeInTheDocument();
-	});
-
-	it('explains the App and Email channels and names the emails that are always sent', () => {
-		renderForm();
-
-		expect(screen.getByRole('heading', { level: 2, name: 'Notification Preferences' })).toBeInTheDocument();
-		expect(
-			screen.getByText(
-				'Choose how you hear about activity on your films and in discussions. App shows it in your Cinemata notifications. Email sends it to your inbox as well.'
-			)
+			within(screen.getByRole('group', { name: 'Activity' })).getByText('Someone liked your media')
 		).toBeInTheDocument();
 		expect(
-			screen.getByText(
-				'Some updates are always sent by email, such as when your film is published or its visibility window ends.'
-			)
+			within(screen.getByRole('group', { name: 'Staff' })).getByText('Media was reported')
 		).toBeInTheDocument();
+		expect(screen.getAllByRole('checkbox')).toHaveLength(8);
 	});
 
-	it('removes the sections and rows that have no notification behind them', () => {
+	it('shows a type added to the API with no change to the page', () => {
+		hookMocks.queryState.data = {
+			...PAGE,
+			categories: [
+				...PAGE.categories,
+				{
+					key: 'films',
+					label: 'Your films',
+					types: [
+						{ key: 'subtitles_ready', label: 'Subtitles are ready', user_can_disable: true, channels: [] },
+					],
+				},
+			],
+		};
 		renderForm();
 
-		for (const label of [
-			'Upload & Archive Updates',
-			'Institutional / Access Notifications',
-			'Upload completed',
-			'Upload failed',
-			'Processing completed',
-			'Scheduled visibility change',
-			'New films from filmmakers you follow',
-			'Film accessed by reviewer',
-			'Request for screening or usage',
-			'Film added to a curated collection',
-		]) {
-			expect(screen.queryByText(label)).not.toBeInTheDocument();
-		}
+		expect(
+			within(screen.getByRole('group', { name: 'Your films' })).getByText('Subtitles are ready')
+		).toBeInTheDocument();
+		expect(box('App', 'Subtitles are ready')).not.toBeChecked();
 	});
 
-	it('hides unavailable security and platform announcement groups', () => {
+	it('ticks each delivery channel the API returns', () => {
 		renderForm();
 
-		expect(screen.queryByText('Security & Privacy Alerts')).not.toBeInTheDocument();
-		expect(screen.queryByText('Platform announcements')).not.toBeInTheDocument();
-		expect(screen.queryByText('Account login from new device')).not.toBeInTheDocument();
+		expect(box('App', 'New comment on your media')).toBeChecked();
+		expect(box('Email', 'New comment on your media')).toBeChecked();
+		expect(box('App', 'Someone liked your media')).toBeChecked();
+		expect(box('Email', 'Someone liked your media')).not.toBeChecked();
 	});
 
-	it('only exposes Comments, Likes, Mentions, and Added to playlist as editable rows', () => {
+	it('disables the other delivery channels of a type that is off', () => {
 		renderForm();
 
-		expect(screen.getAllByRole('group', { name: /notification channel/i })).toHaveLength(4);
-		expect(channelGroup('New comment on your film')).toBeInTheDocument();
-		expect(channelGroup('New reactions to your film')).toBeInTheDocument();
-		expect(channelGroup('When someone mentions you')).toBeInTheDocument();
-		expect(channelGroup('Your film is added to a playlist')).toBeInTheDocument();
-		expect(screen.queryByRole('switch')).not.toBeInTheDocument();
-		expect(screen.queryByText('Push notification')).not.toBeInTheDocument();
-		expect(screen.queryByText('Email Notification')).not.toBeInTheDocument();
+		expect(box('App', 'You were mentioned in a comment')).not.toBeChecked();
+		expect(box('Email', 'You were mentioned in a comment')).toBeDisabled();
 	});
 
-	it('uses compact channel labels with full accessible names', () => {
+	it('shows a type that cannot be disabled as always on, with email still the user’s choice', () => {
 		renderForm();
 
-		for (const label of [
-			'New comment on your film',
-			'New reactions to your film',
-			'Your film is added to a playlist',
-		]) {
-			const group = within(channelGroup(label));
-
-			expect(group.getAllByRole('button').map((button) => button.textContent)).toEqual(['Off', 'App', 'Email']);
-			expect(group.getByRole('button', { name: 'In-App' })).toBeInTheDocument();
-			expect(group.getByRole('button', { name: 'In-App + Email' })).toBeInTheDocument();
-		}
+		expect(box('App', 'Media was reported')).toBeChecked();
+		expect(box('App', 'Media was reported')).toBeDisabled();
+		expect(box('Email', 'Media was reported')).toBeEnabled();
+		expect(screen.getByText('App is always on')).toBeInTheDocument();
 	});
 
-	it('does not mutate other editable rows when one row changes', async () => {
+	it('saves only the types that changed, as delivery channel lists', async () => {
 		const user = userEvent.setup();
 		renderForm();
 
-		await user.click(within(channelGroup('New comment on your film')).getByRole('button', { name: 'Off' }));
-
-		expect(within(channelGroup('New comment on your film')).getByRole('button', { name: 'Off' })).toHaveAttribute(
-			'aria-pressed',
-			'true'
-		);
-		expect(
-			within(channelGroup('New reactions to your film')).getByRole('button', { name: 'In-App' })
-		).toHaveAttribute('aria-pressed', 'true');
-		expect(
-			within(channelGroup('Your film is added to a playlist')).getByRole('button', { name: 'In-App' })
-		).toHaveAttribute('aria-pressed', 'true');
-	});
-
-	it('saves only changed editable preference keys', async () => {
-		const user = userEvent.setup();
-		renderForm();
-
-		await user.click(within(channelGroup('New comment on your film')).getByRole('button', { name: 'Off' }));
-		await user.click(
-			within(channelGroup('Your film is added to a playlist')).getByRole('button', {
-				name: 'In-App + Email',
-			})
-		);
+		await user.click(box('App', 'New comment on your media'));
+		await user.click(box('Email', 'Someone liked your media'));
+		await user.click(box('Email', 'Media was reported'));
+		expect(screen.getByRole('status')).toHaveTextContent('3 unsaved changes');
 		await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
 		expect(hookMocks.mutate).toHaveBeenCalledTimes(1);
-		expect(hookMocks.mutate).toHaveBeenCalledWith({
-			on_comment: 'none',
-			on_added_to_playlist: 'email',
+		expect(hookMocks.mutate.mock.calls[0][0]).toEqual({
+			channels_by_type: { comment: [], like: ['in_app', 'email'], media_reported: ['in_app'] },
 		});
 	});
 
-	it('shows the saved mention channel and saves a change to it', async () => {
-		hookMocks.queryState.data = { ...hookMocks.defaultPreferences, on_mention: 'email' };
+	it('turning App back on restores the delivery channels the type had', async () => {
 		const user = userEvent.setup();
 		renderForm();
 
-		const mentions = within(channelGroup('When someone mentions you'));
-		expect(mentions.getByRole('button', { name: 'In-App + Email' })).toHaveAttribute('aria-pressed', 'true');
+		await user.click(box('App', 'New comment on your media'));
+		expect(box('Email', 'New comment on your media')).not.toBeChecked();
+		await user.click(box('App', 'New comment on your media'));
 
-		await user.click(mentions.getByRole('button', { name: 'Off' }));
+		expect(box('Email', 'New comment on your media')).toBeChecked();
+		expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+	});
+
+	it('turning on a type that was off saves it as in-app only', async () => {
+		const user = userEvent.setup();
+		renderForm();
+
+		await user.click(box('App', 'You were mentioned in a comment'));
 		await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
-		expect(hookMocks.mutate).toHaveBeenCalledWith({ on_mention: 'none' });
+		expect(hookMocks.mutate.mock.calls[0][0]).toEqual({ channels_by_type: { mention: ['in_app'] } });
+	});
+
+	it('Reset puts back the saved choice', async () => {
+		const user = userEvent.setup();
+		renderForm();
+
+		await user.click(box('Email', 'New comment on your media'));
+		expect(screen.getByRole('status')).toHaveTextContent('1 unsaved change');
+		await user.click(screen.getByRole('button', { name: 'Reset' }));
+
+		expect(box('Email', 'New comment on your media')).toBeChecked();
+		expect(screen.queryByRole('status')).not.toBeInTheDocument();
+	});
+
+	it('clears the draft once the save succeeds, so the page shows what the server saved', async () => {
+		hookMocks.mutate.mockImplementation((_patch, options) => options.onSuccess());
+		const user = userEvent.setup();
+		const { rerender } = renderForm();
+
+		await user.click(box('Email', 'New comment on your media'));
+		await user.click(screen.getByRole('button', { name: 'Save changes' }));
+		hookMocks.mutationState.isSuccess = true;
+		rerender(<NotificationPreferencesForm />);
+
+		expect(box('Email', 'New comment on your media')).toBeChecked();
+		expect(screen.getByRole('status')).toHaveTextContent('Saved');
+	});
+
+	it('shows a save error', () => {
+		hookMocks.mutationState.isError = true;
+		hookMocks.mutationState.error = new Error('Failed to update preferences (400): Unknown notification type.');
+		renderForm();
+
+		expect(screen.getByRole('alert')).toHaveTextContent('Unknown notification type.');
+	});
+
+	it('shows a load error', () => {
+		hookMocks.queryState = { data: undefined, isLoading: false, isError: true, error: new Error('boom') };
+		renderForm();
+
+		expect(screen.getByText('Failed to load preferences: boom')).toBeInTheDocument();
 	});
 });

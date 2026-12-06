@@ -1,14 +1,16 @@
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Notification, NotificationType
+from .models import Notification, NotificationPreference, NotificationType
 from .preferences import get_or_create_preferences
 from .serializers import (
+    ChannelsByTypeSerializer,
     NotificationPagination,
-    NotificationPreferenceSerializer,
     NotificationSerializer,
+    preferences_page,
 )
 
 
@@ -80,17 +82,23 @@ class MarkAllAsRead(APIView):
 
 
 class NotificationPreferenceDetail(APIView):
+    """The notification settings page, built from the registry."""
+
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
         prefs = get_or_create_preferences(request.user)
-        serializer = NotificationPreferenceSerializer(prefs)
-        return Response(serializer.data)
+        return Response(preferences_page(prefs))
 
     def patch(self, request):
-        prefs = get_or_create_preferences(request.user)
-        serializer = NotificationPreferenceSerializer(prefs, data=request.data, partial=True)
+        serializer = ChannelsByTypeSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        serializer.save()
-        return Response(serializer.data)
+        get_or_create_preferences(request.user)
+        with transaction.atomic():
+            # Lock the row so two saves of different types cannot overwrite each other's change.
+            prefs = NotificationPreference.objects.select_for_update().get(user=request.user)
+            for notification_type, channels in serializer.validated_data["channels_by_type"].items():
+                prefs.set_channels(notification_type, channels)
+            prefs.save(update_fields=["channels_by_type", "updated_at"])
+        return Response(preferences_page(prefs))

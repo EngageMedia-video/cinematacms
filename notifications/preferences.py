@@ -4,7 +4,7 @@
 """
 
 from .models import NotificationPreference
-from .registry import get_spec
+from .registry import all_categories, all_specs, get_spec
 
 
 def initial_overrides(user) -> dict:
@@ -46,3 +46,14 @@ def channels_by_user(users, notification_type) -> dict[int, tuple[str, ...]]:
         )
     )
     return {user.pk: _resolve(user, stored.get(user.pk), notification_type) for user in users}
+
+
+def settings_categories() -> list:
+    """The settings page groups, each with its types: ``[(category, [spec, ...]), ...]``."""
+
+    groups = []
+    for category in all_categories():
+        specs = [spec for spec in all_specs() if spec.category == category.key]
+        if specs:
+            groups.append((category, specs))
+    return groups
