@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { expect, userEvent, within } from 'storybook/test';
 import { YearChooserField } from './YearChooserField';
 
@@ -56,6 +56,9 @@ const meta = {
 	},
 	render: function ControlledYear(args) {
 		const [year, setYear] = useState(args.value ?? '');
+		useEffect(() => {
+			setYear(args.value ?? '');
+		}, [args.value]);
 		return (
 			<div className="w-[360px] pb-[300px]">
 				<YearChooserField

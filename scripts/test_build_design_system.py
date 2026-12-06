@@ -114,11 +114,13 @@ class TokenExportTests(unittest.TestCase):
     def test_text_below_large_text_contrast_is_not_advised_for_large_text(self):
         document = semantic()
         document["semantic"]["text"]["subtle"] = {"default": color("{palette.grey-500}", "{palette.white}")}
+        document["semantic"]["text"]["required"] = {"default": color("{palette.grey-400}", "{palette.white}")}
         colors = by_name(tokens_for(document))
 
-        self.assertIn("use 24px+ or bold 18px+", colors["text-subtle"]["usage"])
+        self.assertIn("use 24px+ or bold 19px+", colors["text-subtle"]["usage"])
         self.assertNotIn("24px+", colors["text-muted"]["usage"])
         self.assertIn("below 3:1 even large text fails", colors["text-muted"]["usage"])
+        self.assertIn("Contrast below 4.5:1", colors["text-required"]["usage"])
 
     def test_unknown_palette_step_fails(self):
         document = semantic(ring={"focus": color("{palette.nope-100}", "{palette.white}")})

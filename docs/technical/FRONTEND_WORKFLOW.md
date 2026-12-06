@@ -98,7 +98,7 @@ Use this for shared modern-track components such as the SVG icon system. Legacy 
 
 ### Design-System Export
 
-`make design-system` builds the files of the Cinemata design system (tokens, fonts, the shared components and their stories, page templates) into `frontend/build/design-system/project/`. See [design-system-export.md](design-system-export.md).
+`make design-system` builds the files of the Cinemata design system (tokens, fonts, and the shared components and their stories) into `frontend/build/design-system/project/`. Page templates are optional and require a separate snapshot step; `make design-system` does not create snapshots and produces no template cards when none exist. See [design-system-export.md](design-system-export.md).
 
 ### Entry Points
 

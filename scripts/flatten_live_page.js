@@ -51,7 +51,7 @@ async ({ inlineMax, largeImageWidth, thumbnailWidth, quality }) => {
 		(property.startsWith('-webkit-') && !KEPT_WEBKIT.includes(property));
 	const DROPPED_TAGS = new Set(['SCRIPT', 'NOSCRIPT', 'LINK', 'META', 'STYLE', 'BASE', 'TEMPLATE', 'IFRAME', 'OBJECT']);
 	const KEPT_ATTRIBUTE =
-		/^(aria-|role$|href$|alt$|viewBox$|d$|cx$|cy$|r$|rx$|ry$|x$|y$|x1$|x2$|y1$|y2$|points$|width$|height$|xmlns|fill$|stroke$|transform$|preserveAspectRatio$|type$|placeholder$|value$|colspan$|rowspan$|lang$|dir$|offset$|stop-color$|fill-rule$|clip-rule$|stroke-width$|stroke-linecap$|stroke-linejoin$|gradientUnits$|gradientTransform$|id$|xlink:href$|clip-path$|mask$)/;
+		/^(aria-|role$|href$|alt$|data-cm-slot$|viewBox$|d$|cx$|cy$|r$|rx$|ry$|x$|y$|x1$|x2$|y1$|y2$|points$|width$|height$|xmlns|fill$|stroke$|transform$|preserveAspectRatio$|type$|placeholder$|value$|colspan$|rowspan$|lang$|dir$|offset$|stop-color$|fill-rule$|clip-rule$|stroke-width$|stroke-linecap$|stroke-linejoin$|gradientUnits$|gradientTransform$|id$|xlink:href$|clip-path$|mask$)/;
 	const SVG_ONLY_ATTRIBUTES = ['width', 'height', 'fill', 'stroke', 'd', 'x', 'y'];
 	const SVG = 'http://www.w3.org/2000/svg';
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { expect, userEvent, within } from 'storybook/test';
+import { expect, fn, userEvent, within } from 'storybook/test';
 import { Button } from '../Button';
 import { UnsavedChangesDialog } from './UnsavedChangesDialog';
 
@@ -65,5 +65,5 @@ export const Default = {
 };
 
 export const OpenPreview = {
-	args: { open: true },
+	args: { open: true, onStay: fn(), onLeave: fn() },
 };

@@ -87,7 +87,7 @@ def contrast_ratio(first, second):
 
 def is_text_on_ground(name):
     """Text tokens meant for the page and surfaces, not for a coloured fill."""
-    return name.startswith("text") and not name.startswith(("text-on-", "text-inverse", "text-required"))
+    return name.startswith("text") and not name.startswith(("text-on-", "text-inverse"))
 
 
 def contrast_note(name, values):
@@ -104,7 +104,7 @@ def contrast_note(name, values):
     advice = (
         f"below {MIN_LARGE_TEXT_CONTRAST}:1 even large text fails, so use another token for text there."
         if fails_large_text
-        else "use 24px+ or bold 18px+, or another token, there."
+        else "use 24px+ or bold 19px+, or another token, there."
     )
     return f" Contrast below {MIN_TEXT_CONTRAST}:1: {failures}; {advice}"
 

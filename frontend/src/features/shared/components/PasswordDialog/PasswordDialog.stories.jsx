@@ -83,8 +83,18 @@ export const Default = {
 
 export const OpenPreview = {
 	args: { open: true },
+	parameters: {
+		docs: {
+			story: { inline: false, iframeHeight: 520 },
+		},
+	},
 };
 
 export const WithoutOwner = {
 	args: { open: true, ownerName: '', ownerUrl: '' },
+	parameters: {
+		docs: {
+			story: { inline: false, iframeHeight: 520 },
+		},
+	},
 };
