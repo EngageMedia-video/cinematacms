@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from . import methods
 from .models import LISTED_CONDITION, Media
+from .query_cache import invalidate_media_cache, invalidate_media_list_cache
 
 LISTING_FIELDS = tuple(LISTED_CONDITION)
 
@@ -78,7 +79,8 @@ def one_edit():
     A step of the edit may make the Media Listed for a moment, as media_init does
     when it settles an image's encoding before the editor's chosen status is
     applied. Published is recorded only for a Media that ends the edit Listed,
-    with the Actor of the change that last made it Listed.
+    with the Actor of the change that last made it Listed. A failure inside must
+    end the edit: catching it there would keep the record of a rolled-back change.
     """
     if _became_listed.get() is not None:
         yield
@@ -123,6 +125,10 @@ def _change(media, field, value, actor):
         if previous == value:
             return None
         media.save(update_fields=[field])
+        # The save's hooks cleared the caches before this transaction commits, so a
+        # read in between may cache the old value again. Clear them once it is visible.
+        friendly_token = media.friendly_token
+        transaction.on_commit(lambda: _invalidate_caches(friendly_token), using=media._state.db)
         listed = _is_listed({**stored, field: value})
         became_listed = _became_listed.get()
         if became_listed is not None:
@@ -134,6 +140,11 @@ def _change(media, field, value, actor):
         elif listed and stored["published_at"] is None:
             _record_published(media, actor)
     return previous
+
+
+def _invalidate_caches(friendly_token):
+    invalidate_media_cache(friendly_token)
+    invalidate_media_list_cache()
 
 
 def _locked_row(media):

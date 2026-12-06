@@ -232,6 +232,30 @@ class PublishedRecordTests(TestCase):
                 self.assertEqual(row["published_at"] is not None, recorded_by is not None)
                 self.assertEqual(row["published_by"], recorded_by and recorded_by.pk)
 
+    def test_each_operation_clears_the_media_caches_again_after_commit(self):
+        cases = [
+            ("visibility", {"state": "private"}, lambda media: change_visibility(media, "unlisted", None)),
+            ("review", {"is_reviewed": False}, lambda media: review(media, True, None)),
+            ("encoding", {"encoding_status": "running"}, lambda media: set_encoding_status(media, "success")),
+        ]
+        for label, fields, operation in cases:
+            with self.subTest(label):
+                media = create_test_media(self.owner, **fields)
+
+                with (
+                    patch("files.media_operations.invalidate_media_cache") as detail,
+                    patch("files.media_operations.invalidate_media_list_cache") as listing,
+                ):
+                    with self.captureOnCommitCallbacks() as callbacks:
+                        operation(media)
+                    self.assertEqual((detail.call_count, listing.call_count), (0, 0))
+
+                    for callback in callbacks:
+                        callback()
+
+                detail.assert_called_once_with(media.friendly_token)
+                listing.assert_called_once_with()
+
     def test_prepare_new_media_refuses_a_stored_media(self):
         media = create_test_media(self.owner, state="private")
 
