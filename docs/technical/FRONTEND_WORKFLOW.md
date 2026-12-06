@@ -96,6 +96,10 @@ npm run test:run
 
 Use this for shared modern-track components such as the SVG icon system. Legacy package subprojects still keep their own build/test setups.
 
+### Design-System Export
+
+`make design-system` builds the files of the Cinemata design system (tokens, fonts, and the shared components and their stories) into `frontend/build/design-system/project/`. Page templates are optional and require a separate snapshot step; `make design-system` does not create snapshots and produces no template cards when none exist. See [design-system-export.md](design-system-export.md).
+
 ### Entry Points
 
 Each page type has a corresponding entry file in `frontend/src/entries/`:
@@ -133,6 +137,9 @@ Home, Media, Upload, Edit Media, and Profile always use `templates/base_modern.h
 Shell selection:
 
 - The migrated pages use their `*_revamp.html` templates.
+- Edit Profile and Contact are in rollout. Each keeps its v1 template and uses
+  its `*_revamp.html` template when its waffle flag is on: `ui_v2_edit_profile`
+  and `ui_v2_contact` (see `PAGES_IN_ROLLOUT` in `cms/ui_variant.py`).
 - Channel, History, Liked, and other unmigrated pages retain the legacy shell.
 - The base template declares the shell in its `ui_variant` block:
   `root.html` renders `<body data-ui-variant="v1">`, and
@@ -275,6 +282,7 @@ cinematacms/
 | `make frontend-dev`   | Start Vite development server (HMR)            |
 | `make frontend-clean` | Clean all build directories                    |
 | `make quick-build`    | Build main app only (skips packages)           |
+| `make design-system`  | Build the design-system export                 |
 
 ## Configuration
 

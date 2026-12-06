@@ -66,6 +66,7 @@ from .helpers import (
     produce_ffmpeg_commands,
     rm_file,
 )
+from .media_operations import review, set_encoding_status
 from .methods import (
     can_manage_film_impact,
     can_manage_uploads,
@@ -561,14 +562,31 @@ def export_users(request):
     return response
 
 
+def _contact_page_config(request):
+    """What the v2 Contact page needs: who the message comes from, and the reCAPTCHA key when it is set up."""
+    user = request.user
+    recaptcha = getattr(settings, "RECAPTCHA_PUBLIC_KEY", "") and getattr(settings, "RECAPTCHA_PRIVATE_KEY", "")
+    return {
+        "action": reverse("contact"),
+        "sender": {"name": user.name, "email": user.email} if user.is_authenticated else None,
+        "recaptchaSiteKey": settings.RECAPTCHA_PUBLIC_KEY if recaptcha else None,
+    }
+
+
+# The v2 page posts with fetch and sends the token from the cookie, so a visitor needs the cookie.
+@ensure_csrf_cookie
 def contact(request):
-    context = {}
+    context = {"contact_page_config": _contact_page_config(request)}
+    # The v2 page sends in the background and shows the result itself.
+    in_background = request.headers.get("x-requested-with") == "XMLHttpRequest"
     if request.method == "GET":
         form = ContactForm(request.user)
         context["form"] = form
 
     else:
         form = ContactForm(request.user, request.POST)
+        # The v1 template shows the submitted values and the errors from the bound form.
+        context["form"] = form
 
         if form.is_valid():
             if request.user.is_authenticated:
@@ -600,18 +618,30 @@ Sender email: %s\n
                 headers={"X-Cinemata-Email-Kind": "contact_form"},
             )
             email.send(fail_silently=True)
-            from cms.analytics import queue_action
+            from cms.analytics import action_events, queue_action
 
+            if in_background:
+                return JsonResponse(
+                    {
+                        "success": True,
+                        "replyTo": from_email,
+                        "analytics_events": action_events(request, "contact_form_accepted"),
+                    }
+                )
             queue_action(request, "contact_form_accepted")
             success_msg = "Message was queued. Thanks for contacting us."
             context["success_msg"] = success_msg
 
         else:
+            if in_background:
+                return JsonResponse({"success": False, "errors": form.errors}, status=400)
             if "captcha" in form.errors:
                 messages.error(request, "CAPTCHA validation failed. Please try again.")
                 return HttpResponseRedirect("/contact")
 
-    return render(request, "cms/contact.html", context)
+    # Only the v1 template shows a form post's result; the v2 page posts with fetch.
+    template = "cms/contact.html" if request.method == "POST" else resolve_template(request, "contact")
+    return render(request, template, context)
 
 
 def categories(request):
@@ -1294,7 +1324,6 @@ def edit_media(request):
                     try:
                         with transaction.atomic():
                             # Reset encoding-related fields and save the new media_file
-                            media.encoding_status = "pending"
                             media.hls_file = ""
                             media.preview_file_path = ""
                             # Bump edit_date to invalidate caches/CDNs
@@ -1302,12 +1331,12 @@ def edit_media(request):
                             media.save(
                                 update_fields=[
                                     "media_file",  # Save the new media file
-                                    "encoding_status",
                                     "hls_file",
                                     "preview_file_path",
                                     "edit_date",
                                 ]
                             )
+                            set_encoding_status(media, "pending")
 
                             # Now trigger re-encoding
                             from files import tasks
@@ -1814,11 +1843,7 @@ class MediaDetail(APIView):
             media.encode(profiles=valid_profiles)
             return Response({"detail": "media will be encoded"}, status=status.HTTP_201_CREATED)
         elif action == "review":
-            if result:
-                media.is_reviewed = True
-            elif not result:
-                media.is_reviewed = False
-            media.save(update_fields=["is_reviewed"])
+            review(media, bool(result), request.user)
             return Response({"detail": "media reviewed set"}, status=status.HTTP_201_CREATED)
         return Response(
             {"detail": "not valid action or no action specified"},

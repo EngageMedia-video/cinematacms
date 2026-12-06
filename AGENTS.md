@@ -21,6 +21,11 @@ Read the source that matches the task before you edit files:
   `docs/technical/engineering-standards-proposal.md`.
 - For task routing, shared skills, agent adapters, or shared agent setup, read
   `docs/technical/agentic-workflow.md`.
+- For a mockup, prototype, design board, slide, or explainer page that shows
+  Cinemata, build it with the Cinemata design system: its tokens, text styles,
+  components, and page templates. Read `frontend/design-system/README.md` for
+  the rules, and `docs/technical/design-system-export.md` to generate the export
+  with `make design-system`.
 
 Keep each rule in its source document. Link to that source instead of copying a
 second version into another file.

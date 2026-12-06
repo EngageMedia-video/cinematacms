@@ -71,3 +71,13 @@ repos:
         language: python
         pass_filenames: false
         files: ^((frontend/src|templates)/.*\.(js|jsx|ts|tsx|mdx|html|css|scss)|scripts/check_color_token_references\.py)$
+
+  # ── Media listing fields (ADR 0002) ─────────────────────
+  - repo: local
+    hooks:
+      - id: media-listing-writes
+        name: Media state, review and encoding change only in files/media_operations.py
+        entry: python scripts/check_media_listing_writes.py
+        language: python
+        pass_filenames: false
+        types: [python]

@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Button } from '../Button';
 import { Icon } from '../Icon';
 import { ProgressBar } from '../ProgressBar';
@@ -34,6 +35,17 @@ const STATUS_CONFIG = {
 			{ key: 'cancel', label: 'Cancel', iconName: 'cancel', type: 'danger' },
 		],
 	},
+	// The browser can no longer read the file; the server keeps what it received.
+	'file-needed': {
+		statusText: 'File needed',
+		statusClassName: 'text-text-muted',
+		progressClassName: 'bg-bg-progress',
+		showProgress: true,
+		actions: [
+			{ key: 'selectFile', label: 'Select file', iconName: 'upload', type: 'warning' },
+			{ key: 'cancel', label: 'Cancel', iconName: 'cancel', type: 'danger' },
+		],
+	},
 	complete: {
 		statusText: 'Complete',
 		statusClassName: 'text-text-success',
@@ -63,6 +75,7 @@ const ACTION_CALLBACKS = {
 	pause: 'onPause',
 	retry: 'onRetry',
 	reupload: 'onReupload',
+	selectFile: 'openFilePicker',
 };
 
 const ACTION_TEXT_CLASSES = {
@@ -144,7 +157,9 @@ export function UploadMediaItem({
 	onPause,
 	onRetry,
 	onReupload,
+	onSelectFile,
 	progress = 0,
+	signInHref,
 	status = 'uploading',
 	statusText,
 	thumbnailSrc = '',
@@ -155,7 +170,9 @@ export function UploadMediaItem({
 	const progressPercent = status === 'complete' ? 100 : clampPercent(progress);
 	const fileSizeLabel = getFileSizeLabel(fileSize);
 	const sizeLabel = [`${progressPercent}%`, fileSizeLabel ? `(${fileSizeLabel})` : ''].filter(Boolean).join(' ');
-	const callbacks = { onCancel, onContinue, onDelete, onPause, onRetry, onReupload };
+	const fileInputRef = useRef(null);
+	const openFilePicker = () => fileInputRef.current?.click();
+	const callbacks = { onCancel, onContinue, onDelete, onPause, onRetry, onReupload, openFilePicker };
 	const showProgress = config.showProgress;
 	const thumbnailAlt = alt ?? `${title} thumbnail`;
 	const actions = config.actions;
@@ -187,7 +204,7 @@ export function UploadMediaItem({
 				</span>
 				<span
 					aria-hidden="true"
-					className="absolute inset-0 hidden items-center justify-center rounded-ds-8 bg-bg-surface-muted/80 group-data-[upload-status=paused]:flex"
+					className="absolute inset-0 hidden items-center justify-center rounded-ds-8 bg-bg-surface-muted/80 group-data-[upload-status=file-needed]:flex group-data-[upload-status=paused]:flex"
 				>
 					<Icon name="pauseOutlined" decorative size={21} className="text-text" />
 				</span>
@@ -249,12 +266,40 @@ export function UploadMediaItem({
 							>
 								{displayStatusText}
 							</Text>
+
+							{signInHref ? (
+								// A new tab keeps this page, and the file the upload still needs.
+								<Text variant="body-14" as="span">
+									<a
+										className="font-semibold text-text-link underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring-focus"
+										href={signInHref}
+										target="_blank"
+										rel="noopener"
+									>
+										Sign in <span className="sr-only">(opens in a new tab)</span>
+									</a>
+								</Text>
+							) : null}
 						</div>
 
 						<div className="flex flex-col items-start gap-1 sm:flex-row sm:flex-wrap sm:items-center">
 							{actions.map((action) => (
 								<ActionButton key={action.key} action={action} callbacks={callbacks} />
 							))}
+							{status === 'file-needed' ? (
+								<input
+									ref={fileInputRef}
+									type="file"
+									className="hidden"
+									tabIndex={-1}
+									aria-hidden="true"
+									onChange={(event) => {
+										const file = event.target.files?.[0];
+										event.target.value = '';
+										if (file) onSelectFile?.(file);
+									}}
+								/>
+							) : null}
 						</div>
 					</div>
 				</div>
