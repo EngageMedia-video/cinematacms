@@ -7,8 +7,9 @@ import svgoConfig from './svgo.config.mjs';
 
 const modernTrackVendorPackages = ['/node_modules/@tanstack/', '/node_modules/zustand/'];
 
-export default defineConfig({
-	plugins: [
+/** The plugins that compile application source; design-system/vite.config.js builds with the same set. */
+export function sourcePlugins() {
+	return [
 		// This codebase uses .js files for JSX (legacy Webpack convention).
 		// Vite only parses .jsx/.tsx as JSX by default, so we need a
 		// pre-transform plugin to handle .js files containing JSX before
@@ -39,6 +40,12 @@ export default defineConfig({
 			},
 		}),
 		tailwindcss(),
+	];
+}
+
+export default defineConfig({
+	plugins: [
+		...sourcePlugins(),
 		viteStaticCopy({
 			targets: [
 				{
@@ -134,6 +141,8 @@ export default defineConfig({
 				liked: 'src/entries/liked.js',
 				'add-media': 'src/entries/add-media.js',
 				'edit-media': 'src/entries/edit-media.js',
+				'edit-profile': 'src/entries/edit-profile.js',
+				contact: 'src/entries/contact.js',
 				error: 'src/entries/error.js',
 				'modern-demo': 'src/entries/modern-demo.js',
 				notifications: 'src/entries/notifications.js',

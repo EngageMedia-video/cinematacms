@@ -14,6 +14,8 @@ import files.helpers as helpers
 from files.lists import video_countries
 from files.models import Media, Tag
 
+from .validators import validate_social_media_links
+
 
 class User(AbstractUser):
     logo = ProcessedImageField(
@@ -64,7 +66,12 @@ class User(AbstractUser):
         blank=True,
         help_text="Link to your website, blog, or online portfolio",
     )
-    social_media_links = models.TextField("Social Media links", blank=True, help_text="Comma separated list of URLs")
+    social_media_links = models.TextField(
+        "Social Media links",
+        blank=True,
+        help_text="Comma separated list of URLs",
+        validators=[validate_social_media_links],
+    )
     is_editor = models.BooleanField(
         "MediaCMS Editor",
         default=False,

@@ -17,7 +17,10 @@ class PageRollout:
     new_template: str
 
 
-PAGES_IN_ROLLOUT: dict[str, PageRollout] = {}
+PAGES_IN_ROLLOUT: dict[str, PageRollout] = {
+    "edit_profile": PageRollout(old_template="cms/user_edit.html", new_template="cms/user_edit_revamp.html"),
+    "contact": PageRollout(old_template="cms/contact.html", new_template="cms/contact_revamp.html"),
+}
 
 
 def resolve_template(request, page_key):

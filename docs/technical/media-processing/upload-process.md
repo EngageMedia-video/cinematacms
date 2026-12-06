@@ -14,7 +14,7 @@ This outlines the flow of how media uploads are handled from the frontend to the
   [tus-js-client](https://github.com/tus/tus-js-client) and gives each page:
   - file validation (type, size, empty file, item limit) before anything is sent;
   - progress, pause, continue, retry and cancel;
-  - the upload states: uploading, paused, awaiting sign-in, expired, failed and complete.
+  - the upload states: uploading, paused, awaiting sign-in, file needed, expired, failed and complete.
 - Files are sent with the [tus 1.0.0 resumable upload protocol](https://tus.io/protocols/resumable-upload)
   to `/fu/tus/` (new media) or `/fu/tus/update/<token>/` (replacement file).
 
@@ -54,6 +54,15 @@ state every upload shares in `uploader/sessions.py` and the `uploader.UploadSess
   `POST`, `PATCH` and `DELETE`, the `X-CSRFToken` header.
 - A signed-out request gets `401`. A signed-in account that may not upload, or may not edit the target
   media, gets `403`. The difference lets the browser tell an expired session from a permission denial.
+- `CsrfViewMiddleware` still checks every tus request. When it refuses one, `CSRF_FAILURE_VIEW`
+  (`cms.authentication_telemetry.csrf_failure`) records the refusal and lets `TusView.csrf_failure`
+  answer it: a signed-out request gets the same `401`, because clearing the site's cookies removes the
+  session and the CSRF cookie together; a signed-in request gets `403` with a JSON `error` that asks
+  the user to open the page again in another tab and retry. Django's HTML page is not used.
+- The page sends its account in `X-Upload-Account`, percent-encoded. A request from another
+  signed-in account gets `401` with `X-Upload-Sign-In: other-account`, so the browser waits for the
+  page's account instead of reporting the upload as gone. A request without the header is not
+  checked.
 - An upload belongs to the account that created it and to its target (new media, or one media's
   replacement file). For any other account or target it answers `404`.
 - `uploader.tus.max_upload_size(user)` is the one place that decides the size limit (`UPLOAD_MAX_SIZE`).
@@ -112,8 +121,26 @@ state every upload shares in `uploader/sessions.py` and the `uploader.UploadSess
   file again by itself: it shows *expired* with a message to check the media, and **Retry** sends the
   file as a new upload.
 - **Sign-in recovery:** on `401`, from the lookup or from any tus request, the upload waits in the
-  *awaiting sign-in* state without using retries. After the user signs in again (for example in another tab), **Continue** resumes the same
-  upload. The CSRF token is read before every request, so the token of the new session is used.
+  *awaiting sign-in* state without using retries. The row links to the sign-in page, which opens in a
+  new tab so the page keeps the file. After the user signs in again, **Continue** resumes the same
+  upload. The CSRF token is read before every request, so the token of the new session is used. If
+  another account is signed in, the row asks for the page's account by name and keeps waiting;
+  nothing is sent to the other account.
+- **File needed:** a file moved or deleted on disk keeps its `File` object, and in a browser its
+  requests fail like a lost connection. **Continue** first reads one byte of the file, and a transfer
+  that gives up without a server response does the same. A file that cannot be read still lets the
+  transfer ask the server with `HEAD` (or the lookup, when no transfer exists yet): an upload the
+  server holds in full finishes without the file, and `401`, `410` and `423` lead to sign-in, expiry
+  and retry as usual. A chunk of an unreadable file is not retried. Only when the server asks for
+  more bytes does the upload wait in the *file needed* state, keeping the bytes the server holds. If
+  the server cannot be reached, the upload fails, and **Retry** asks it again without reading the
+  file. **Select file** takes the file again: a file with a different fingerprint is refused, and
+  with the same fingerprint the same upload continues from the server's offset. The fingerprint
+  samples the size, modification time, and first and last MiB, so it does not verify the whole
+  content. The upload keeps the name it started with, even when the file selected again was
+  renamed. An upload without a fingerprint (no Web Crypto) refuses every file, because name, size
+  and date do not show that the content is the same. **Cancel** deletes the stored part, also while
+  the file selected again is being read.
 - **Expiry:** an upload untouched for `ORPHANED_UPLOAD_CLEANUP_HOURS` (24 by default) expires. Its
   bytes are deleted and later requests get `410`. `Upload-Expires` tells the browser when. The
   browser never starts a replacement upload on its own: it shows the upload as expired, and **Retry**

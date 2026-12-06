@@ -104,7 +104,10 @@ def csrf_failure(request, reason=""):
     """Record browser CSRF rejection without retaining Django's reason text."""
 
     record_authentication_failure("account_login", "session", "csrf_rejected")
-    return django_csrf_failure(request, reason=reason)
+    # A view with its own response format, such as the tus upload API, may answer the refusal itself.
+    view = getattr(getattr(request, "resolver_match", None), "func", None)
+    answer = getattr(getattr(view, "view_class", None), "csrf_failure", None)
+    return answer(request) if answer else django_csrf_failure(request, reason=reason)
 
 
 def _basic_failure_reason(request):
