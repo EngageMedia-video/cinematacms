@@ -322,11 +322,16 @@ def first_sentence_fallback(entry):
 def component_readme(entry):
     story_dir = Path(entry["story"]).parent.as_posix()
     lines = [f"# {entry['name']}", "", entry["description"] or first_sentence_fallback(entry), ""]
+    lines += [f"Source: `frontend/{story_dir}/`, stories in `frontend/{entry['story']}`.", ""]
+    if entry["hasComponent"]:
+        lines += [
+            f"Mount the component with "
+            f"`{NAMESPACE}.mount(element, {NAMESPACE}.React.createElement({NAMESPACE}.{entry['name']}, props))`.",
+            "",
+        ]
     lines += [
-        f"Source: `frontend/{story_dir}/`, stories in `frontend/{entry['story']}`.",
-        "",
-        f"Render it with `{NAMESPACE}.mount(element, {NAMESPACE}.React.createElement({NAMESPACE}.{entry['name']}, props))`, "
-        f"or render a story as it appears on this card: `{NAMESPACE}.stories.{entry['name']}.<Story>`.",
+        f"Render the stories on this card with `{NAMESPACE}.renderStories(element, {json.dumps(entry['name'])})`.",
+        f"Access an individual story with `{NAMESPACE}.stories.{entry['name']}.<Story>`.",
         "",
         "## Stories",
         "",

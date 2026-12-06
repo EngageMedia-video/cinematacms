@@ -59,6 +59,7 @@ def catalog_entry(name="Button", story=STORY):
         "group": "Actions",
         "height": 320,
         "story": story,
+        "hasComponent": True,
         "title": "Shared/Button",
         "description": "",
         "props": [{"name": "variant", "description": "Look | role", "type": "string", "defaultValue": "'primary'"}],
@@ -151,8 +152,18 @@ class ComponentExportTests(unittest.TestCase):
         self.assertIn("window.Cinemata.renderStories(document.getElementById('root'), \"Button\")", preview)
         readme = files["components/Button/README.md"]
         self.assertIn("The site's shared Button component.", readme)
+        self.assertIn("Cinemata.React.createElement(Cinemata.Button, props)", readme)
         self.assertIn("| `variant` | string | 'primary' | Look \\| role |", readme)
         self.assertIn("- Primary", readme)
+
+    def test_story_group_only_documents_supported_story_rendering(self):
+        entry = catalog_entry("UploadMedia", "src/features/shared/components/UploadMedia/UploadMedia.stories.jsx")
+        entry["hasComponent"] = False
+        files = export([entry], ["UploadMedia/UploadMedia.stories.jsx"])
+
+        readme = files["components/UploadMedia/README.md"]
+        self.assertIn('Cinemata.renderStories(element, "UploadMedia")', readme)
+        self.assertNotIn("React.createElement(Cinemata.UploadMedia", readme)
 
     def test_bundle_header_lists_the_components(self):
         bundle = export([catalog_entry()], ["Button/Button.stories.jsx"])["components/bundle.js"]

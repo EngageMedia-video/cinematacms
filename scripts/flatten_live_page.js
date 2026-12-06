@@ -115,7 +115,7 @@ async ({ inlineMax, largeImageWidth, thumbnailWidth, quality }) => {
 		dataUrls.set(url, dataUrl);
 		return dataUrl;
 	};
-	const urlsIn = (value) => [...value.matchAll(/url\("?([^")]+)"?\)/g)].map((match) => match[1]);
+	const cssUrl = /url\((?:"((?:\\.|[^"\\])*)"|([^'")]+))\)/g;
 
 	const inlineStyle = async (computed, base, parentComputed) => {
 		const declarations = [];
@@ -130,9 +130,16 @@ async ({ inlineMax, largeImageWidth, thumbnailWidth, quality }) => {
 			}
 			if (!inherited && base.values[property] === value) continue;
 			if (inherited && !parentComputed && base.values[property] === value) continue;
-			for (const url of value.includes('url(') ? urlsIn(value) : []) {
-				const dataUrl = await toDataUrl(url);
-				value = dataUrl ? value.split(url).join(dataUrl) : value.replace(/url\([^)]*\)/, 'none');
+			if (value.includes('url(')) {
+				for (const [, quoted, unquoted] of value.matchAll(cssUrl)) {
+					await toDataUrl(quoted ?? unquoted);
+				}
+				value = value.replace(cssUrl, (expression, quoted, unquoted) => {
+					const url = quoted ?? unquoted;
+					if (url.startsWith('data:')) return expression;
+					const dataUrl = dataUrls.get(url);
+					return dataUrl ? `url("${dataUrl}")` : 'none';
+				});
 			}
 			declarations.push(`${property}: ${value.replace(/"/g, "'")}`);
 		}
@@ -158,6 +165,7 @@ async ({ inlineMax, largeImageWidth, thumbnailWidth, quality }) => {
 		if (node.nodeType !== Node.ELEMENT_NODE || DROPPED_TAGS.has(node.tagName)) return null;
 		const computed = getComputedStyle(node);
 		if (computed.display === 'none') return null;
+		const isFixed = computed.position === 'fixed';
 		elementCount++;
 		const isSvg = node.namespaceURI === SVG;
 		const tag = node.localName === 'video' || node.localName === 'canvas' ? 'div' : node.localName;
@@ -172,12 +180,12 @@ async ({ inlineMax, largeImageWidth, thumbnailWidth, quality }) => {
 			if (dataUrl) copy.setAttribute('src', dataUrl);
 			copy.setAttribute('alt', node.alt || '');
 		}
-		let style = await inlineStyle(computed, defaultStyle(isSvg ? node : copy), parentComputed);
+		let style = await inlineStyle(computed, defaultStyle(isSvg ? node : copy), isFixed ? bodyComputed : parentComputed);
 		if (node.localName === 'video' && node.poster) {
 			const poster = await toDataUrl(node.poster);
 			if (poster) style += `; background: #000 url(${poster}) center / contain no-repeat`;
 		}
-		if (computed.position === 'fixed') {
+		if (isFixed) {
 			const box = node.getBoundingClientRect();
 			style = style
 				.replace(/(^|; )(position|top|left|right|bottom|inset|width|height): [^;]*/g, '')

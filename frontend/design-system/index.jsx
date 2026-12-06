@@ -40,6 +40,7 @@ function describe({ name, group, height, story, meta, composed, shown }) {
 		height,
 		story: `src/features/shared/components/${story}`,
 		title: meta.title ?? '',
+		hasComponent: Boolean(meta.component),
 		description: meta.parameters?.docs?.description?.component ?? '',
 		props: Object.entries(meta.argTypes ?? {})
 			.filter(([, argType]) => !argType.table?.disable)

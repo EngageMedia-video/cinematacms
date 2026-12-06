@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { expect, userEvent, within } from 'storybook/test';
 import { Button } from '../Button';
 import { PasswordDialog } from './PasswordDialog';
@@ -48,6 +48,7 @@ const meta = {
 		},
 	},
 	args: {
+		open: false,
 		friendlyToken: 'xK2m9Qa1',
 		ownerName: 'Likhang Mulat',
 		ownerUrl: '/user/likhang-mulat/about',
@@ -58,7 +59,10 @@ export default meta;
 
 export const Default = {
 	render: function PasswordStory(args) {
-		const [open, setOpen] = useState(false);
+		const [open, setOpen] = useState(args.open);
+		useEffect(() => {
+			setOpen(args.open);
+		}, [args.open]);
 		return (
 			<div className="flex min-h-[220px] items-center justify-center">
 				<Button onClick={() => setOpen(true)}>WATCH FILM</Button>

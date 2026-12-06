@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { expect, fn, userEvent, within } from 'storybook/test';
 import { Button } from '../Button';
 import { UnsavedChangesDialog } from './UnsavedChangesDialog';
@@ -37,8 +37,12 @@ const meta = {
 export default meta;
 
 export const Default = {
+	args: { open: false },
 	render: function UnsavedChangesStory(args) {
-		const [open, setOpen] = useState(false);
+		const [open, setOpen] = useState(args.open);
+		useEffect(() => {
+			setOpen(args.open);
+		}, [args.open]);
 		return (
 			<div className="flex min-h-[220px] items-center justify-center">
 				<Button onClick={() => setOpen(true)}>LEAVE PAGE</Button>
@@ -66,4 +70,9 @@ export const Default = {
 
 export const OpenPreview = {
 	args: { open: true, onStay: fn(), onLeave: fn() },
+	parameters: {
+		docs: {
+			story: { inline: false, iframeHeight: 420 },
+		},
+	},
 };
