@@ -220,8 +220,7 @@ class MyUploadsBulkState(APIView):
 
             medias = list(qs.order_by("pk"))
             for media in medias:
-                # This change never sent the legacy "published" email.
-                change_visibility(media, new_state, request.user, send_published_email=False)
+                change_visibility(media, new_state, request.user)
         return Response({"updated": len(medias)}, status=status.HTTP_200_OK)
 
 

@@ -7,6 +7,7 @@ from django.test import Client, TestCase, override_settings
 from django.utils.deprecation import RemovedInDjango60Warning
 
 from actions.models import MediaAction, recount_reported_times
+from events.models import DomainEvent
 from files.models import Media
 from files.tests.helpers import create_test_media, create_test_user, ensure_media_insert_defaults
 
@@ -414,52 +415,86 @@ class MediaReportNotificationTests(TestCase):
     def _retract(self):
         return self._send("delete", {"type": "retract_report"})
 
+    def _reports_recorded(self):
+        return DomainEvent.objects.filter(type="media.reported", payload__media_id=self.media.pk).count()
+
     def test_reporting_again_after_retracting_does_not_notify_moderators_twice(self):
         self.client.force_login(self.viewer)
 
-        with patch("files.tasks.notify_users") as notify_users:
-            self._report()
-            self._retract()
-            response = self._report("Second thoughts")
+        self._report()
+        self._retract()
+        response = self._report("Second thoughts")
 
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(notify_users.call_count, 1)
+        self.assertEqual(self._reports_recorded(), 1)
         self.media.refresh_from_db()
         self.assertEqual(self.media.reported_times, 1)
 
     def test_each_viewer_notifies_moderators_once(self):
         other_viewer = create_test_user(username="notify_other_viewer")
 
-        with patch("files.tasks.notify_users") as notify_users:
-            self.client.force_login(self.viewer)
-            self._report()
-            self.client.force_login(other_viewer)
-            self._report()
+        self.client.force_login(self.viewer)
+        self._report()
+        self.client.force_login(other_viewer)
+        self._report()
 
-        self.assertEqual(notify_users.call_count, 2)
+        self.assertEqual(self._reports_recorded(), 2)
 
     def test_report_after_the_window_notifies_moderators_again(self):
         self.client.force_login(self.viewer)
 
-        with patch("files.tasks.notify_users") as notify_users:
-            self._report()
-            self._retract()
-            # Sessions share the cache, so clearing it also signs the viewer out.
-            cache.clear()
-            self.client.force_login(self.viewer)
-            self._report()
+        self._report()
+        self._retract()
+        # Sessions share the cache, so clearing it also signs the viewer out.
+        cache.clear()
+        self.client.force_login(self.viewer)
+        self._report()
 
-        self.assertEqual(notify_users.call_count, 2)
+        self.assertEqual(self._reports_recorded(), 2)
 
     def test_unreachable_cache_still_notifies_moderators(self):
         self.client.force_login(self.viewer)
 
         with (
-            patch("files.tasks.notify_users") as notify_users,
             patch("files.tasks.report_notification_cache.add", side_effect=ConnectionError("cache down")),
             patch("files.tasks.capture_unexpected_exception"),
         ):
             response = self._report()
 
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(notify_users.call_count, 1)
+        self.assertEqual(self._reports_recorded(), 1)
+
+    def test_a_report_whose_event_fails_is_not_stored_and_the_retry_notifies_moderators(self):
+        from files.tasks import save_user_action
+
+        reporter = {"user_id": self.viewer.pk, "user_session": None, "remote_ip_addr": "127.0.0.1"}
+
+        def report():
+            return save_user_action(
+                reporter, friendly_token=self.media.friendly_token, action="report", extra_info="Spam"
+            )
+
+        with patch("files.tasks.emit", side_effect=RuntimeError("outbox down")), self.assertRaises(RuntimeError):
+            report()
+        self.assertFalse(MediaAction.objects.filter(media=self.media, action="report").exists())
+        self.media.refresh_from_db()
+        self.assertEqual(self.media.reported_times, 0)
+
+        self.assertTrue(report())
+        self.assertEqual(self._reports_recorded(), 1)
+
+    def test_the_report_count_is_stored_in_the_transaction_that_notifies_moderators(self):
+        from files import tasks
+
+        counts_when_recorded = []
+        record = tasks.emit
+
+        def record_and_read_the_count(*args, **kwargs):
+            counts_when_recorded.append(Media.objects.get(pk=self.media.pk).reported_times)
+            return record(*args, **kwargs)
+
+        self.client.force_login(self.viewer)
+        with patch("files.tasks.emit", side_effect=record_and_read_the_count):
+            self._report()
+
+        self.assertEqual(counts_when_recorded, [1])

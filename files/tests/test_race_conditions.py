@@ -22,6 +22,7 @@ from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from actions.models import MediaAction, MediaReport
+from events.models import DomainEvent
 from files.methods import pre_save_action
 from files.models import Media
 from files.tasks import save_user_action
@@ -848,13 +849,10 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         # Dirty in memory only; this save is scoped to sprites.
         fresh.state = "public"
 
-        with (
-            patch("files.methods.notify_users") as notify_users,
-            patch.object(Media, "_invalidate_permission_cache") as invalidate,
-        ):
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
             fresh.sprites.save("sprites.jpg", ContentFile(b"sprite"))
 
-        self.assertFalse(notify_users.called, "published notification fired for an unwritten state")
+        self.assertFalse(DomainEvent.objects.exists(), "an event was recorded for an unwritten state")
         self.assertFalse(invalidate.called, "permission cache invalidated for an unwritten state")
         self.assertEqual(Media.objects.get(pk=media.pk).state, "private")
         self.assertTrue(Media.objects.get(pk=media.pk).sprites.name)
@@ -862,7 +860,7 @@ class StaleInstanceFileFieldSaveTest(TestCase):
     def test_unscoped_save_still_fires_its_hooks(self):
         """The guards must not suppress hooks on an ordinary full save.
 
-        The "published" email is sent by files.media_operations.change_visibility,
+        The publish is recorded by files.media_operations.change_visibility,
         not by save(); test_media_operations covers it.
         """
         media = create_test_media(self.user, title="original", state="private")

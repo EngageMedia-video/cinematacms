@@ -7,7 +7,23 @@ Each handler finds its subject, returns quietly when the subject is gone, and ca
 from events.registry import handles
 
 from .models import Notification
-from .services import Outcome, notify
+from .services import Outcome, notify, notify_many
+
+
+def staff_members():
+    """The Staff who hear about uploads, reports and signups: active managers and editors."""
+
+    from django.db.models import Q
+
+    from users.models import User
+
+    return User.objects.filter(Q(is_manager=True) | Q(is_editor=True), is_active=True).order_by("pk")
+
+
+def _media(media_id):
+    from files.models import Media
+
+    return Media.objects.select_related("user").filter(pk=media_id).first()
 
 
 def comment_recipients(*, actor, owner, parent_author, mentioned) -> list[tuple[object, tuple[str, ...]]]:
@@ -102,4 +118,106 @@ def notify_media_added_to_playlist(event):
         target=media,
         source_key=f"playlist_media:{event.payload['playlist_media_id']}",
         context={"playlist": playlist},
+    )
+
+
+@handles("media.uploaded")
+def notify_media_uploaded(event):
+    media = _media(event.payload["media_id"])
+    if media is None:
+        return
+    source_key = f"media:{media.pk}:uploaded"
+    notify_many("media_uploaded", staff_members(), actor=event.actor, target=media, source_key=source_key)
+    notify("upload_received", media.user, actor=event.actor, target=media, source_key=source_key)
+
+
+@handles("media.published")
+def notify_media_published(event):
+    media = _media(event.payload["media_id"])
+    if media is None:
+        return
+    # An owner who completed the publish themselves is the Actor, so notify() skips them.
+    notify("media_published", media.user, actor=event.actor, target=media, source_key=f"media:{media.pk}:published")
+
+
+@handles("media.visibility_changed")
+def notify_visibility_changed(event):
+    # The change that first made the Media Listed reaches the owner as media_published instead.
+    if event.payload["published"]:
+        return
+    media = _media(event.payload["media_id"])
+    if media is None:
+        return
+    notify(
+        "visibility_changed",
+        media.user,
+        actor=event.actor,
+        target=media,
+        # One key per change, so a later change of the same Media is never taken for a repeat.
+        source_key=f"media:{media.pk}:visibility:{event.occurred_at.isoformat()}",
+        context={"new_state": event.payload["new_state"], "reason": event.payload["reason"]},
+    )
+
+
+@handles("media.reported")
+def notify_media_reported(event):
+    media = _media(event.payload["media_id"])
+    if media is None:
+        return
+    notify_many(
+        "media_reported",
+        staff_members(),
+        actor=event.actor,
+        target=media,
+        source_key=f"media_action:{event.payload['media_action_id']}",
+        context={"reason": event.payload["reason"]},
+    )
+
+
+@handles("subtitle.generated")
+def notify_subtitle_generated(event):
+    from files.models import Subtitle
+
+    subtitle = Subtitle.objects.select_related("media__user").filter(pk=event.payload["subtitle_id"]).first()
+    if subtitle is None:
+        return
+    notify(
+        "subtitle_generated",
+        subtitle.media.user,
+        actor=event.actor,
+        target=subtitle.media,
+        source_key=f"subtitle:{subtitle.pk}",
+        context={"translated": event.payload["translated"]},
+    )
+
+
+@handles("user.role_changed")
+def notify_role_upgraded(event):
+    from users.models import User
+
+    added = event.payload["added_roles"]
+    if not added:
+        return
+    user = User.objects.filter(pk=event.payload["user_id"]).first()
+    if user is None:
+        return
+    notify(
+        "role_upgraded",
+        user,
+        actor=event.actor,
+        target=user,
+        source_key=f"user:{user.pk}:role_change:{event.id}",
+        context={"roles": added},
+    )
+
+
+@handles("user.registered")
+def notify_user_registered(event):
+    from users.models import User
+
+    user = User.objects.filter(pk=event.payload["user_id"]).first()
+    if user is None:
+        return
+    notify_many(
+        "user_registered", staff_members(), actor=event.actor, target=user, source_key=f"user:{user.pk}:registered"
     )

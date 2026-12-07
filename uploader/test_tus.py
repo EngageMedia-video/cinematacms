@@ -11,6 +11,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from events.models import DomainEvent
 from files.models import Media
 from files.tasks import cleanup_orphaned_uploads
 from uploader import sessions
@@ -234,6 +235,32 @@ class CompletionTests(TusTestCase):
         self.assertFalse(media.is_draft)
         self.assertEqual(self.session(url).status, UploadSession.Status.COMPLETE)
         self.assertFalse(os.path.exists(sessions.chunks_dir(self.session(url).uuid)))
+
+    def test_completion_records_one_upload_event_with_the_uploader(self):
+        url = self.created_url()
+
+        self.upload_all(url)
+        self.head(url)
+        self.patch_bytes(url, 10, b"")
+
+        media = Media.objects.get(user=self.owner)
+        event = DomainEvent.objects.get(type="media.uploaded")
+        self.assertEqual((event.actor, event.payload), (self.owner, {"media_id": media.pk, "owner_id": self.owner.pk}))
+
+    def test_an_upload_event_that_cannot_be_recorded_still_completes_the_upload(self):
+        url = self.created_url()
+
+        with (
+            patch("uploader.views.emit", side_effect=RuntimeError("outbox down")),
+            patch("uploader.views.capture_unexpected_exception") as capture,
+        ):
+            response = self.upload_all(url)
+
+        media = Media.objects.get(user=self.owner)
+        self.assertEqual(response["X-Media-Url"], media.get_absolute_url())
+        self.assertEqual(self.session(url).status, UploadSession.Status.COMPLETE)
+        self.assertFalse(DomainEvent.objects.filter(type="media.uploaded").exists())
+        capture.assert_called_once()
 
     def test_draft_metadata_creates_a_draft_media(self):
         url = self.created_url(is_draft="1")

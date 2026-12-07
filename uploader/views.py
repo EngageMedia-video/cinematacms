@@ -6,12 +6,14 @@ from datetime import datetime
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.files import File
+from django.db import transaction
 from django.http import JsonResponse
 from django.views import generic
 
 from cms.error_tracking import capture_unexpected_exception
 from cms.http_telemetry import upload_reference
 from cms.permissions import is_trusted_uploader, user_allowed_to_upload
+from events.service import emit
 from files.helpers import cleanup_temp_upload_files, rm_file
 from files.media_operations import prepare_new_media
 from files.models import Media
@@ -67,6 +69,29 @@ def log_upload_event(request, event_name, upload_ref=None):
     )
 
 
+def record_upload(request, media, upload_ref=None):
+    """Record ``media.uploaded`` for a Media the caller just uploaded, so Staff and the owner hear about it.
+
+    The Media insert commits first, because media_init runs in post_save and queues encoding tasks that must
+    find the row. A failure here therefore costs the upload's notices, never the upload: failing would report
+    a failed upload whose Media exists, and a retry would store a second one.
+    """
+    try:
+        with transaction.atomic():
+            emit("media.uploaded", actor=request.user, payload={"media_id": media.pk, "owner_id": media.user_id})
+    except Exception as error:
+        logger.error(
+            "cinematacms.upload.event_not_recorded",
+            extra={
+                "route_group": UPLOAD_ROUTE_GROUP,
+                "operation": UPLOAD_ROUTE_GROUP,
+                "upload_ref": upload_ref or upload_reference(request),
+            },
+            exc_info=True,
+        )
+        capture_unexpected_exception(error)
+
+
 def create_media_from_upload(request, assembly, *, is_draft, upload_ref=None):
     """Create the caller's media from an uploaded file and return its URL."""
     media_file = os.path.join(settings.MEDIA_ROOT, assembly.real_path)
@@ -79,6 +104,7 @@ def create_media_from_upload(request, assembly, *, is_draft, upload_ref=None):
         # is never saved waits for orphan cleanup unseen. Inserting it private
         # also covers media_init, which runs in post_save right after the insert.
         new.save(force_insert=True, initial_state="private")
+    record_upload(request, new, upload_ref)
     rm_file(media_file)
     shutil.rmtree(os.path.join(settings.MEDIA_ROOT, assembly.upload_dir))
     log_upload_event(request, "cinematacms.upload.finished", upload_ref)
