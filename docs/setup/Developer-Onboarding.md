@@ -156,6 +156,7 @@ These versions are tested and confirmed working:
 | **PostgreSQL** | 18 | Via Docker (18-alpine) |
 | **Redis** | 7+ | Via Docker (alpine) |
 | **FFmpeg** | 4.4+ | For video processing |
+| **FriBiDi** | 1.0+ | For the text layout of non-Latin names on profile share cards, see note below |
 | **Docker** | 20.10+ | Docker Compose included |
 | **uv** | Latest | Python package manager |
 | **npm** | 11.20.0 | Pinned by `packageManager` in `frontend/package.json`, see note below |
@@ -173,6 +174,15 @@ These versions are tested and confirmed working:
 > ```
 >
 > Regenerate `package-lock.json` only with that npm version.
+
+> **FriBiDi for share cards.** Pillow loads FriBiDi at runtime for its Raqm text layout.
+> The profile share card needs Raqm to draw Thai, Indic, Arabic and other names that
+> need shaping; without it, those names share the generic banner and their tests fail.
+> After `uv sync`, check it:
+>
+> ```bash
+> uv run python -c "from PIL import features; print(features.check('raqm'))"   # must print True
+> ```
 
 ---
 
@@ -269,7 +279,7 @@ wsl --install -d Ubuntu-22.04
 
 ```bash
 # Install system dependencies (excluding Node.js)
-brew install wget openssl ffmpeg make cmake python bento4 uv
+brew install wget openssl ffmpeg fribidi make cmake python bento4 uv
 
 # Install nvm (Node Version Manager)
 curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
@@ -292,7 +302,7 @@ docker --version
 ```bash
 # Install system dependencies
 sudo apt install -y git wget curl build-essential python3 python3-pip python3-dev python3-venv
-sudo apt install -y libpq-dev libssl-dev libffi-dev ffmpeg cmake
+sudo apt install -y libpq-dev libssl-dev libffi-dev ffmpeg libfribidi0 cmake
 
 # Install Node.js via nvm
 curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
@@ -319,7 +329,7 @@ docker --version
 ```bash
 # Install system dependencies
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y git wget curl build-essential libpq-dev libssl-dev libffi-dev ffmpeg cmake
+sudo apt install -y git wget curl build-essential libpq-dev libssl-dev libffi-dev ffmpeg libfribidi0 cmake
 
 # Install Node.js via nvm
 curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
