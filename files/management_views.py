@@ -12,7 +12,7 @@ from users.models import User
 from users.serializers import UserSerializer
 
 from . import lists
-from .community_impact_notifications import impact_content, notify_impact_deleted, notify_impact_updated
+from .community_impact_events import impact_content, record_impact_deleted, record_impact_updated
 from .media_operations import change_visibility
 from .methods import is_mediacms_manager
 from .models import (
@@ -445,13 +445,15 @@ class CommunityImpactDetail(APIView):
             impact, data=request.data, partial=True, context={"request": request}
         )
         if serializer.is_valid():
-            impact = serializer.save()
-            notify_impact_updated(request.user, impact, previous_status, previous_content)
+            with transaction.atomic():
+                impact = serializer.save()
+                record_impact_updated(request.user, impact, previous_status, previous_content)
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, uid, format=None):
         impact = self.get_object(uid)
-        impact.delete()
-        notify_impact_deleted(request.user, impact)
+        with transaction.atomic():
+            impact.delete()
+            record_impact_deleted(request.user, impact)
         return Response(status=status.HTTP_204_NO_CONTENT)

@@ -507,13 +507,14 @@ SUBTITLE_GENERATED = define(
 )
 # Community impact. Several entries share a film's link, so the action_url throttle would hide one entry's
 # notification behind another's; notifications.community_impact keys its own throttle on the entry instead.
-# Moderators' notifications have no preference and always arrive in-app.
+# Moderators need the review notice to run the review queue, so it has no preference and always arrives in-app and
+# by email. A thank-you is a small courtesy, so it stays in-app unless the contributor turns on email.
 IMPACT_MODERATION = define(
     NotificationSpec(
         "impact_moderation",
         "An impact story needs a moderator",
         COMMUNITY_IMPACT,
-        IN_APP_ONLY,
+        IN_APP_AND_EMAIL,
         render_impact_moderation,
         user_can_disable=False,
         throttle_window=None,
@@ -524,7 +525,7 @@ IMPACT_ON_FILM = define(
         "impact_on_film",
         "Impact added to your film",
         COMMUNITY_IMPACT,
-        IN_APP_ONLY,
+        IN_APP_AND_EMAIL,
         render_impact_on_film,
         throttle_window=None,
     )
@@ -534,7 +535,7 @@ IMPACT_FILM_CHANGE = define(
         "impact_film_change",
         "Changes to impact on your film",
         COMMUNITY_IMPACT,
-        IN_APP_ONLY,
+        IN_APP_AND_EMAIL,
         render_impact_film_change,
         throttle_window=None,
     )
@@ -544,7 +545,7 @@ IMPACT_REVIEWED = define(
         "impact_reviewed",
         "Impact you added was reviewed",
         COMMUNITY_IMPACT,
-        IN_APP_ONLY,
+        IN_APP_AND_EMAIL,
         render_impact_reviewed,
         throttle_window=None,
     )
@@ -554,7 +555,7 @@ IMPACT_REMOVED = define(
         "impact_removed",
         "Impact you added was deleted",
         COMMUNITY_IMPACT,
-        IN_APP_ONLY,
+        IN_APP_AND_EMAIL,
         render_impact_removed,
         throttle_window=None,
     )

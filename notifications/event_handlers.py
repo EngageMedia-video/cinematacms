@@ -6,6 +6,7 @@ Each handler finds its subject, returns quietly when the subject is gone, and ca
 
 from events.registry import handles
 
+from . import community_impact
 from .models import Notification
 from .services import Outcome, notify, notify_many
 
@@ -221,3 +222,46 @@ def notify_user_registered(event):
     notify_many(
         "user_registered", staff_members(), actor=event.actor, target=user, source_key=f"user:{user.pk}:registered"
     )
+
+
+def _community_impact(event):
+    from files.models import CommunityImpact
+
+    return CommunityImpact.objects.select_related("media__user", "user").filter(pk=event.payload["impact_id"]).first()
+
+
+def _on_community_impact(event, notify_about):
+    impact = _community_impact(event)
+    if impact is None:
+        return
+    notify_about(event, impact)
+
+
+@handles("community_impact.submitted")
+def notify_impact_submitted(event):
+    _on_community_impact(event, community_impact.on_impact_submitted)
+
+
+@handles("community_impact.approved")
+def notify_impact_approved(event):
+    _on_community_impact(event, community_impact.on_impact_approved)
+
+
+@handles("community_impact.rejected")
+def notify_impact_rejected(event):
+    _on_community_impact(event, community_impact.on_impact_rejected)
+
+
+@handles("community_impact.edited")
+def notify_impact_edited(event):
+    _on_community_impact(event, community_impact.on_impact_edited)
+
+
+@handles("community_impact.deleted")
+def notify_impact_deleted(event):
+    community_impact.on_impact_deleted(event)
+
+
+@handles("community_impact.thanked")
+def notify_impact_thanked(event):
+    _on_community_impact(event, community_impact.on_impact_thanked)

@@ -6,10 +6,12 @@ checklist.
 
 The code is the source of truth:
 
-- `files/community_impact_notifications.py` decides which event a save or a
-  delete is.
-- `notifications/services.py` picks the recipients and holds the message copy.
-- `notifications/models.py` defines the card types and the preference fields.
+- `files/community_impact_events.py` decides which event a save or a delete
+  is, and records it as a `community_impact.*` Domain event.
+- `notifications/event_handlers.py` and `notifications/community_impact.py`
+  pick the recipients after the save commits.
+- `notifications/catalog.py` holds the message copy and each card type's
+  default channels.
 
 ## Roles
 
@@ -103,25 +105,23 @@ When an entry is approved, rejected, or deleted, every moderator's unread
 
 ## Preferences
 
-Each user sets one channel per row in the **Community Impact** section of the
-preferences on the Notifications page (`/notifications/#preferences`):
+Each user picks the channels for each row in the **Community impact** group of
+the preferences on the Notifications page (`/notifications/#preferences`). Each
+row has an **App** and an **Email** checkbox. Clearing **App** turns the row
+off, with no card and no email.
 
-- **Off**: no card and no email.
-- **App**: an in-app card only. Every Community Impact row defaults to App.
-- **Email**: an in-app card and an email.
+| Row | Card type | Default channels |
+|---|---|---|
+| An impact story needs a moderator | `impact_moderation` | App and Email, locked |
+| Impact added to your film | `impact_on_film` | App and Email |
+| Changes to impact on your film | `impact_film_change` | App and Email |
+| Impact you added was reviewed | `impact_reviewed` | App and Email |
+| Impact you added was deleted | `impact_removed` | App and Email |
+| Thanks for impact you added | `impact_thanked` | App |
 
-| Row | Group | Field | Card type | Layout that shows the row |
-|---|---|---|---|---|
-| Impact added to your film | Your film | `on_impact_added_to_film` | `impact_on_film` | Regular |
-| Changes to impact on your film | Your film | `on_impact_changed_on_film` | `impact_film_change` | Regular |
-| Impact you added was reviewed | Impact story you added | `on_impact_reviewed` | `impact_reviewed` | Regular and admin |
-| Impact you added was deleted | Impact story you added | `on_impact_deleted` | `impact_removed` | Regular |
-| Thanks for impact you added | Impact story you added | `on_impact_thanked` | `impact_thanked` | Regular and admin |
-
-- Superusers and managers see the admin layout. Everyone else, editors and
-  curators included, sees the regular layout.
-- A row that the admin layout hides keeps its saved channel, App by default.
-- `impact_moderation` has no row. Moderators always receive it in the app.
+- Every user sees every row.
+- Moderators need the review notice to run the review queue. Its row is
+  locked, and every moderator receives it in the app and by email.
 
 ## Delivery rules
 
@@ -133,13 +133,15 @@ These rules apply to every card in the flow table, in this order:
    same type, from the same actor, for the same entry and event, created in the
    last 5 minutes.
 3. The recipient's channel for the card type applies. Off skips the card.
-4. With Email, the email is queued after the save commits. A Celery worker
-   that consumes the `email_tasks` queue must run for it to be sent. The
-   subject is `[<portal name>] <message>`, without the message's final period.
-   The body holds the message, a "View it here" link, and a link to the
-   preferences.
+4. With Email, the email is queued with the card. A Celery worker that
+   consumes the `email_tasks` queue must run for it to be sent. The subject is
+   `[<portal name>] <message>`, without the message's final period. The body
+   holds the message, a "View it here" link, and a link to the preferences.
 
-A failed notification is logged and never fails the save.
+The cards are created after the save commits, by the Domain event's handler. A
+Celery worker that consumes the `short_tasks` queue must run for them to
+appear. A failed handler is retried, then waits for a replay. It never fails the
+save. See [Domain events](../technical/domain-events.md).
 
 ## Test accounts
 

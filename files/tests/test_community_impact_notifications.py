@@ -2,11 +2,15 @@ import json
 from datetime import date
 from unittest.mock import patch
 
+from django.db import transaction
 from django.test import TestCase
 
+from events.models import DomainEvent, EventHandlerRun, HandlerRunStatus
+from files.community_impact_events import record_impact_created
 from files.models import CommunityImpact, Media
 from files.tests.helpers import create_test_media, create_test_user
 from notifications import community_impact
+from notifications.event_handlers import notify_impact_approved
 from notifications.models import Notification, NotificationType
 from notifications.preferences import get_or_create_preferences
 
@@ -37,17 +41,19 @@ def screening_fields(**overrides):
 
 class CommunityImpactNotificationTestCase(TestCase):
     def setUp(self):
-        self.owner = create_test_user(name="Film Owner")
-        self.contributor = create_test_user(name="Dewi Lestari")
-        self.superuser = create_test_user(is_superuser=True)
-        self.manager = create_test_user(is_manager=True)
-        self.editor = create_test_user(is_editor=True)
-        self.curator = create_test_user(is_curator=True)
+        # Email reaches only a user with an address.
+        self.owner = create_test_user(name="Film Owner", email="owner@example.com")
+        self.contributor = create_test_user(name="Dewi Lestari", email="contributor@example.com")
+        self.superuser = create_test_user(is_superuser=True, email="superuser@example.com")
+        self.manager = create_test_user(is_manager=True, email="manager@example.com")
+        self.editor = create_test_user(is_editor=True, email="editor@example.com")
+        self.curator = create_test_user(is_curator=True, email="curator@example.com")
         self.moderators = [self.superuser, self.manager, self.editor, self.curator]
         self.media = create_test_media(self.owner)
         Media.objects.filter(pk=self.media.pk).update(title="Monsoon Diary")
         self.media.refresh_from_db()
         self.film_url = f"/view?m={self.media.friendly_token}&tab=impact"
+        self.deliver = self.enterContext(patch("notifications.channels.EmailChannel.deliver"))
 
     def create_impact(self, status=CommunityImpact.APPROVED, user=None, **overrides):
         return CommunityImpact.objects.create(
@@ -57,35 +63,50 @@ class CommunityImpactNotificationTestCase(TestCase):
     def review_url(self, impact):
         return f"/manage/film-impact/{impact.uid}/review"
 
-    def submit(self, user, payload=None):
+    def request(self, user, method, url, payload=None):
+        """Send a request as ``user`` and run its on-commit callbacks, as a real request does.
+
+        The view emits its Domain event inside the request's transaction, and the notification handler runs from
+        the event's on-commit dispatch, which ``TestCase`` otherwise never fires.
+        """
+
         self.client.force_login(user)
-        return self.client.post(
-            f"/api/v1/media/{self.media.friendly_token}/community-impacts",
-            data=json.dumps(payload or SCREENING_PAYLOAD),
-            content_type="application/json",
+        send = getattr(self.client, method)
+        with self.captureOnCommitCallbacks(execute=True):
+            if payload is None:
+                return send(url)
+            return send(url, data=json.dumps(payload), content_type="application/json")
+
+    def submit(self, user, payload=None):
+        return self.request(
+            user, "post", f"/api/v1/media/{self.media.friendly_token}/community-impacts", payload or SCREENING_PAYLOAD
         )
 
     def edit(self, user, impact, payload):
-        self.client.force_login(user)
-        return self.client.patch(
-            f"/api/v1/media/{self.media.friendly_token}/community-impacts/{impact.uid}",
-            data=json.dumps(payload),
-            content_type="application/json",
+        return self.request(
+            user, "patch", f"/api/v1/media/{self.media.friendly_token}/community-impacts/{impact.uid}", payload
         )
 
     def delete(self, user, impact):
-        self.client.force_login(user)
-        return self.client.delete(f"/api/v1/media/{self.media.friendly_token}/community-impacts/{impact.uid}")
+        return self.request(user, "delete", f"/api/v1/media/{self.media.friendly_token}/community-impacts/{impact.uid}")
 
     def review(self, user, impact, payload):
-        self.client.force_login(user)
-        return self.client.patch(
-            f"/api/v1/manage_film_impact/{impact.uid}", data=json.dumps(payload), content_type="application/json"
-        )
+        return self.request(user, "patch", f"/api/v1/manage_film_impact/{impact.uid}", payload)
 
     def remove_on_review_page(self, user, impact):
-        self.client.force_login(user)
-        return self.client.delete(f"/api/v1/manage_film_impact/{impact.uid}")
+        return self.request(user, "delete", f"/api/v1/manage_film_impact/{impact.uid}")
+
+    def record_submission(self, impact):
+        with self.captureOnCommitCallbacks(execute=True), transaction.atomic():
+            record_impact_created(impact.user, impact)
+
+    def emailed(self):
+        """Who was handed an email, and for which type, in the order the emails went out."""
+
+        return [(call.args[0].recipient, call.args[0].notification_type) for call in self.deliver.call_args_list]
+
+    def handler_status(self, handler):
+        return EventHandlerRun.objects.get(handler=f"notifications.event_handlers.{handler}").status
 
     def notifications_for(self, user):
         return list(Notification.objects.filter(recipient=user).order_by("created_at"))
@@ -160,13 +181,66 @@ class SubmissionNotificationTests(CommunityImpactNotificationTestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertTrue(CommunityImpact.objects.filter(uid=response.json()["uid"]).exists())
+        self.assertEqual(self.handler_status("notify_impact_submitted"), HandlerRunStatus.FAILED)
+        self.assertFalse(Notification.objects.exists())
+
+    def test_the_submission_is_recorded_and_notifies_only_after_it_commits(self):
+        self.client.force_login(self.contributor)
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            response = self.client.post(
+                f"/api/v1/media/{self.media.friendly_token}/community-impacts",
+                data=json.dumps(SCREENING_PAYLOAD),
+                content_type="application/json",
+            )
+        impact = CommunityImpact.objects.get(uid=response.json()["uid"])
+        event = DomainEvent.objects.get()
+        self.assertEqual(
+            (event.type, event.actor, event.payload),
+            ("community_impact.submitted", self.contributor, {"impact_id": impact.pk, "resubmitted": False}),
+        )
+        self.assertFalse(Notification.objects.exists())
+
+        for callback in callbacks:
+            with self.captureOnCommitCallbacks(execute=True):
+                callback()
+
+        self.assertEqual(Notification.objects.count(), len(self.moderators))
+
+    def test_moderators_get_the_review_notice_by_email_even_with_email_turned_off(self):
+        preferences = get_or_create_preferences(self.manager)
+        preferences.set_channels(NotificationType.IMPACT_MODERATION, ["in_app"])
+        preferences.save()
+
+        self.submit(self.contributor)
+
+        self.assertCountEqual(
+            self.emailed(), [(moderator, NotificationType.IMPACT_MODERATION) for moderator in self.moderators]
+        )
+
+    def test_an_entry_reviewed_before_the_handler_runs_asks_no_one_to_review_it(self):
+        self.client.force_login(self.contributor)
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            response = self.client.post(
+                f"/api/v1/media/{self.media.friendly_token}/community-impacts",
+                data=json.dumps(SCREENING_PAYLOAD),
+                content_type="application/json",
+            )
+        CommunityImpact.objects.filter(uid=response.json()["uid"]).update(status=CommunityImpact.APPROVED)
+
+        for callback in callbacks:
+            with self.captureOnCommitCallbacks(execute=True):
+                callback()
+
+        self.assertFalse(Notification.objects.exists())
+        self.assertEqual(self.handler_status("notify_impact_submitted"), HandlerRunStatus.SUCCEEDED)
 
 
 class ReviewNotificationTests(CommunityImpactNotificationTestCase):
     def setUp(self):
         super().setUp()
         self.impact = self.create_impact(status=CommunityImpact.WAITING_APPROVAL)
-        community_impact.on_impact_submitted(self.contributor, self.impact)
+        self.record_submission(self.impact)
+        self.deliver.reset_mock()
 
     def test_approval_tells_the_owner_and_the_contributor(self):
         response = self.review(self.manager, self.impact, {"status": CommunityImpact.APPROVED})
@@ -190,6 +264,52 @@ class ReviewNotificationTests(CommunityImpactNotificationTestCase):
             "cinemata",
             ["Monsoon Diary"],
         )
+
+    def test_approval_is_emailed_to_the_owner_and_the_contributor(self):
+        self.review(self.manager, self.impact, {"status": CommunityImpact.APPROVED})
+
+        self.assertCountEqual(
+            self.emailed(),
+            [(self.owner, NotificationType.IMPACT_ON_FILM), (self.contributor, NotificationType.IMPACT_REVIEWED)],
+        )
+
+    def test_turning_email_off_keeps_the_card_in_the_app(self):
+        preferences = get_or_create_preferences(self.contributor)
+        preferences.set_channels(NotificationType.IMPACT_REVIEWED, ["in_app"])
+        preferences.save()
+
+        self.review(self.manager, self.impact, {"status": CommunityImpact.APPROVED})
+
+        self.assertEqual(self.only_notification_for(self.contributor).notification_type, "impact_reviewed")
+        self.assertEqual(self.emailed(), [(self.owner, NotificationType.IMPACT_ON_FILM)])
+
+    def test_a_handler_that_runs_twice_notifies_once(self):
+        self.review(self.manager, self.impact, {"status": CommunityImpact.APPROVED})
+        Notification.objects.update(is_read=True)
+        event = DomainEvent.objects.get(type="community_impact.approved")
+
+        notify_impact_approved(event)
+
+        self.assertEqual(len(self.notifications_for(self.owner)), 1)
+        self.assertEqual(len(self.notifications_for(self.contributor)), 1)
+
+    def test_an_entry_deleted_before_the_handler_runs_completes_quietly(self):
+        self.client.force_login(self.manager)
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            self.client.patch(
+                f"/api/v1/manage_film_impact/{self.impact.uid}",
+                data=json.dumps({"status": CommunityImpact.APPROVED}),
+                content_type="application/json",
+            )
+        CommunityImpact.objects.filter(pk=self.impact.pk).delete()
+
+        for callback in callbacks:
+            with self.captureOnCommitCallbacks(execute=True):
+                callback()
+
+        self.assertEqual(self.notifications_for(self.owner), [])
+        self.assertEqual(self.notifications_for(self.contributor), [])
+        self.assertEqual(self.handler_status("notify_impact_approved"), HandlerRunStatus.SUCCEEDED)
 
     def test_approval_marks_every_review_card_read(self):
         self.review(self.manager, self.impact, {"status": CommunityImpact.APPROVED})
@@ -442,6 +562,25 @@ class PublishedEntryNotificationTests(CommunityImpactNotificationTestCase):
 
         self.assertFalse(Notification.objects.exists())
 
+    def test_moderator_delete_records_a_snapshot_of_the_deleted_entry(self):
+        self.remove_on_review_page(self.manager, self.impact)
+
+        event = DomainEvent.objects.get(type="community_impact.deleted")
+        self.assertEqual(
+            event.payload,
+            {
+                "impact_uid": str(self.impact.uid),
+                "media_id": self.media.pk,
+                "contributor_id": self.contributor.pk,
+                "category": CommunityImpact.SCREENING,
+                "removed_by_moderator": True,
+            },
+        )
+        self.assertCountEqual(
+            self.emailed(),
+            [(self.owner, NotificationType.IMPACT_FILM_CHANGE), (self.contributor, NotificationType.IMPACT_REMOVED)],
+        )
+
     def test_moderator_deleting_a_waiting_entry_tells_no_one(self):
         waiting = self.create_impact(status=CommunityImpact.WAITING_APPROVAL, title="Busan screening")
 
@@ -456,9 +595,10 @@ class ThanksTests(CommunityImpactNotificationTestCase):
         self.impact = self.create_impact()
 
     def thank(self, user, impact=None):
-        self.client.force_login(user)
         impact = impact or self.impact
-        return self.client.post(f"/api/v1/media/{self.media.friendly_token}/community-impacts/{impact.uid}/thanks")
+        return self.request(
+            user, "post", f"/api/v1/media/{self.media.friendly_token}/community-impacts/{impact.uid}/thanks"
+        )
 
     def film_page_entry(self, user):
         self.client.force_login(user)
@@ -488,6 +628,17 @@ class ThanksTests(CommunityImpactNotificationTestCase):
         )
         self.assertEqual(notification.actor, self.owner)
         self.assertEqual(self.notifications_for(self.owner), [])
+        # A thank-you stays in the app unless the contributor turns on email.
+        self.assertEqual(self.emailed(), [])
+
+    def test_a_contributor_who_turns_on_email_gets_the_thanks_by_email(self):
+        preferences = get_or_create_preferences(self.contributor)
+        preferences.set_channels(NotificationType.IMPACT_THANKED, ["in_app", "email"])
+        preferences.save()
+
+        self.thank(self.owner)
+
+        self.assertEqual(self.emailed(), [(self.contributor, NotificationType.IMPACT_THANKED)])
 
     def test_an_entry_is_thanked_once(self):
         self.thank(self.owner)
@@ -573,3 +724,4 @@ class ThanksTests(CommunityImpactNotificationTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.impact.refresh_from_db()
         self.assertIsNotNone(self.impact.thanked_at)
+        self.assertEqual(self.handler_status("notify_impact_thanked"), HandlerRunStatus.FAILED)

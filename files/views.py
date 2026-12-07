@@ -57,12 +57,12 @@ from events.service import emit
 from users.models import User
 
 from . import lists
-from .community_impact_notifications import (
+from .community_impact_events import (
     impact_content,
-    notify_impact_created,
-    notify_impact_deleted,
-    notify_impact_thanked,
-    notify_impact_updated,
+    record_impact_created,
+    record_impact_deleted,
+    record_impact_thanked,
+    record_impact_updated,
 )
 from .draft_utils import apply_media_draft, apply_tags, draft_license_error, form_data_to_draft_metadata
 from .forms import ContactForm, EditSubtitleForm, MediaForm, SubtitleForm
@@ -3038,9 +3038,10 @@ class CommunityImpactList(APIView):
                 if community_impact_auto_approves(request.user, media)
                 else CommunityImpact.WAITING_APPROVAL
             )
-            impact = serializer.save(user=request.user, media=media, status=new_status)
+            with transaction.atomic():
+                impact = serializer.save(user=request.user, media=media, status=new_status)
+                record_impact_created(request.user, impact)
             invalidate_media_cache(media.friendly_token)
-            notify_impact_created(request.user, impact)
             data = dict(serializer.data)
             data.update(community_impact_viewer_flags(request.user, impact, media.user_id))
             return Response(data, status=status.HTTP_201_CREATED)
@@ -3089,8 +3090,9 @@ class CommunityImpactDetail(APIView):
         previous_status = impact.status
         previous_content = impact_content(impact)
         new_status = impact.status if keeps_status else CommunityImpact.WAITING_APPROVAL
-        impact = serializer.save(status=new_status)
-        notify_impact_updated(request.user, impact, previous_status, previous_content)
+        with transaction.atomic():
+            impact = serializer.save(status=new_status)
+            record_impact_updated(request.user, impact, previous_status, previous_content)
         data = dict(CommunityImpactSerializer(impact, context={"request": request}).data)
         data.update(community_impact_viewer_flags(request.user, impact, media.user_id))
         return Response(data)
@@ -3102,8 +3104,9 @@ class CommunityImpactDetail(APIView):
         media, impact = found
         if not community_impact_viewer_flags(request.user, impact, media.user_id)["viewer_can_delete"]:
             return Response({"detail": "bad permissions"}, status=status.HTTP_403_FORBIDDEN)
-        impact.delete()
-        notify_impact_deleted(request.user, impact)
+        with transaction.atomic():
+            impact.delete()
+            record_impact_deleted(request.user, impact)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -3126,11 +3129,16 @@ class CommunityImpactThanks(CommunityImpactDetail):
             return Response({"detail": "bad permissions"}, status=status.HTTP_403_FORBIDDEN)
 
         thanked_at = timezone.now()
-        if CommunityImpact.objects.filter(pk=impact.pk, thanked_at__isnull=True).update(thanked_at=thanked_at):
+        with transaction.atomic():
+            thanked = CommunityImpact.objects.filter(pk=impact.pk, thanked_at__isnull=True).update(
+                thanked_at=thanked_at
+            )
+            if thanked:
+                record_impact_thanked(request.user, impact)
+        if thanked:
             impact.thanked_at = thanked_at
             # update() skips save(), which is what clears the cached media detail.
             invalidate_media_cache(media.friendly_token)
-            notify_impact_thanked(request.user, impact)
         else:
             impact.refresh_from_db(fields=["thanked_at"])
 

@@ -37,3 +37,25 @@ SUBTITLE_GENERATED = define(EventSpec("subtitle.generated", 1, ("subtitle_id", "
 USER_ROLE_CHANGED = define(EventSpec("user.role_changed", 1, ("user_id", "added_roles", "removed_roles")))
 # A visitor created an account through signup.
 USER_REGISTERED = define(EventSpec("user.registered", 1, ("user_id",)))
+
+# Community impact. ``impact_id`` is the ``files.CommunityImpact`` row.
+# An entry now waits for review: a new entry, or, with ``resubmitted``, an edit that sent a published one back.
+COMMUNITY_IMPACT_SUBMITTED = define(EventSpec("community_impact.submitted", 1, ("impact_id", "resubmitted")))
+# An entry was published by a moderator's review, or added by a moderator. ``with_edits`` is true when a moderator
+# changed it while it waited.
+COMMUNITY_IMPACT_APPROVED = define(EventSpec("community_impact.approved", 1, ("impact_id", "with_edits")))
+# A moderator turned an entry down.
+COMMUNITY_IMPACT_REJECTED = define(EventSpec("community_impact.rejected", 1, ("impact_id",)))
+# A published entry was edited and stays published: by a moderator, or, with ``by_owner``, by the film's owner.
+COMMUNITY_IMPACT_EDITED = define(EventSpec("community_impact.edited", 1, ("impact_id", "by_owner")))
+# An entry was deleted. The entry is gone, so the payload keeps what the handler needs to name it.
+# ``removed_by_moderator`` is true when a moderator deleted a published entry.
+COMMUNITY_IMPACT_DELETED = define(
+    EventSpec(
+        "community_impact.deleted",
+        1,
+        ("impact_uid", "media_id", "contributor_id", "category", "removed_by_moderator"),
+    )
+)
+# The film's owner thanked the contributor of a published entry. An entry is thanked once.
+COMMUNITY_IMPACT_THANKED = define(EventSpec("community_impact.thanked", 1, ("impact_id",)))
