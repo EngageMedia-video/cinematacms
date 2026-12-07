@@ -38,8 +38,11 @@ export function useUpdateNotificationPreferences() {
 			}
 			return r.json();
 		},
-		onSuccess: (data) => {
+		onSuccess: async (data) => {
 			window.CinemataAnalytics?.track('notification_preferences_save');
+			// A fetch still in flight may carry the choices from before this save, so stop it before
+			// storing the answer. Later refetches still run and show newer choices.
+			await queryClient.cancelQueries({ queryKey: ['notification-preferences'] });
 			queryClient.setQueryData(['notification-preferences'], data);
 		},
 	});
