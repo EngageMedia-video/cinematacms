@@ -226,8 +226,8 @@ class ProfileCard:
         handle_size, handle_line = _px(12), _px(16)
         max_width = _px(228)
         tracking = -0.3 * SCALE
-        lines = _wrap(self.name, lambda text: _text_width(text, name_size, 600, tracking), max_width, max_lines=2)
-        handle = _wrap(self.handle, lambda text: _text_width(text, handle_size, 500), max_width, max_lines=1)[0]
+        lines = wrap_text(self.name, lambda text: _text_width(text, name_size, 600, tracking), max_width, max_lines=2)
+        handle = wrap_text(self.handle, lambda text: _text_width(text, handle_size, 500), max_width, max_lines=1)[0]
         content_height = len(lines) * name_line + _px(4) + handle_line
         top = _px(55) + (_px(96) - content_height) / 2
         for line in lines:
@@ -248,7 +248,9 @@ class ProfileCard:
                 text_left = left + icon.width + _px(12)
                 # As in Figma, a label may run past its grid column; it stops at the next item or the text block edge.
                 right = left + column_width - _px(4) if column + 1 < len(row) else _px(20 + 228)
-                label = _wrap(label, lambda text: _text_width(text, _px(10), 400), right - text_left, max_lines=1)[0]
+                label = wrap_text(label, lambda text: _text_width(text, _px(10), 400), right - text_left, max_lines=1)[
+                    0
+                ]
                 text_top = top + (row_height - _px(10)) / 2
                 _draw_text(draw, (text_left, text_top), label, _px(10), 400, _px(10), DETAIL_COLOR)
             top += row_height + _px(4)
@@ -262,9 +264,11 @@ class ProfileCard:
         else:
             face = Image.new("RGB", (diameter, diameter), gradient.initials_fill)
             draw = ImageDraw.Draw(face)
-            initials = _initials(self.name)
+            letters = initials(self.name)
             size = round(diameter * 0.36)
-            _draw_text(draw, (0, 0), initials, size, 600, diameter, gradient.initials_text, width=diameter)
+            # Wide letters, such as Malayalam ones, shrink to fit the circle; the widest Latin pairs reach 0.74.
+            size = min(size, math.floor(size * 0.75 * diameter / _text_width(letters, size, 600)))
+            _draw_text(draw, (0, 0), letters, size, 600, diameter, gradient.initials_text, width=diameter)
         card.paste(face, position, _circle_mask(diameter))
 
 
@@ -318,11 +322,31 @@ def _without_emoji(text):
     return " ".join("".join(kept).split())
 
 
-def _initials(name):
+def initials(name):
+    """The letters an avatar without a photo shows: the first letters of the first and last words."""
     words = name.split()
-    if len(words) == 1:
-        return words[0][0]
-    return f"{words[0][0]}{words[-1][0]}"
+    letters = [_initial(word) for word in (words[:1] if len(words) == 1 else (words[0], words[-1]))]
+    # An Arabic letter joins the next one, as in a word; a zero width non-joiner keeps the initials apart.
+    if len(letters) == 2 and all(unicodedata.bidirectional(letter[0]) == "AL" for letter in letters):
+        return "\u200c".join(letters)
+    return "".join(letters)
+
+
+def _initial(word):
+    """The word's first letter with its accents, but not its vowel signs."""
+    # Thai and Lao write these vowels before the consonant they follow.
+    start = 0
+    while start < len(word) - 1 and word[start] in "\u0e40\u0e41\u0e42\u0e43\u0e44\u0ec0\u0ec1\u0ec2\u0ec3\u0ec4":
+        start += 1
+    letter = word[start]
+    # Accents, nuktas and kana voicing marks stay. Vowel signs, tone marks and viramas do not: their combining
+    # classes are 0, the fixed positions 10 to 199, and 9.
+    for character in word[start + 1 :]:
+        combining_class = unicodedata.combining(character)
+        if combining_class == 0 or 9 <= combining_class <= 199:
+            break
+        letter += character
+    return letter
 
 
 def _px(value):
@@ -489,7 +513,8 @@ def _visual_order(runs):
     return runs
 
 
-def _wrap(text, measure, max_width, max_lines):
+def wrap_text(text, measure, max_width, max_lines):
+    """Break text into at most max_lines lines that fit max_width; a cut last line ends with an ellipsis."""
     lines, current = [], ""
     for word in text.split():
         candidate = f"{current} {word}".strip()
@@ -500,19 +525,41 @@ def _wrap(text, measure, max_width, max_lines):
             lines.append(current)
         current = word
         while measure(current) > max_width:
-            cut = len(current) - 1
-            while cut > 1 and measure(current[:cut]) > max_width:
+            clusters = _clusters(current)
+            if len(clusters) == 1:
+                break
+            cut = len(clusters) - 1
+            while cut > 1 and measure("".join(clusters[:cut])) > max_width:
                 cut -= 1
-            lines.append(current[:cut])
-            current = current[cut:]
+            lines.append("".join(clusters[:cut]))
+            current = "".join(clusters[cut:])
     if current:
         lines.append(current)
     if len(lines) <= max_lines:
         return lines
     last = lines[max_lines - 1]
     while last and measure(f"{last}…") > max_width:
-        last = last[:-1].rstrip()
+        last = "".join(_clusters(last)[:-1]).rstrip()
     return [*lines[: max_lines - 1], f"{last}…"]
+
+
+def _clusters(text):
+    """Split text where a line can break: never between a letter and its marks, after a virama that joins the next
+    consonant, or around a joiner. Roughly the grapheme clusters of Unicode UAX #29."""
+    clusters = []
+    for character in text:
+        previous = clusters[-1][-1] if clusters else ""
+        if clusters and (
+            unicodedata.category(character).startswith("M")
+            # Thai and Lao SARA AM are spacing marks (UAX #29, GB9a).
+            or character in "\u0e33\u0eb3\u200c\u200d"
+            or previous == "\u200d"
+            or (unicodedata.combining(previous) == 9 and unicodedata.category(character).startswith("L"))
+        ):
+            clusters[-1] += character
+        else:
+            clusters.append(character)
+    return clusters
 
 
 def _color_at(stops, position):

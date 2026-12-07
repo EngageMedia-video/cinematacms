@@ -1,3 +1,4 @@
+import math
 import tempfile
 from copy import deepcopy
 from datetime import date, datetime
@@ -13,7 +14,7 @@ from PIL import Image
 from files.models import CommunityImpact
 from files.tests.helpers import create_test_media
 from users.models import User
-from users.share_card import joined_label, profile_share_image
+from users.share_card import initials, joined_label, profile_share_image, wrap_text
 
 HERMETIC_DJANGO_VITE = deepcopy(settings.DJANGO_VITE)
 HERMETIC_DJANGO_VITE["default"]["dev_mode"] = True
@@ -221,6 +222,25 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
 
         self.assertNotEqual(self.shared_tags()["og:image"], card_in_chiang_mai)
 
+    def test_wide_initials_stay_inside_the_avatar(self):
+        # Malayalam letters are wide: two of them at the size Latin initials use would run past the circle.
+        User.objects.filter(pk=self.member.pk).update(name="അനിൽ കുമാർ")
+        scale = 1200 / 420
+        # The avatar circle of the Figma frame: 110 px wide at (277, 38).
+        radius = 110 * scale / 2
+        center_x, center_y = 277 * scale + radius, 38 * scale + radius
+
+        with Image.open(self.card_file(self.shared_tags())) as card:
+            ink_near_the_rim = [
+                (x, y)
+                for x in range(round(center_x - radius), round(center_x + radius))
+                for y in range(round(center_y - 50), round(center_y + 50))
+                if radius - 16 < math.hypot(x - center_x, y - center_y) < radius - 4
+                and sum(card.getpixel((x, y))) < 3 * 128
+            ]
+
+        self.assertEqual(ink_near_the_rim, [])
+
     def test_a_vietnamese_name_gets_its_own_card(self):
         User.objects.filter(pk=self.member.pk).update(name="Nguyễn Thị Ánh")
 
@@ -347,3 +367,35 @@ class JoinedLabelTests(SimpleTestCase):
 
     def test_a_member_in_their_first_year_shows_the_month_they_joined(self):
         self.assertEqual(joined_label(noon(2026, 3, 10), noon(2026, 12, 5)), "Joined Mar 2026")
+
+
+class WrapTextTests(SimpleTestCase):
+    # Each example measures text by its number of code points.
+    def test_a_long_word_breaks_only_where_no_mark_or_conjunct_is_split(self):
+        # Thai: the tone mark and SARA AM stay on NO NU, and SARA I on DO DEK.
+        self.assertEqual(wrap_text("น้ำใจดี", len, 2, max_lines=4), ["น้ำ", "ใจ", "ดี"])
+        # Devanagari: a virama joins the next consonant into a conjunct, and the vowel sign stays on it.
+        self.assertEqual(wrap_text("क्षत्रिय", len, 3, max_lines=4), ["क्ष", "त्रि", "य"])
+
+    def test_a_cut_line_ends_after_a_whole_conjunct(self):
+        self.assertEqual(wrap_text("कक्ष क", len, 4, max_lines=1), ["क…"])
+
+
+class InitialsTests(SimpleTestCase):
+    def test_the_first_and_last_words_give_the_initials(self):
+        self.assertEqual(initials("JEN TARNATE"), "JT")
+        self.assertEqual(initials("JEN MARIE TARNATE"), "JT")
+        self.assertEqual(initials("MADONNA"), "M")
+
+    def test_an_initial_skips_the_thai_and_lao_vowels_written_before_their_consonant(self):
+        self.assertEqual(initials("เกศินี วงศ์ดี"), "กว")
+        self.assertEqual(initials("ແກ້ວ ໄຊ"), "ກຊ")
+
+    def test_an_initial_keeps_its_accent_but_not_a_vowel_sign(self):
+        self.assertEqual(initials("E\u0301MILE ZOLA"), "E\u0301Z")
+        self.assertEqual(initials("प्रिया शर्मा"), "पश")
+        self.assertEqual(initials("សុខ ចាន់"), "សច")
+
+    def test_arabic_initials_stay_apart(self):
+        # A zero width non-joiner, so MEEM does not join HAH as it would in a word.
+        self.assertEqual(initials("محمد حسن"), "م\u200cح")
