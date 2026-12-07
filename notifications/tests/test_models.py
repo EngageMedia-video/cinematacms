@@ -34,6 +34,11 @@ class NotificationTypeEnumTest(TestCase):
             "media_uploaded",
             "media_reported",
             "role_upgraded",
+            "user_registered",
+            "upload_received",
+            "media_published",
+            "visibility_changed",
+            "subtitle_generated",
         }
         actual = {choice.value for choice in NotificationType}
         self.assertEqual(actual, expected)

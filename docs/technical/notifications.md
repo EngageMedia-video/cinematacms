@@ -3,13 +3,14 @@
 A Notification is a message to one Recipient about one Domain event. The
 `notifications` app creates every Notification from a
 [Domain event](domain-events.md): domain code emits the event inside its
-transaction, and the notification handler turns it into notification types and
-Recipients after the commit. Issue #1019 holds the design and #1148 this part
-of it. Terms follow [`GLOSSARY.md`](../../GLOSSARY.md).
+transaction, apart from the upload and signup exceptions below, and the
+notification handler turns it into notification types and Recipients after the commit. Issue
+#1019 holds the design, #1148 the registry and #1149 the types that replaced
+the legacy emails. Terms follow [`GLOSSARY.md`](../../GLOSSARY.md).
 
 ```mermaid
 flowchart LR
-  view["View: comment, like, playlist add"] -->|"emit() in the same transaction"| event[("DomainEvent")]
+  view["Domain code: views, media operations, tasks, admin, signup"] -->|"emit() in the same transaction,<br/>except media.uploaded and user.registered"| event[("DomainEvent")]
   event -->|worker| handler["notifications/event_handlers.py"]
   handler -->|"notify() or notify_many()"| row[("Notification row = in-app")]
   row -->|email chosen| outbox[("email_delivery outbox,<br/>re-checks the preference at send")]
@@ -40,8 +41,60 @@ the handler, instead of during the request.
 | `like` | `media.liked` | owner | yes | in-app |
 | `added_to_playlist` | `media.added_to_playlist` | owner | yes | in-app |
 | `follow`, `new_media` | none until the follow API exists | | yes | in-app, email / in-app |
-| `media_uploaded`, `media_reported` | none until #1149 | staff | no | in-app, email |
-| `role_upgraded` | none until #1149 | the user | no | in-app, email |
+| `media_uploaded` | `media.uploaded` | Staff | no | in-app, email |
+| `upload_received` (Confirmation) | `media.uploaded` | owner | yes | in-app, email |
+| `media_published` | `media.published` | owner, when the Actor is not the owner | yes | in-app, email |
+| `visibility_changed` | `media.visibility_changed` | owner, when the Actor is not the owner | yes | in-app, email |
+| `media_reported` | `media.reported` | Staff | no | in-app, email |
+| `subtitle_generated` | `subtitle.generated` | owner | yes | in-app, email |
+| `role_upgraded` | `user.role_changed`, when a role was added | the user | no | in-app, email |
+| `user_registered` | `user.registered` | Staff | yes | in-app, email |
+
+Staff are active users with `is_manager` or `is_editor`. `ADMIN_EMAIL_LIST`
+now only receives the contact form, which writes to addresses that are not
+users.
+
+### Where the events come from
+
+| Event | Emitted by | Actor |
+|---|---|---|
+| `media.uploaded` | `uploader.views.record_upload`, after the insert, for a resumable (TUS) upload and for `POST /api/v1/media` | the uploader |
+| `media.published` | `files/media_operations.py`, when it records Published | the Actor of the change that completed Listed, `None` for the system |
+| `media.visibility_changed` | `files/media_operations.py`, for every change of Visibility | the Actor of the change, `None` for the schedule and reports |
+| `media.reported` | `save_user_action`, in the transaction that stores the report and its count, once per reporter and media inside `REPORT_NOTIFICATION_WINDOW_SECONDS` | the reporter, `None` when signed out |
+| `subtitle.generated` | `whisper_transcribe`, in the transaction that stores the subtitle | `None` |
+| `user.role_changed` | `UserAdmin.save_model`, when a role field changed | the admin user |
+| `user.registered` | allauth's `user_signed_up` signal, for a form or social signup | the new user |
+
+Media created by a management command or the admin, and accounts created by an
+admin or `createsuperuser`, record no upload or signup event.
+
+Two events are recorded after their change commits, each in a transaction of
+its own:
+
+- `media.uploaded`: the Media insert cannot share a transaction with the event,
+  because `media_init` runs in `post_save` and queues encoding tasks that must
+  find the committed row. If recording the event fails, the upload still
+  succeeds, so a retry never stores a second Media.
+- `user.registered`: allauth saves the account and only then sends
+  `user_signed_up`, outside any transaction this code controls.
+
+For these two, a crash between the change and the event, or a failure to record
+the event, loses that change's notices: no event row exists for
+`recover_domain_events` to dispatch.
+
+Inside `one_edit()`, which the edit form and the admin use, an edit records at
+most one `media.visibility_changed`, from the Visibility before the edit to the
+one after it, and at most one `media.published`. The change that first makes a
+Media Listed sets `published` in its `media.visibility_changed` payload, and the
+owner hears about it only through `media_published`. Review decisions are not
+Visibility changes. A review that makes a Media Listed for the first time
+records `media.published`, so the owner gets `media_published`; any other
+review decision notifies nobody. The payload's `reason` tells the owner
+why the system changed the Visibility: `schedule`, `reports`, or empty.
+
+`media_published`, `visibility_changed` and `role_upgraded` have no throttle,
+because each notification stands for one change.
 
 For `comment.posted`, each person gets at most one notification. The handler
 tries `mention`, then `reply`, then `comment`, and stops at the first type that
@@ -89,7 +142,10 @@ as in-app plus email. A user who has never saved a preference and turned off
 
 The v1 API at `/api/v1/notifications/preferences/` keeps its shape until the
 settings page moves to the registry in #1150. It maps each field onto
-`channels_by_type`:
+`channels_by_type`. The types #1149 added have no v1 field, so no page can turn
+them off until the settings page from #1150 lists every type in the registry.
+Release #1149 together with #1150, so recipients can turn off the notices
+that allow it, such as `user_registered`, from the day they start:
 
 | v1 field | Type |
 |---|---|
@@ -122,6 +178,30 @@ choice saved here; after a rollback of the code, the previous release shows
 those stale values. A later release drops the columns, the trigger and its
 function. The reverse of `0003` restores
 the columns from `channels_by_type`.
+
+## Behaviour changes in #1149
+
+Copy these into the release notes of the release that ships #1149. That
+release must also ship #1150, whose settings page holds the preferences these
+notes describe.
+
+- Owners and Staff get in-app notifications, with preferences on the
+  notification settings page, for the notices that used to be email only.
+- Upload, report and signup notices go to managers and editors instead of
+  `ADMIN_EMAIL_LIST`. Signup notices can be turned off; upload and report
+  notices always keep their in-app notification.
+- Owners no longer get the "published" notice for their own publish. A
+  scheduled publish sends one.
+- Owners now hear when the schedule, reports or Staff change a film's
+  Visibility. The schedule-close notice is sent only when the schedule changed
+  the Visibility. If the owner already applied the after-expiry state by saving
+  the edit form, nothing is sent.
+- Media created by a management command no longer sends an upload notice.
+- A role change made in the admin by any admin user, not only a superuser, now
+  notifies the user about added roles.
+- The `USERS_NOTIFICATIONS` and `ADMINS_NOTIFICATIONS` settings are removed. A
+  deployment that overrode them in `local_settings.py` should delete the
+  override.
 
 ## Add a notification type
 
