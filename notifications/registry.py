@@ -55,6 +55,15 @@ class NotificationSpec:
     throttle_window: timedelta | None = THROTTLE_WINDOW
     # A Confirmation is the one notification an Actor gets about their own change.
     is_confirmation: bool = False
+    # The settings page shows the description under the label, and a group as a subheading inside the category.
+    description: str = ""
+    group: str = ""
+    # shown_to(user) -> bool: whether the settings page lists the type for this user. None lists it for everyone.
+    # Hiding the row changes nothing else: the user still gets the type, with their stored choice or the default.
+    shown_to: Callable[..., bool] | None = None
+
+    def is_shown_to(self, user) -> bool:
+        return self.shown_to is None or self.shown_to(user)
 
     def resolve_channels(self, override) -> tuple[str, ...]:
         """The Delivery channels for this type, given the user's stored override or ``None``.

@@ -128,6 +128,46 @@ describe('NotificationPreferencesForm', () => {
 		expect(box('App', 'Subtitles are ready')).not.toBeChecked();
 	});
 
+	it('shows each group subheading once, above its first type, and each description under its label', () => {
+		const impactType = (key, label, group, description) => ({
+			key,
+			label,
+			description,
+			group,
+			user_can_disable: true,
+			channels: ['in_app'],
+		});
+		hookMocks.queryState.data = {
+			...PAGE,
+			categories: [
+				{
+					key: 'community_impact',
+					label: 'Community Impact',
+					types: [
+						impactType('impact_on_film', 'Impact added to your film', 'Your film', 'On your film.'),
+						impactType('impact_film_change', 'Changes to impact on your film', 'Your film', 'Edits.'),
+						impactType('impact_thanked', 'Thanks for impact you added', 'Impact story you added', ''),
+					],
+				},
+			],
+		};
+		renderForm();
+
+		const impact = within(screen.getByRole('group', { name: 'Community Impact' }));
+		expect(impact.getAllByText('Your film')).toHaveLength(1);
+		expect(
+			impact.getByText('Your film').compareDocumentPosition(impact.getByText('Impact added to your film'))
+		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(
+			impact
+				.getByText('Changes to impact on your film')
+				.compareDocumentPosition(impact.getByText('Impact story you added'))
+		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(box('App', 'Impact added to your film')).toHaveAccessibleDescription('On your film.');
+		expect(box('Email', 'Impact added to your film')).toHaveAccessibleDescription('On your film.');
+		expect(box('App', 'Thanks for impact you added')).not.toHaveAttribute('aria-describedby');
+	});
+
 	it('ticks each delivery channel the API returns', () => {
 		renderForm();
 

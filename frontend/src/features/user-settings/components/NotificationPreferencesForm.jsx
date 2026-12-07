@@ -20,10 +20,11 @@ function alwaysOnText(type, deliveryChannels) {
 	return `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)} are always on`;
 }
 
-function DeliveryChannelCell({ label, checked, disabled, onChange }) {
+function DeliveryChannelCell({ label, describedBy, checked, disabled, onChange }) {
 	return (
 		<CheckboxButton
 			aria-label={label}
+			aria-describedby={describedBy}
 			checked={checked}
 			disabled={disabled}
 			onChange={onChange}
@@ -137,34 +138,50 @@ export function NotificationPreferencesForm() {
 									{category.label}
 								</span>
 							</legend>
-							{category.types.map((type) => {
+							{category.types.map((type, index) => {
 								const choice = choiceFor(type);
 								const locked = !type.user_can_disable;
+								// A group's subheading goes above its first type.
+								const startsGroup = type.group && type.group !== category.types[index - 1]?.group;
+								const descriptionId = type.description ? `${type.key}-description` : undefined;
 								return (
-									<div
-										key={type.key}
-										className="flex min-h-[52px] items-center border-0 border-t border-solid border-border-subtle sm:min-h-[44px]"
-									>
-										<span className="sticky left-0 z-[1] flex min-w-[150px] flex-1 flex-col bg-bg-surface py-1 pr-2 sm:min-w-[160px]">
-											<span className="text-[13px] leading-5 tracking-normal text-text-subtle">
-												{type.label}
+									<React.Fragment key={type.key}>
+										{startsGroup && (
+											<span className="sticky left-0 block w-fit pb-[4px] pt-[10px] text-[12px] font-semibold uppercase leading-4 tracking-[0.04em] text-text-muted">
+												{type.group}
 											</span>
-											{locked && (
-												<span className="text-[12px] leading-4 text-text-muted">
-													{alwaysOnText(type, deliveryChannels)}
+										)}
+										<div className="flex min-h-[52px] items-center border-0 border-t border-solid border-border-subtle sm:min-h-[44px]">
+											<span className="sticky left-0 z-[1] flex min-w-[150px] flex-1 flex-col bg-bg-surface py-1 pr-2 sm:min-w-[160px]">
+												<span className="text-[13px] leading-5 tracking-normal text-text-subtle">
+													{type.label}
 												</span>
-											)}
-										</span>
-										{deliveryChannels.map((channel) => (
-											<DeliveryChannelCell
-												key={channel.key}
-												label={`${channel.label} for ${type.label}`}
-												checked={choice.includes(channel.key)}
-												disabled={locked || isPending}
-												onChange={() => toggleChannel(type, channel.key)}
-											/>
-										))}
-									</div>
+												{type.description && (
+													<span
+														id={descriptionId}
+														className="text-[12px] leading-4 text-text-muted"
+													>
+														{type.description}
+													</span>
+												)}
+												{locked && (
+													<span className="text-[12px] leading-4 text-text-muted">
+														{alwaysOnText(type, deliveryChannels)}
+													</span>
+												)}
+											</span>
+											{deliveryChannels.map((channel) => (
+												<DeliveryChannelCell
+													key={channel.key}
+													label={`${channel.label} for ${type.label}`}
+													describedBy={descriptionId}
+													checked={choice.includes(channel.key)}
+													disabled={locked || isPending}
+													onChange={() => toggleChannel(type, channel.key)}
+												/>
+											))}
+										</div>
+									</React.Fragment>
 								);
 							})}
 						</fieldset>

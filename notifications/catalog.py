@@ -14,7 +14,7 @@ FOLLOWING = define_category(NotificationCategory("following", "Following")).key
 STAFF = define_category(NotificationCategory("staff", "Staff")).key
 ACCOUNT = define_category(NotificationCategory("account", "Account")).key
 MY_MEDIA = define_category(NotificationCategory("my_media", "My media")).key
-COMMUNITY_IMPACT = define_category(NotificationCategory("community_impact", "Community impact")).key
+COMMUNITY_IMPACT = define_category(NotificationCategory("community_impact", "Community Impact")).key
 
 # What each role lets the user do, for role_upgraded. Keys are the ``users.models.ROLE_FIELDS``.
 ROLE_DESCRIPTIONS = {
@@ -404,6 +404,25 @@ def render_impact_thanked(*, recipient, actor, target, context):
 IN_APP_AND_EMAIL = (IN_APP, EMAIL)
 IN_APP_ONLY = (IN_APP,)
 
+# The settings page's subheadings inside Community Impact.
+IMPACT_ON_YOUR_FILM = "Your film"
+IMPACT_YOU_ADDED = "Impact story you added"
+
+
+def _reviews_impact_as_admin(user) -> bool:
+    """Admins and editors run the impact review queue, so their settings page leaves out the film owner's rows."""
+
+    return user.is_superuser or user.is_manager or user.is_editor
+
+
+def _owns_films_on_settings_page(user) -> bool:
+    return not _reviews_impact_as_admin(user)
+
+
+def _no_settings_row(user) -> bool:
+    return False
+
+
 COMMENT = define(NotificationSpec("comment", "New comment on your media", COMMENTS, IN_APP_AND_EMAIL, render_comment))
 REPLY = define(NotificationSpec("reply", "Reply to your comment", COMMENTS, IN_APP_AND_EMAIL, render_reply))
 LIKE = define(NotificationSpec("like", "Someone liked your media", ACTIVITY, IN_APP_ONLY, render_like))
@@ -509,6 +528,7 @@ SUBTITLE_GENERATED = define(
 # notification behind another's; notifications.community_impact keys its own throttle on the entry instead.
 # Moderators need the review notice to run the review queue, so it has no preference and always arrives in-app and
 # by email. A thank-you is a small courtesy, so it stays in-app unless the contributor turns on email.
+# The settings page shows admins and editors only the rows about impact they added, and nobody the review notice.
 IMPACT_MODERATION = define(
     NotificationSpec(
         "impact_moderation",
@@ -518,6 +538,7 @@ IMPACT_MODERATION = define(
         render_impact_moderation,
         user_can_disable=False,
         throttle_window=None,
+        shown_to=_no_settings_row,
     )
 )
 IMPACT_ON_FILM = define(
@@ -528,6 +549,9 @@ IMPACT_ON_FILM = define(
         IN_APP_AND_EMAIL,
         render_impact_on_film,
         throttle_window=None,
+        description="Live or waiting for review, and when someone else\u2019s entry is approved.",
+        group=IMPACT_ON_YOUR_FILM,
+        shown_to=_owns_films_on_settings_page,
     )
 )
 IMPACT_FILM_CHANGE = define(
@@ -538,6 +562,9 @@ IMPACT_FILM_CHANGE = define(
         IN_APP_AND_EMAIL,
         render_impact_film_change,
         throttle_window=None,
+        description="When a Moderator or Curator edits an entry on your film.",
+        group=IMPACT_ON_YOUR_FILM,
+        shown_to=_owns_films_on_settings_page,
     )
 )
 IMPACT_REVIEWED = define(
@@ -548,6 +575,8 @@ IMPACT_REVIEWED = define(
         IN_APP_AND_EMAIL,
         render_impact_reviewed,
         throttle_window=None,
+        description="Approved or not approved, with the reviewer\u2019s note if there is one.",
+        group=IMPACT_YOU_ADDED,
     )
 )
 IMPACT_REMOVED = define(
@@ -558,6 +587,9 @@ IMPACT_REMOVED = define(
         IN_APP_AND_EMAIL,
         render_impact_removed,
         throttle_window=None,
+        description="When a moderator deleted an impact that was previously approved.",
+        group=IMPACT_YOU_ADDED,
+        shown_to=_owns_films_on_settings_page,
     )
 )
 IMPACT_THANKED = define(
@@ -568,5 +600,7 @@ IMPACT_THANKED = define(
         IN_APP_ONLY,
         render_impact_thanked,
         throttle_window=None,
+        description="When a filmmaker thanks you for adding impact.",
+        group=IMPACT_YOU_ADDED,
     )
 )

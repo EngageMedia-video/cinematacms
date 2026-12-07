@@ -105,23 +105,25 @@ When an entry is approved, rejected, or deleted, every moderator's unread
 
 ## Preferences
 
-Each user picks the channels for each row in the **Community impact** group of
+Each user picks the channels for each row in the **Community Impact** group of
 the preferences on the Notifications page (`/notifications/#preferences`). Each
 row has an **App** and an **Email** checkbox. Clearing **App** turns the row
 off, with no card and no email.
 
-| Row | Card type | Default channels |
-|---|---|---|
-| An impact story needs a moderator | `impact_moderation` | App and Email, locked |
-| Impact added to your film | `impact_on_film` | App and Email |
-| Changes to impact on your film | `impact_film_change` | App and Email |
-| Impact you added was reviewed | `impact_reviewed` | App and Email |
-| Impact you added was deleted | `impact_removed` | App and Email |
-| Thanks for impact you added | `impact_thanked` | App |
+| Subheading | Row | Description | Card type | Default channels | Admin view |
+|---|---|---|---|---|---|
+| Your film | Impact added to your film | Live or waiting for review, and when someone else’s entry is approved. | `impact_on_film` | App and Email | Hidden |
+| Your film | Changes to impact on your film | When a Moderator or Curator edits an entry on your film. | `impact_film_change` | App and Email | Hidden |
+| Impact story you added | Impact you added was reviewed | Approved or not approved, with the reviewer’s note if there is one. | `impact_reviewed` | App and Email | Shown |
+| Impact story you added | Impact you added was deleted | When a moderator deleted an impact that was previously approved. | `impact_removed` | App and Email | Hidden |
+| Impact story you added | Thanks for impact you added | When a filmmaker thanks you for adding impact. | `impact_thanked` | App | Shown |
 
-- Every user sees every row.
-- Moderators need the review notice to run the review queue. Its row is
-  locked, and every moderator receives it in the app and by email.
+- Superusers, managers, and editors see the admin view. Everyone else,
+  curators included, sees every row.
+- A row that the admin view hides keeps the channels saved before the role
+  changed, or its default. The settings API refuses a change to it.
+- `impact_moderation` has no row. Moderators need the review notice to run the
+  review queue, so every moderator receives it in the app and by email.
 
 ## Delivery rules
 

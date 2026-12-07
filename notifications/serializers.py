@@ -55,7 +55,7 @@ class NotificationPagination(PageNumberPagination):
 class ChannelsByTypeSerializer(serializers.Serializer):
     """A change to some types' Delivery channels: ``{"channels_by_type": {"like": [], "comment": ["email"]}}``.
 
-    Types left out keep their current choice.
+    Types left out keep their current choice. The view passes the user in the context as ``user``.
     """
 
     channels_by_type = serializers.DictField(
@@ -72,7 +72,9 @@ class ChannelsByTypeSerializer(serializers.Serializer):
             except LookupError:
                 errors[key] = "Unknown notification type."
                 continue
-            if not spec.user_can_disable:
+            if not spec.is_shown_to(self.context["user"]):
+                errors[key] = "This notification is not on your settings page."
+            elif not spec.user_can_disable:
                 errors[key] = "This notification cannot be changed."
             elif len(set(channels)) != len(channels):
                 errors[key] = "Each delivery channel can appear once."
@@ -98,12 +100,14 @@ def preferences_page(preferences) -> dict:
                     {
                         "key": spec.key,
                         "label": spec.label,
+                        "description": spec.description,
+                        "group": spec.group,
                         "user_can_disable": spec.user_can_disable,
                         "channels": list(preferences.channels_for(spec.key)),
                     }
                     for spec in specs
                 ],
             }
-            for category, specs in settings_categories()
+            for category, specs in settings_categories(preferences.user)
         ],
     }

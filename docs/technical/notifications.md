@@ -34,6 +34,9 @@ the handler, instead of during the request.
 | `user_can_disable` | `False` sends every default channel whatever the user chose, so the user cannot change the type. |
 | `throttle_window` | Defaults to 5 minutes. `None` turns the throttle off. |
 | `is_confirmation` | A Confirmation is the one notification an Actor gets about their own change. |
+| `description` | Optional line under the label on the settings page. |
+| `group` | Optional subheading inside the category on the settings page. Types with the same group sit together under it. |
+| `shown_to` | Optional `shown_to(user) -> bool`. The settings page lists the type only for users it returns true for. `None` lists it for everyone. A hidden type still reaches the user, with their stored choice or its default. |
 
 | Type | Event | Recipient | Can disable | Default channels |
 |---|---|---|---|---|
@@ -206,7 +209,7 @@ as `on_comment`, and was removed in #1150.
       "key": "comments",
       "label": "Comments",
       "types": [
-        {"key": "comment", "label": "New comment on your media", "user_can_disable": true, "channels": ["in_app", "email"]}
+        {"key": "comment", "label": "New comment on your media", "description": "", "group": "", "user_can_disable": true, "channels": ["in_app", "email"]}
       ]
     }
   ]
@@ -214,17 +217,25 @@ as `on_comment`, and was removed in #1150.
 ```
 
 Categories appear in the order `catalog.py` defines them, and types in the
-order of their `define()` calls.
+order of their `define()` calls. The page leaves out every type whose
+`shown_to` returns false for the user, and a category with no type left.
+For Community Impact, admins and editors (superusers, managers and editors) see
+only "Impact you added was reviewed" and "Thanks for impact you added". Everyone
+else, curators included, also sees the film owner's rows and "Impact you added
+was deleted". Nobody sees `impact_moderation`, which moderators always get.
 
 `PATCH` takes the types to change and returns the page:
 `{"channels_by_type": {"like": [], "comment": ["email"]}}`. Types left out
 keep their choice. The request fails with 400, and saves nothing, when it names
-an unknown type, an unknown or repeated Delivery channel, or any change to a
-type that cannot be disabled.
+an unknown type, an unknown or repeated Delivery channel, any change to a type
+that cannot be disabled, or any change to a type that the user's page leaves
+out.
 
 The page shows one checkbox per Delivery channel, and each turns on and off on
 its own. A type with no channel ticked is off. A type that cannot be disabled
-shows every channel ticked and locked, with "App and Email are always on".
+shows every channel ticked and locked, with "App and Email are always on". A
+type's `description` shows under its label, and each `group` shows as a
+subheading above the first type in it.
 
 ## Behaviour changes in the #1150 follow-up
 
