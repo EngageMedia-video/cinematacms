@@ -1,6 +1,5 @@
 from django.db.models import Max, Q
 from django.urls import reverse
-from django.utils import timezone
 from django.utils.html import strip_tags
 from rest_framework import serializers
 
@@ -318,6 +317,12 @@ class ManageCommunityImpactSerializer(serializers.ModelSerializer):
             current = {field: getattr(self.instance, field) for field in IMPACT_DETAIL_FIELD_DEFAULTS}
             cleaned = validate_impact_category_fields({**current, **attrs, "category": category})
             attrs.update({field: cleaned[field] for field in IMPACT_DETAIL_FIELD_DEFAULTS})
+
+        # Legacy entries have no year, so their event date is the only date they have.
+        year = attrs.get("year", self.instance.year)
+        event_date = attrs.get("event_date", self.instance.event_date)
+        if year is None and event_date is None:
+            raise serializers.ValidationError({"event_date": ["This entry has no year, so it needs an event date."]})
         return attrs
 
     class Meta:
@@ -800,7 +805,6 @@ class PrivateJournalNoteSerializer(serializers.ModelSerializer):
 class CommunityImpactSerializer(serializers.ModelSerializer):
     author_name = serializers.ReadOnlyField(source="user.name")
     author_username = serializers.ReadOnlyField(source="user.username")
-    event_date = serializers.DateField(required=False, default=timezone.localdate)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     category_label = serializers.CharField(source="get_category_display", read_only=True)
     country_label = serializers.CharField(source="get_country_display", read_only=True)

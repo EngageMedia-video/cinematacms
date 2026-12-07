@@ -21,7 +21,7 @@ from django.contrib.postgres.search import SearchVectorField
 from django.core.files import File
 from django.core.validators import RegexValidator
 from django.db import DatabaseError, connection, models, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.db.models.functions import Coalesce, ExtractYear
 from django.db.models.signals import (
     m2m_changed,
@@ -2583,6 +2583,18 @@ class PrivateJournalNote(models.Model):
         super(PrivateJournalNote, self).save(*args, **kwargs)
 
 
+def community_impact_date_ordering(descending=True):
+    """Order impacts by the year they happened, then by the exact day where one is known.
+
+    Legacy entries have no year, so they sort by their event date's year. Entries
+    with neither come last in both directions.
+    """
+    impact_year = Coalesce("year", ExtractYear("event_date"))
+    if descending:
+        return [impact_year.desc(nulls_last=True), F("event_date").desc(nulls_last=True), "-add_date"]
+    return [impact_year.asc(nulls_last=True), F("event_date").asc(nulls_last=True), "-add_date"]
+
+
 class CommunityImpact(models.Model):
     SCREENING = "screening"
     ARTICLE = "article"
@@ -2635,8 +2647,10 @@ class CommunityImpact(models.Model):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=WAITING_APPROVAL, db_index=True)
     title = models.CharField(max_length=200)
     details = models.TextField(blank=True, default="")
-    # Date the entry was reported; ``year`` is when the impact itself happened.
-    event_date = models.DateField()
+    # ``year`` is when the impact happened; the submission form asks for nothing
+    # finer. ``event_date`` is the exact day when it is known: legacy entries carry
+    # one, and moderators can set it. It is never filled in from the submission day.
+    event_date = models.DateField(null=True, blank=True)
     year = models.PositiveSmallIntegerField(null=True, blank=True)
     is_online = models.BooleanField(default=False)
     city = models.CharField(max_length=100, blank=True, default="")
@@ -2661,12 +2675,7 @@ class CommunityImpact(models.Model):
     edit_date = models.DateTimeField(auto_now=True)
 
     class Meta:
-        # Legacy entries have no year, so they sort by the year they were reported.
-        ordering = [
-            Coalesce("year", ExtractYear("event_date")).desc(),
-            "-event_date",
-            "-add_date",
-        ]
+        ordering = community_impact_date_ordering()
         indexes = [
             models.Index(fields=["media", "category"]),
             models.Index(fields=["status", "category"]),

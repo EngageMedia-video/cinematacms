@@ -173,7 +173,6 @@ class CommunityImpactAdmin(admin.ModelAdmin):
         "user__email",
     ]
     date_hierarchy = "event_date"
-    ordering = ("-event_date", "-add_date")
     autocomplete_fields = ["media", "user"]
     readonly_fields = ("uid", "url_display", "add_date", "edit_date")
     list_select_related = ("media", "user")

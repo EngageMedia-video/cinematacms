@@ -225,7 +225,8 @@ class CommunityImpactCategoryEndpointTests(TestCase):
         self.assertEqual(impact.city, "Hanoi")
         self.assertEqual(impact.country, "VN")
         self.assertEqual(impact.organiser, "Youth Media Collective")
-        self.assertEqual(impact.event_date, timezone.localdate())
+        # The year is the only date the form asks for; the submission day is not the event date.
+        self.assertIsNone(impact.event_date)
         body = response.json()
         self.assertEqual(body["country_label"], "Viet Nam")
         self.assertEqual(body["category_label"], "Screened In")

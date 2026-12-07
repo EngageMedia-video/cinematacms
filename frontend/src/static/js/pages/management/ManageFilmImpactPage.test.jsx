@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -87,5 +87,81 @@ describe('ManageFilmImpactPage edit form', () => {
 		expect(alert).toHaveTextContent('year: This field is required.');
 		expect(alert).toHaveTextContent('award result: This field is required.');
 		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+	});
+
+	it('shows the year and saves an entry that has no exact event date', async () => {
+		const user = userEvent.setup();
+		const yearOnlyEntry = { ...AWARD_ENTRY, event_date: null, year: 2025 };
+		const fetchMock = vi
+			.fn()
+			.mockImplementationOnce(() => jsonResponse(yearOnlyEntry))
+			.mockImplementationOnce(() => jsonResponse(yearOnlyEntry));
+		vi.stubGlobal('fetch', fetchMock);
+
+		render(<ManageFilmImpactPage />);
+
+		const eventDate = await screen.findByLabelText('Event date');
+		expect(screen.getByText('Year: 2025')).toBeVisible();
+		expect(eventDate).toHaveValue('');
+		expect(eventDate).not.toBeRequired();
+
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+		expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ event_date: null });
+	});
+});
+
+describe('ManageFilmImpactPage list', () => {
+	beforeEach(() => {
+		window.history.pushState({}, '', '/manage/film-impact');
+	});
+
+	afterEach(() => {
+		window.history.pushState({}, '', '/');
+		vi.unstubAllGlobals();
+	});
+
+	it('shows the year for an entry that has no exact event date', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() =>
+				jsonResponse({
+					count: 2,
+					next: null,
+					previous: null,
+					results: [
+						{
+							...AWARD_ENTRY,
+							edit_url: `/manage/film-impact/${UID}/edit`,
+							add_date: '2026-12-01T10:00:00Z',
+						},
+						{
+							...AWARD_ENTRY,
+							uid: '3f2b8c1e-0000-4000-8000-000000000002',
+							title: 'Special Mention',
+							event_date: null,
+							year: 2025,
+							edit_url: '/manage/film-impact/3f2b8c1e-0000-4000-8000-000000000002/edit',
+							add_date: '2026-12-01T10:00:00Z',
+						},
+					],
+				})
+			)
+		);
+
+		render(<ManageFilmImpactPage />);
+
+		const eventDateCell = (title) => {
+			const row = screen.getByRole('link', { name: title }).closest('tr');
+			const column = screen
+				.getAllByRole('columnheader')
+				.findIndex((header) => header.textContent === 'Event date');
+			return within(row).getAllByRole('cell')[column];
+		};
+
+		await screen.findByRole('link', { name: 'Special Mention' });
+		expect(eventDateCell('Special Mention')).toHaveTextContent(/^2025$/);
+		expect(eventDateCell('Best Documentary')).toHaveTextContent(/^2026-05-29$/);
 	});
 });

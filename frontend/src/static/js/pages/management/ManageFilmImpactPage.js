@@ -65,6 +65,15 @@ function formatDate(value, withTime) {
 	return withTime ? date.toLocaleString() : date.toLocaleDateString();
 }
 
+// New entries record only the year the impact happened; legacy entries have an exact day.
+function formatEventDate(item) {
+	if (item.event_date) {
+		return formatDate(item.event_date, false);
+	}
+
+	return item.year ? String(item.year) : '-';
+}
+
 function userLabel(user) {
 	if (!user) {
 		return '-';
@@ -253,6 +262,7 @@ export class ManageFilmImpactPage extends Page {
 						details: data.details || '',
 						status: data.status || 'waiting_approval',
 						event_date: data.event_date || '',
+						year: data.year || null,
 						url: data.url || '',
 						media: data.media || null,
 						user: data.user || null,
@@ -326,7 +336,7 @@ export class ManageFilmImpactPage extends Page {
 				category: this.state.form.category,
 				details: this.state.form.details,
 				status: this.state.form.status,
-				event_date: this.state.form.event_date,
+				event_date: this.state.form.event_date || null,
 				url: this.state.form.url,
 			}),
 		})
@@ -348,6 +358,7 @@ export class ManageFilmImpactPage extends Page {
 						details: data.details || '',
 						status: data.status || 'waiting_approval',
 						event_date: data.event_date || '',
+						year: data.year || null,
 						url: data.url || '',
 						media: data.media || null,
 						user: data.user || null,
@@ -546,6 +557,7 @@ export class ManageFilmImpactPage extends Page {
 					<div className="manage-film-impact-page__meta">
 						<span>Media: {this.state.form.media ? this.state.form.media.title : '-'}</span>
 						<span>Submitted by: {userLabel(this.state.form.user)}</span>
+						<span>Year: {this.state.form.year || '-'}</span>
 					</div>
 
 					<label>
@@ -610,7 +622,6 @@ export class ManageFilmImpactPage extends Page {
 							name="event_date"
 							value={this.state.form.event_date}
 							onChange={this.onFormFieldChange}
-							required
 						/>
 						{this.renderFieldError('event_date')}
 					</label>
@@ -723,7 +734,7 @@ export class ManageFilmImpactPage extends Page {
 					</td>
 					<td>{item.media ? <a href={item.media.url}>{item.media.title}</a> : '-'}</td>
 					<td>{userLabel(item.user)}</td>
-					<td>{formatDate(item.event_date, false)}</td>
+					<td>{formatEventDate(item)}</td>
 					<td>{formatDate(item.add_date, true)}</td>
 					<td className={isMenuOpen ? 'manage-film-impact-page__action-cell--open' : ''}>
 						<div className="manage-film-impact-page__row-menu">
