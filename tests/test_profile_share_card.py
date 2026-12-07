@@ -359,6 +359,21 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
         self.assertFalse(User.objects.filter(pk=member_id).exists())
         self.assertIn("PermissionError", logs.output[0])
 
+    @override_settings(USE_X_ACCEL_REDIRECT=False)
+    def test_a_card_left_behind_by_a_failed_cleanup_is_not_served_once_the_account_is_deleted(self):
+        card_url = self.shared_tags()["og:image"].removeprefix(HOST)
+
+        with (
+            mock.patch("pathlib.Path.unlink", autospec=True, side_effect=PermissionError),
+            self.assertLogs("django.test", "ERROR"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.member.delete()
+        response = self.client.get(card_url)
+
+        self.assertTrue(self.card_file({"og:image": f"{HOST}{card_url}"}).exists())
+        self.assertEqual(response.status_code, 404)
+
     def test_the_card_shows_an_uploaded_photo_in_the_avatar_circle(self):
         photo = self.media_root / "userlogos" / "jen-photo.jpg"
         photo.parent.mkdir(parents=True)

@@ -19,6 +19,7 @@ from functools import cache
 from pathlib import Path
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError, features
@@ -689,3 +690,12 @@ def remove_cards(user_id):
     """Remove a member's cards, so a deleted account's name and photo are no longer public."""
     for card in (Path(settings.MEDIA_ROOT) / CARD_DIR).glob(f"{user_id}-*.jpg"):
         card.unlink(missing_ok=True)
+
+
+def card_owner_exists(path):
+    """Whether the member a card path such as ``profile_cards/12-<digest>.jpg`` names still has an account.
+
+    The media view serves a card only then, so a card that a failed cleanup left behind is not public.
+    """
+    match = re.fullmatch(rf"{CARD_DIR}/(\d+)-[0-9a-f]{{16}}\.jpg", path)
+    return match is not None and get_user_model().objects.filter(pk=int(match.group(1))).exists()

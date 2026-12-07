@@ -393,6 +393,13 @@ class SecureMediaView(View):
             logger.warning(f"Invalid file path detected: {file_path}")
             raise Http404("Invalid file path")
 
+        # A profile card is served only while its member's account exists, so a card left behind is not.
+        if file_path.startswith("profile_cards/"):
+            from users.share_card import card_owner_exists
+
+            if not card_owner_exists(file_path):
+                raise Http404("Profile card not found")
+
         # Check if it's a public file that bypasses media permissions
         if self._is_public_media_file(file_path):
             logger.debug(f"Serving public media file: {file_path}")
