@@ -520,7 +520,7 @@ def _draw_text(draw, origin, text, size, weight, line_height, color, width=None,
     if width is not None:
         left += (width - _text_width(text, size, weight, tracking)) / 2
     baseline = top + (line_height - ascent - descent) / 2 + ascent
-    for face, font, run in _visual_order(runs):
+    for face, font, run in visual_order(runs, key=lambda run: run[2]):
         if tracking and face.inter:
             # Pillow has no letter spacing, so each character is placed where the kerned text puts it.
             for index, character in enumerate(run):
@@ -533,16 +533,47 @@ def _draw_text(draw, origin, text, size, weight, line_height, color, width=None,
             left += font.getlength(run)
 
 
-def _visual_order(runs):
-    """Raqm orders the characters in a run. A line that starts right to left, such as an Arabic name, also
-    places its runs from right to left."""
-    for character in "".join(run for *_, run in runs):
+def visual_order(runs, key=lambda run: run):
+    """Place a line's runs as the Unicode bidirectional algorithm (UAX #9) does; Raqm orders the characters in each.
+
+    The line reads in the direction of its first strong character. A span of runs in the other direction keeps
+    its own reading order, so a Latin and Thai span in an Arabic line stays left to right, to the left of the Arabic.
+    """
+    directions = [_direction(key(run)) for run in runs]
+    right_to_left = next((direction for direction in directions if direction), "L") == "R"
+    levels = []
+    for index, direction in enumerate(directions):
+        if direction is None:
+            # A run without letters, such as digits, joins the runs around it when both read the same way.
+            before = next((other for other in reversed(directions[:index]) if other), None)
+            after = next((other for other in directions[index + 1 :] if other), None)
+            direction = before if before == after else ("R" if right_to_left else "L")
+        # Embedding levels: right-to-left text is level 1; left-to-right text is 0, or 2 inside a right-to-left line.
+        levels.append(1 if direction == "R" else 2 * right_to_left)
+    order = list(range(len(runs)))
+    # Rule L2: from the highest level down to 1, reverse each stretch of runs at that level or higher.
+    for level in range(max(levels, default=0), 0, -1):
+        start = 0
+        while start < len(order):
+            if levels[order[start]] < level:
+                start += 1
+                continue
+            end = start
+            while end < len(order) and levels[order[end]] >= level:
+                end += 1
+            order[start:end] = order[start:end][::-1]
+            start = end
+    return [runs[index] for index in order]
+
+
+def _direction(text):
+    for character in text:
         direction = unicodedata.bidirectional(character)
         if direction == "L":
-            return runs
+            return "L"
         if direction in ("R", "AL"):
-            return runs[::-1]
-    return runs
+            return "R"
+    return None
 
 
 def wrap_text(text, measure, max_width, max_lines):

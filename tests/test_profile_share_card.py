@@ -14,7 +14,7 @@ from PIL import Image
 from files.models import CommunityImpact
 from files.tests.helpers import create_test_media
 from users.models import User
-from users.share_card import initials, joined_label, profile_share_image, wrap_text
+from users.share_card import initials, joined_label, profile_share_image, visual_order, wrap_text
 
 HERMETIC_DJANGO_VITE = deepcopy(settings.DJANGO_VITE)
 HERMETIC_DJANGO_VITE["default"]["dev_mode"] = True
@@ -470,3 +470,20 @@ class InitialsTests(SimpleTestCase):
     def test_arabic_initials_stay_apart(self):
         # A zero width non-joiner, so MEEM does not join HAH as it would in a word.
         self.assertEqual(initials("محمد حسن"), "م\u200cح")
+
+
+class VisualOrderTests(SimpleTestCase):
+    # Each run is the text one font draws.
+    def test_a_right_to_left_line_places_its_runs_from_right_to_left(self):
+        self.assertEqual(visual_order(["أحمد ", "ALI ", "حسن"]), ["حسن", "ALI ", "أحمد "])
+
+    def test_a_left_to_right_span_in_a_right_to_left_line_keeps_its_order(self):
+        # The Latin and Thai runs read left to right, so they stay in that order, to the left of the Arabic run.
+        self.assertEqual(visual_order(["أحمد ", "SOMCHAI ", "สมชาย"]), ["SOMCHAI ", "สมชาย", "أحمد "])
+
+    def test_a_right_to_left_span_in_a_left_to_right_line_reads_from_right_to_left(self):
+        self.assertEqual(visual_order(["ALI ", "أحمد ", "އަހުމަދު"]), ["ALI ", "އަހުމަދު", "أحمد "])
+
+    def test_a_run_without_letters_follows_the_runs_around_it(self):
+        # The digits sit between two Latin runs, so they stay between them.
+        self.assertEqual(visual_order(["أحمد ", "JEN ", "2 ", "สมชาย"]), ["JEN ", "2 ", "สมชาย", "أحمد "])
