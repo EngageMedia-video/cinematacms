@@ -31,7 +31,7 @@ the handler, instead of during the request.
 | `category` | Settings page group, such as `comments` or `staff`. It must be defined with `define_category()`. |
 | `default_channels` | Delivery channels for a user who has not chosen: `(IN_APP,)` or `(IN_APP, EMAIL)`. |
 | `render` | `render(*, recipient, actor, target, context)` returns a `Rendered` with the in-app message, `action_url`, `metadata`, email subject and email body. |
-| `user_can_disable` | `False` keeps the in-app notification whatever the user chose. Email stays the user's choice. |
+| `user_can_disable` | `False` sends every default channel whatever the user chose, so the user cannot change the type. |
 | `throttle_window` | Defaults to 5 minutes. `None` turns the throttle off. |
 | `is_confirmation` | A Confirmation is the one notification an Actor gets about their own change. |
 
@@ -136,9 +136,10 @@ follow-up (#1151).
 `NotificationPreference.channels_by_type` stores only the user's overrides, for
 example `{"comment": ["in_app", "email"], "like": []}`. An empty list means off.
 A missing type follows its `default_channels`. A stored email without in-app
-resolves to in-app plus email; the settings API rejects it. A user who has
-never saved a preference and turned off "Notify me about comments on my
-content" on the account form starts with `{"comment": []}`.
+resolves to in-app plus email; the settings API rejects it. A stored choice
+for a type that cannot be disabled is ignored. A user who has never saved a
+preference and turned off "Notify me about comments on my content" on the
+account form starts with `{"comment": []}`.
 
 Migration `notifications.0003` copies every stored per-type column that differs
 from its default into `channels_by_type`. It also drops the `filter_topics` and
@@ -186,11 +187,23 @@ order of their `define()` calls.
 `{"channels_by_type": {"like": [], "comment": ["in_app"]}}`. Types left out
 keep their choice. The request fails with 400, and saves nothing, when it names
 an unknown type, an unknown or repeated Delivery channel, a channel
-other than in-app without in-app, or `[]` for a type that cannot be disabled.
+other than in-app without in-app, or any change to a type that cannot be
+disabled.
 
 The page shows one checkbox per Delivery channel. Unticking App turns the type
-off and disables the other channels. A type that cannot be disabled shows App
-ticked and locked; its email stays the user's choice.
+off and disables the other channels. A type that cannot be disabled shows
+every channel ticked and locked, with "App and Email are always on".
+
+## Behaviour changes in #1150
+
+Copy these into the same release notes:
+
+- The notification settings page lists every notification type by group, with
+  an App and an Email checkbox for each.
+- Staff upload and report notices, and the role change notice, are always sent
+  in-app and by email. Choices users saved for them earlier no longer count.
+- The v1 preferences API at `/api/v1/notifications/preferences/` is removed.
+  Use `/api/v2/notifications/preferences/`.
 
 ## Behaviour changes in #1149
 
@@ -202,7 +215,7 @@ notes describe.
   notification settings page, for the notices that used to be email only.
 - Upload, report and signup notices go to managers and editors instead of
   `ADMIN_EMAIL_LIST`. Signup notices can be turned off; upload and report
-  notices always keep their in-app notification.
+  notices cannot.
 - Owners no longer get the "published" notice for their own publish. A
   scheduled publish sends one.
 - Owners now hear when the schedule, reports or Staff change a film's

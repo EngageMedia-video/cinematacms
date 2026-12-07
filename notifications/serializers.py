@@ -71,12 +71,12 @@ class ChannelsByTypeSerializer(serializers.Serializer):
             except LookupError:
                 errors[key] = "Unknown notification type."
                 continue
-            if len(set(channels)) != len(channels):
+            if not spec.user_can_disable:
+                errors[key] = "This notification cannot be changed."
+            elif len(set(channels)) != len(channels):
                 errors[key] = "Each delivery channel can appear once."
             elif channels and IN_APP not in channels:
                 errors[key] = "Another delivery channel needs the in-app notification."
-            elif not channels and not spec.user_can_disable:
-                errors[key] = "This notification cannot be turned off."
             else:
                 cleaned[key] = [channel for channel in DELIVERY_CHANNELS if channel in channels]
         if errors:

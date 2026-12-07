@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NotificationPreferencesForm } from './NotificationPreferencesForm';
 
-// The preferences API's answer for a user who turned mentions off and likes by email on.
+// The preferences API's answer for a user who turned mentions and subtitle notices off and likes by email on.
 const PAGE = {
 	delivery_channels: [
 		{ key: 'in_app', label: 'App' },
@@ -63,7 +63,18 @@ const PAGE = {
 					user_can_disable: false,
 					channels: ['in_app', 'email'],
 				},
-				{ key: 'media_reported', label: 'Media was reported', user_can_disable: false, channels: ['in_app'] },
+				{
+					key: 'media_reported',
+					label: 'Media was reported',
+					user_can_disable: false,
+					channels: ['in_app', 'email'],
+				},
+				{
+					key: 'user_registered',
+					label: 'New user registered',
+					user_can_disable: true,
+					channels: ['in_app'],
+				},
 			],
 		},
 		{
@@ -75,6 +86,36 @@ const PAGE = {
 					label: 'Your account role changed',
 					user_can_disable: false,
 					channels: ['in_app', 'email'],
+				},
+			],
+		},
+		{
+			key: 'my_media',
+			label: 'My media',
+			types: [
+				{
+					key: 'upload_received',
+					label: 'Your upload was received',
+					user_can_disable: true,
+					channels: ['in_app', 'email'],
+				},
+				{
+					key: 'media_published',
+					label: 'Your media was published',
+					user_can_disable: true,
+					channels: ['in_app', 'email'],
+				},
+				{
+					key: 'visibility_changed',
+					label: "Your media's visibility changed",
+					user_can_disable: true,
+					channels: ['in_app', 'email'],
+				},
+				{
+					key: 'subtitle_generated',
+					label: 'Automatic subtitles are ready',
+					user_can_disable: true,
+					channels: [],
 				},
 			],
 		},

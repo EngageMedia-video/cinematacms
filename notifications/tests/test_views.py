@@ -547,19 +547,33 @@ class NotificationPreferenceDetailTest(TestCase):
             NotificationPreference.objects.get(user=self.user).channels_by_type, {"follow": ["in_app", "email"]}
         )
 
-    def test_a_type_that_cannot_be_disabled_cannot_be_turned_off(self):
-        resp = self._patch({"role_upgraded": []})
+    def test_a_type_that_cannot_be_disabled_cannot_be_changed(self):
+        self.client.get(PREFERENCES_URL)
+        cases = [
+            ("turned off", []),
+            ("email turned off", ["in_app"]),
+            ("set to its default", ["in_app", "email"]),
+        ]
+        for name, channels in cases:
+            with self.subTest(name):
+                resp = self._patch({"role_upgraded": channels})
 
-        self.assertEqual(resp.status_code, 400)
-        self.assertIn("role_upgraded", resp.json()["channels_by_type"])
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(
+                    resp.json()["channels_by_type"]["role_upgraded"], "This notification cannot be changed."
+                )
+                self.assertEqual(NotificationPreference.objects.get(user=self.user).channels_by_type, {})
+
+    def test_a_stored_choice_for_a_type_that_cannot_be_disabled_is_ignored(self):
+        """Choices saved before these types were locked no longer count."""
+        NotificationPreference.objects.create(
+            user=self.user, channels_by_type={"media_reported": [], "role_upgraded": ["in_app"]}
+        )
+
         types = _page_types(self.client.get(PREFERENCES_URL).json())
+
+        self.assertEqual(types["media_reported"]["channels"], ["in_app", "email"])
         self.assertEqual(types["role_upgraded"]["channels"], ["in_app", "email"])
-
-    def test_email_stays_the_users_choice_for_a_type_that_cannot_be_disabled(self):
-        resp = self._patch({"role_upgraded": ["in_app"]})
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(_page_types(resp.json())["role_upgraded"]["channels"], ["in_app"])
 
     def test_rejects_an_invalid_change_and_saves_none_of_the_request(self):
         self.client.get(PREFERENCES_URL)

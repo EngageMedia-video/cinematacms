@@ -144,13 +144,14 @@ describe('NotificationPreferencesForm', () => {
 		expect(box('Email', 'You were mentioned in a comment')).toBeDisabled();
 	});
 
-	it('shows a type that cannot be disabled as always on, with email still the user’s choice', () => {
+	it('shows every delivery channel of a type that cannot be disabled as always on', () => {
 		renderForm();
 
-		expect(box('App', 'Media was reported')).toBeChecked();
-		expect(box('App', 'Media was reported')).toBeDisabled();
-		expect(box('Email', 'Media was reported')).toBeEnabled();
-		expect(screen.getByText('App is always on')).toBeInTheDocument();
+		for (const channel of ['App', 'Email']) {
+			expect(box(channel, 'Media was reported')).toBeChecked();
+			expect(box(channel, 'Media was reported')).toBeDisabled();
+		}
+		expect(screen.getByText('App and Email are always on')).toBeInTheDocument();
 	});
 
 	it('saves only the types that changed, as delivery channel lists', async () => {
@@ -159,13 +160,13 @@ describe('NotificationPreferencesForm', () => {
 
 		await user.click(box('App', 'New comment on your media'));
 		await user.click(box('Email', 'Someone liked your media'));
-		await user.click(box('Email', 'Media was reported'));
+		await user.click(box('App', 'You were mentioned in a comment'));
 		expect(screen.getByRole('status')).toHaveTextContent('3 unsaved changes');
 		await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
 		expect(hookMocks.mutate).toHaveBeenCalledTimes(1);
 		expect(hookMocks.mutate.mock.calls[0][0]).toEqual({
-			channels_by_type: { comment: [], like: ['in_app', 'email'], media_reported: ['in_app'] },
+			channels_by_type: { comment: [], like: ['in_app', 'email'], mention: ['in_app'] },
 		});
 	});
 

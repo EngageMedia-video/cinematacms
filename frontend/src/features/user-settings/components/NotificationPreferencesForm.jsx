@@ -24,6 +24,13 @@ function sameChannels(a, b) {
 	return a.length === b.length && a.every((channel, i) => channel === b[i]);
 }
 
+// "App is always on", or "App and Email are always on", for a type the user cannot change.
+function alwaysOnText(type, deliveryChannels) {
+	const labels = deliveryChannels.filter((channel) => type.channels.includes(channel.key)).map((c) => c.label);
+	if (labels.length === 1) return `${labels[0]} is always on`;
+	return `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)} are always on`;
+}
+
 function DeliveryChannelCell({ label, checked, disabled, onChange }) {
 	return (
 		<CheckboxButton
@@ -154,7 +161,7 @@ export function NotificationPreferencesForm() {
 											</span>
 											{locked && (
 												<span className="text-[12px] leading-4 text-text-muted">
-													{inApp?.label ?? 'App'} is always on
+													{alwaysOnText(type, deliveryChannels)}
 												</span>
 											)}
 										</span>
@@ -173,7 +180,7 @@ export function NotificationPreferencesForm() {
 												key={channel.key}
 												label={`${channel.label} for ${type.label}`}
 												checked={choice.enabled && choice.extras.includes(channel.key)}
-												disabled={!choice.enabled || isPending}
+												disabled={locked || !choice.enabled || isPending}
 												onChange={() =>
 													updateChoice(type, (prev) => ({
 														extras: prev.extras.includes(channel.key)
@@ -190,11 +197,6 @@ export function NotificationPreferencesForm() {
 					))}
 				</div>
 			</div>
-
-			<p className="m-0 text-[13px] font-normal leading-[20px] tracking-normal text-text-muted">
-				Some updates are always sent by email, such as when your film is published or its visibility window
-				ends.
-			</p>
 
 			{(isDirty || isSaveError || (isSuccess && !isDirty)) && (
 				<div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3 border-0 border-t border-solid border-border-subtle pt-[14px]">

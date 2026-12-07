@@ -49,7 +49,7 @@ class NotificationSpec:
     default_channels: tuple[str, ...]
     # render(*, recipient, actor, target, context) -> Rendered
     render: Callable[..., Rendered]
-    # False keeps the in-app notification whatever the stored preference says. Email stays the user's choice.
+    # False sends every default channel whatever the stored preference says, so the user cannot change the type.
     user_can_disable: bool = True
     # No second notification with the same Recipient, Actor, type and target inside this window. None turns it off.
     throttle_window: timedelta | None = THROTTLE_WINDOW
@@ -60,8 +60,11 @@ class NotificationSpec:
         """The Delivery channels for this type, given the user's stored override or ``None``.
 
         An empty result means off. Otherwise in-app always comes first: no email without the in-app record.
+        A type the user cannot disable ignores the override and keeps its default channels.
         """
 
+        if not self.user_can_disable:
+            override = None
         chosen = self.default_channels if override is None else override
         chosen = {channel for channel in chosen if channel in DELIVERY_CHANNELS}
         if chosen or not self.user_can_disable:
