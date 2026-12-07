@@ -345,6 +345,20 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
         self.assertFalse(card.exists())
         self.assertTrue(other_card.exists())
 
+    def test_an_account_whose_card_cannot_be_removed_is_still_deleted(self):
+        self.shared_tags()
+        member_id = self.member.pk
+
+        with (
+            mock.patch("pathlib.Path.unlink", autospec=True, side_effect=PermissionError),
+            self.assertLogs("django.test", "ERROR") as logs,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.member.delete()
+
+        self.assertFalse(User.objects.filter(pk=member_id).exists())
+        self.assertIn("PermissionError", logs.output[0])
+
     def test_the_card_shows_an_uploaded_photo_in_the_avatar_circle(self):
         photo = self.media_root / "userlogos" / "jen-photo.jpg"
         photo.parent.mkdir(parents=True)

@@ -1,5 +1,3 @@
-from functools import partial
-
 from django.contrib.auth.models import AbstractUser
 from django.db import models, transaction
 from django.db.models.signals import post_delete, post_save
@@ -292,8 +290,15 @@ def delete_content(sender, instance, **kwargs):
 def delete_share_cards(sender, instance, **kwargs):
     from users.share_card import remove_cards
 
-    # Once the deletion commits, so a deletion that rolls back keeps the cards. A failure is logged, not raised.
-    transaction.on_commit(partial(remove_cards, instance.pk), robust=True)
+    # Read now: Django clears the primary key once the deletion is done.
+    user_id = instance.pk
+
+    def remove_share_cards():
+        remove_cards(user_id)
+
+    # Once the deletion commits, so a deletion that rolls back keeps the cards. Django logs a failure by the
+    # callback's __qualname__, which a functools.partial lacks.
+    transaction.on_commit(remove_share_cards, robust=True)
 
 
 class BlackListedEmail(models.Model):
