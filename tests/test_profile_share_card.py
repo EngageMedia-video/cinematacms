@@ -166,6 +166,44 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
         self.assertIn("no bundled font covers a character", logs.output[0])
         self.assertNotIn("አበበ", logs.output[0])
 
+    def test_a_name_no_bundled_font_covers_removes_the_card_of_the_earlier_name(self):
+        earlier_card = self.card_file(self.shared_tags())
+        User.objects.filter(pk=self.member.pk).update(name="አበበ በቀለ")
+
+        with self.assertLogs("users.share_card", "WARNING"):
+            tags = self.shared_tags()
+
+        self.assertEqual(tags["og:image"], f"{HOST}{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
+        self.assertFalse(earlier_card.exists())
+
+    def test_an_earlier_card_that_could_not_be_removed_is_removed_by_the_next_view_of_the_banner(self):
+        earlier_card = self.card_file(self.shared_tags())
+        User.objects.filter(pk=self.member.pk).update(name="አበበ በቀለ")
+
+        with (
+            mock.patch("pathlib.Path.unlink", autospec=True, side_effect=PermissionError),
+            self.assertLogs("users.share_card", "WARNING") as logs,
+        ):
+            response = self.client.get(self.member.get_absolute_url())
+        self.assertTrue(earlier_card.exists())
+        with self.assertLogs("users.share_card", "WARNING"):
+            self.shared_tags()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Profile share cards could not be removed: PermissionError", logs.output[-1])
+        self.assertFalse(earlier_card.exists())
+
+    def test_a_request_that_read_an_undrawable_name_keeps_the_card_of_the_name_that_replaced_it(self):
+        User.objects.filter(pk=self.member.pk).update(name="አበበ በቀለ")
+        read_before_the_change = User.objects.get(pk=self.member.pk)
+        User.objects.filter(pk=self.member.pk).update(name="Abebe Bekele")
+        new_card = self.card_file(self.shared_tags())
+
+        with self.assertLogs("users.share_card", "WARNING"):
+            profile_share_image(read_before_the_change)
+
+        self.assertTrue(new_card.exists())
+
     def test_names_in_the_scripts_of_the_sites_languages_get_a_card(self):
         # The scripts of the languages files.management.commands.load_apac_languages puts on the site.
         names = {

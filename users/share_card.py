@@ -133,6 +133,11 @@ def profile_share_image(user):
     except UnsupportedText as error:
         # The reason is a fixed phrase, never the member's text.
         logger.warning("Profile share card could not be drawn: %s", error)
+        try:
+            _remove_cards_of_undrawable_member(user)
+        except OSError as removal_error:
+            # The next view of the banner tries again.
+            logger.warning("Profile share cards could not be removed: %s", type(removal_error).__name__)
         return fallback
     except (OSError, ValueError, UnidentifiedImageError) as error:
         logger.warning("Profile share card could not be drawn: %s", type(error).__name__)
@@ -170,6 +175,22 @@ def _draw_current_card(user):
                 path.unlink(missing_ok=True)
                 raise
     return relative_path
+
+
+def _remove_cards_of_undrawable_member(user):
+    """Remove the cards of a member whose card can no longer be drawn, so a card of an earlier name stays private.
+
+    The member is read again under the row lock _draw_current_card takes: if the card can be drawn again, as after
+    another name change, the card another request has just drawn stays.
+    """
+    with transaction.atomic():
+        member = type(user).objects.select_for_update().filter(pk=user.pk).first()
+        if member is None:
+            return
+        try:
+            ProfileCard.for_user(member)
+        except UnsupportedText:
+            remove_cards(member.pk)
 
 
 @dataclass(frozen=True)
