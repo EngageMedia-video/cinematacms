@@ -1210,24 +1210,36 @@ def clear_sessions():
     return {"outcome": "succeeded"}
 
 
-def _claim_report_notification(user, session_key, media):
+def _report_notification_key(user, session_key, media):
+    reporter = f"user:{user.pk}" if user else f"session:{session_key}"
+    return f"report-notified:{media.friendly_token}:{reporter}"
+
+
+def _claim_report_notification(key):
     """Return True when this report should notify Staff.
 
     A viewer can withdraw a report and send it again, and each stored report
     would otherwise notify every staff member. The claim outlives the withdrawal,
     so one viewer triggers one notification per media per window.
     """
-    reporter = f"user:{user.pk}" if user else f"session:{session_key}"
-    key = f"report-notified:{media.friendly_token}:{reporter}"
     try:
         return report_notification_cache.add(
             key, 1, timeout=settings.REPORT_NOTIFICATION_WINDOW_SECONDS, raise_on_error=True
         )
     except Exception as error:
         # An unreachable cache must not hide a report from moderators.
-        logger.warning("Report notification claim failed for media %s", media.friendly_token)
+        logger.warning("Report notification claim failed for %s", key)
         capture_unexpected_exception(error)
         return True
+
+
+def _release_report_notification(key):
+    """Give back a claim whose report did not commit, so the viewer's retry can notify Staff."""
+    try:
+        report_notification_cache.delete(key)
+    except Exception as error:
+        logger.warning("Report notification release failed for %s", key)
+        capture_unexpected_exception(error)
 
 
 @task(name="save_user_action", queue="short_tasks")
@@ -1275,12 +1287,29 @@ def save_user_action(user_or_session, friendly_token=None, action="watch", extra
         extra_info=extra_info,
         remote_ip=remote_ip,
     )
+    # A report and the event that notifies Staff about it commit together.
+    claim = None
     try:
         with transaction.atomic():
             ma.save()
+            if action == "report":
+                key = _report_notification_key(user, session_key, media)
+                if _claim_report_notification(key):
+                    claim = key
+                    emit(
+                        "media.reported",
+                        actor=user,
+                        payload={"media_id": media.pk, "media_action_id": ma.pk, "reason": extra_info or ""},
+                    )
     except IntegrityError:
+        if claim:
+            _release_report_notification(claim)
         # A racing request from the same Reporter already stored the Report.
         return False
+    except Exception:
+        if claim:
+            _release_report_notification(claim)
+        raise
 
     if action == "watch":
         Media.objects.filter(friendly_token=media.friendly_token).update(views=F("views") + 1)
@@ -1290,10 +1319,6 @@ def save_user_action(user_or_session, friendly_token=None, action="watch", extra
         media.refresh_from_db()
         if media.reported_times >= settings.REPORTED_TIMES_THRESHOLD:
             change_visibility(media, "private", None, reason=REPORTS)
-
-        if _claim_report_notification(user, session_key, media):
-            with transaction.atomic():
-                emit("media.reported", actor=user, payload={"media_id": media.pk, "media_action_id": ma.pk})
     elif action == "like":
         Media.objects.filter(friendly_token=media.friendly_token).update(likes=F("likes") + 1)
     elif action == "dislike":

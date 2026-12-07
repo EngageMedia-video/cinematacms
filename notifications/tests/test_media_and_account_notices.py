@@ -6,9 +6,11 @@ from unittest.mock import patch
 from allauth.account.signals import user_signed_up
 from django.contrib import admin
 from django.core.cache import cache
-from django.db import transaction
+from django.db import connection, transaction
 from django.test import Client, RequestFactory, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 
+from actions.models import MediaAction
 from events.models import DomainEvent
 from events.service import emit
 from files.media_operations import change_listing, change_visibility, review, set_encoding_status
@@ -164,6 +166,49 @@ class ReportNoticeTests(NoticeTestCase):
         emails = {call.args[0].recipient.username: call.args[1].email_body for call in self.deliver.call_args_list}
         self.assertIn("Reason: Shows a private address\nTimes reported: 1", emails["editor"])
 
+    def test_staff_get_the_reason_of_a_report_withdrawn_before_they_are_notified(self):
+        cache.clear()
+        media = self.media()
+        client = Client()
+        client.force_login(self.viewer)
+        url = f"/api/v1/media/{media.friendly_token}/actions"
+
+        with self.committed():
+            client.post(
+                url,
+                data=json.dumps({"type": "report", "extra_info": "Shows a private address"}),
+                content_type="application/json",
+            )
+            client.delete(url, data=json.dumps({"type": "retract_report"}), content_type="application/json")
+
+        self.assertFalse(MediaAction.objects.filter(media=media, action="report").exists())
+        emails = {call.args[0].recipient.username: call.args[1].email_body for call in self.deliver.call_args_list}
+        self.assertIn("Reason: Shows a private address", emails["editor"])
+
+
+class EmailSubjectTests(NoticeTestCase):
+    def test_a_title_with_a_line_break_still_makes_a_one_line_subject(self):
+        cases = [
+            # (title, subject, body line)
+            ("Tide", "[Cinemata] 'Tide' is now private", "'Tide' is now private."),
+            ("Tide\nPart 2", "[Cinemata] 'Tide Part 2' is now private", "'Tide\nPart 2' is now private."),
+            ("Tide\r\nPart 2", "[Cinemata] 'Tide Part 2' is now private", "'Tide\r\nPart 2' is now private."),
+        ]
+        for title, subject, body_line in cases:
+            with self.subTest(title=title), transaction.atomic():
+                self.deliver.reset_mock()
+                media = self.media()
+                type(media).objects.filter(pk=media.pk).update(title=title, published_at="2025-01-01T00:00:00Z")
+                media.title = title
+
+                with self.committed():
+                    change_visibility(media, "private", self.editor)
+
+                (rendered,) = [call.args[1] for call in self.deliver.call_args_list]
+                self.assertEqual(rendered.email_subject, subject)
+                self.assertIn(body_line, rendered.email_body)
+                transaction.set_rollback(True)
+
 
 class UploadNoticeTests(NoticeTestCase):
     def upload(self, media, uploader):
@@ -261,6 +306,16 @@ class AccountNoticeTests(NoticeTestCase):
             ],
         )
         self.deliver.assert_not_called()
+
+    def test_the_stored_roles_are_read_under_a_row_lock(self):
+        # Two admins saving one role change at once must not both compare against the old roles.
+        with CaptureQueriesContext(connection) as queries:
+            self.save_in_admin(self.viewer, is_editor=True)
+
+        (role_read,) = [
+            query["sql"] for query in queries if query["sql"].startswith('SELECT "users_user"."advancedUser"')
+        ]
+        self.assertIn("FOR UPDATE", role_read)
 
     def test_saving_a_user_without_a_role_change_records_nothing(self):
         self.save_in_admin(self.viewer, name="Renamed")

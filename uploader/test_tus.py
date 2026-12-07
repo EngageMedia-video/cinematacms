@@ -247,6 +247,21 @@ class CompletionTests(TusTestCase):
         event = DomainEvent.objects.get(type="media.uploaded")
         self.assertEqual((event.actor, event.payload), (self.owner, {"media_id": media.pk, "owner_id": self.owner.pk}))
 
+    def test_an_upload_event_that_cannot_be_recorded_still_completes_the_upload(self):
+        url = self.created_url()
+
+        with (
+            patch("uploader.views.emit", side_effect=RuntimeError("outbox down")),
+            patch("uploader.views.capture_unexpected_exception") as capture,
+        ):
+            response = self.upload_all(url)
+
+        media = Media.objects.get(user=self.owner)
+        self.assertEqual(response["X-Media-Url"], media.get_absolute_url())
+        self.assertEqual(self.session(url).status, UploadSession.Status.COMPLETE)
+        self.assertFalse(DomainEvent.objects.filter(type="media.uploaded").exists())
+        capture.assert_called_once()
+
     def test_draft_metadata_creates_a_draft_media(self):
         url = self.created_url(is_draft="1")
 

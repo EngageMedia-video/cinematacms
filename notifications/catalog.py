@@ -73,7 +73,8 @@ def rendered(
         message=message,
         action_url=action_url,
         metadata=metadata or {},
-        email_subject=f"[{portal_name}] {message}",
+        # A title may hold a line break, which an email subject cannot. The body keeps the message as it is.
+        email_subject=f"[{portal_name}] {' '.join(message.splitlines())}",
         email_body=body,
     )
 

@@ -463,3 +463,20 @@ class MediaReportNotificationTests(TestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(self._reports_recorded(), 1)
+
+    def test_a_report_whose_event_fails_is_not_stored_and_the_retry_notifies_moderators(self):
+        from files.tasks import save_user_action
+
+        reporter = {"user_id": self.viewer.pk, "user_session": None, "remote_ip_addr": "127.0.0.1"}
+
+        def report():
+            return save_user_action(
+                reporter, friendly_token=self.media.friendly_token, action="report", extra_info="Spam"
+            )
+
+        with patch("files.tasks.emit", side_effect=RuntimeError("outbox down")), self.assertRaises(RuntimeError):
+            report()
+        self.assertFalse(MediaAction.objects.filter(media=self.media, action="report").exists())
+
+        self.assertTrue(report())
+        self.assertEqual(self._reports_recorded(), 1)

@@ -80,8 +80,9 @@ class UserAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         """Save the user, and record ``user.role_changed`` when a role changed. The user hears about an upgrade."""
 
-        stored = User.objects.filter(pk=obj.pk).values(*ROLE_FIELDS).first() if change else None
         with transaction.atomic():
+            # The lock makes a concurrent save of the same user wait, then compare against this one's roles.
+            stored = User.objects.select_for_update().filter(pk=obj.pk).values(*ROLE_FIELDS).first() if change else None
             super().save_model(request, obj, form, change)
             if stored is None:
                 return

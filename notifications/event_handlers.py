@@ -161,19 +161,16 @@ def notify_visibility_changed(event):
 
 @handles("media.reported")
 def notify_media_reported(event):
-    from actions.models import MediaAction
-
     media = _media(event.payload["media_id"])
     if media is None:
         return
-    report = MediaAction.objects.filter(pk=event.payload["media_action_id"]).first()
     notify_many(
         "media_reported",
         staff_members(),
         actor=event.actor,
         target=media,
         source_key=f"media_action:{event.payload['media_action_id']}",
-        context={"reason": report.extra_info if report else ""},
+        context={"reason": event.payload["reason"]},
     )
 
 

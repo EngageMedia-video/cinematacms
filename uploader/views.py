@@ -82,8 +82,14 @@ def create_media_from_upload(request, assembly, *, is_draft, upload_ref=None):
         # also covers media_init, which runs in post_save right after the insert.
         new.save(force_insert=True, initial_state="private")
     # The insert stays outside a transaction: media_init queues encoding tasks that must see the committed row.
-    with transaction.atomic():
-        emit("media.uploaded", actor=request.user, payload={"media_id": new.pk, "owner_id": new.user_id})
+    # The Media is stored by now, so a failure to record the event costs Staff and the owner one notice, never
+    # the upload: failing here would report a failed upload whose Media exists, and a retry would store another.
+    try:
+        with transaction.atomic():
+            emit("media.uploaded", actor=request.user, payload={"media_id": new.pk, "owner_id": new.user_id})
+    except Exception as error:
+        logger.error("Could not record media.uploaded for media %s", new.friendly_token, exc_info=True)
+        capture_unexpected_exception(error)
     rm_file(media_file)
     shutil.rmtree(os.path.join(settings.MEDIA_ROOT, assembly.upload_dir))
     log_upload_event(request, "cinematacms.upload.finished", upload_ref)

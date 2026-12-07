@@ -28,8 +28,9 @@ MEDIA_PUBLISHED = define(EventSpec("media.published", 1, ("media_id", "owner_id"
 MEDIA_VISIBILITY_CHANGED = define(
     EventSpec("media.visibility_changed", 1, ("media_id", "owner_id", "old_state", "new_state", "reason", "published"))
 )
-# Someone reported a Media. ``media_action_id`` is the report's ``actions.MediaAction``.
-MEDIA_REPORTED = define(EventSpec("media.reported", 1, ("media_id", "media_action_id")))
+# Someone reported a Media. ``media_action_id`` is the report's ``actions.MediaAction``. ``reason`` is the text the
+# reporter gave, kept here because the reporter can withdraw the report before the handler runs.
+MEDIA_REPORTED = define(EventSpec("media.reported", 1, ("media_id", "media_action_id", "reason")))
 # Automatic transcription stored a subtitle. ``translated`` is true for an English translation.
 SUBTITLE_GENERATED = define(EventSpec("subtitle.generated", 1, ("subtitle_id", "media_id", "translated")))
 # A user's roles changed. The roles are ``users.User`` field names, such as ``is_editor``.

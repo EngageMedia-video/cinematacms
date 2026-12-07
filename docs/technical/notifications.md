@@ -3,14 +3,14 @@
 A Notification is a message to one Recipient about one Domain event. The
 `notifications` app creates every Notification from a
 [Domain event](domain-events.md): domain code emits the event inside its
-transaction, and the notification handler turns it into notification types and
-Recipients after the commit. Issue #1019 holds the design, #1148 the registry and #1149 the
-types that replaced the legacy emails. Terms follow
-[`GLOSSARY.md`](../../GLOSSARY.md).
+transaction, apart from the upload exception below, and the notification
+handler turns it into notification types and Recipients after the commit. Issue
+#1019 holds the design, #1148 the registry and #1149 the types that replaced
+the legacy emails. Terms follow [`GLOSSARY.md`](../../GLOSSARY.md).
 
 ```mermaid
 flowchart LR
-  view["Domain code: views, media operations, tasks, admin, signup"] -->|"emit() in the same transaction"| event[("DomainEvent")]
+  view["Domain code: views, media operations, tasks, admin, signup"] -->|"emit() in the same transaction,<br/>except media.uploaded"| event[("DomainEvent")]
   event -->|worker| handler["notifications/event_handlers.py"]
   handler -->|"notify() or notify_many()"| row[("Notification row = in-app")]
   row -->|email chosen| outbox[("email_delivery outbox,<br/>re-checks the preference at send")]
@@ -69,12 +69,22 @@ users.
 Media created by a management command or the admin, and accounts created by an
 admin or `createsuperuser`, record no upload or signup event.
 
+`media.uploaded` is the one event recorded after its change commits, in a
+transaction of its own. The upload's Media insert cannot share a transaction
+with it, because `media_init` runs in `post_save` and queues encoding tasks
+that must find the committed row. A crash between the insert and the event, or
+a failure to record the event, loses that upload's notices: no event row
+exists for `recover_domain_events` to dispatch. The upload itself still
+succeeds.
+
 Inside `one_edit()`, which the edit form and the admin use, an edit records at
 most one `media.visibility_changed`, from the Visibility before the edit to the
 one after it, and at most one `media.published`. The change that first makes a
 Media Listed sets `published` in its `media.visibility_changed` payload, and the
 owner hears about it only through `media_published`. Review decisions are not
-Visibility changes and notify nobody. The payload's `reason` tells the owner
+Visibility changes. A review that makes a Media Listed for the first time
+records `media.published`, so the owner gets `media_published`; any other
+review decision notifies nobody. The payload's `reason` tells the owner
 why the system changed the Visibility: `schedule`, `reports`, or empty.
 
 `media_published`, `visibility_changed` and `role_upgraded` have no throttle,
@@ -126,7 +136,8 @@ as in-app plus email. A user who has never saved a preference and turned off
 
 The v1 API at `/api/v1/notifications/preferences/` keeps its shape until the
 settings page moves to the registry in #1150. It maps each field onto
-`channels_by_type`:
+`channels_by_type`. The types #1149 added have no v1 field, so until #1150
+ships they follow their `default_channels` and no page can turn them off:
 
 | v1 field | Type |
 |---|---|
@@ -164,11 +175,13 @@ the columns from `channels_by_type`.
 
 Copy these into the release notes of the release that ships #1149.
 
-- Owners and Staff get in-app notifications, with preferences, for the notices
-  that used to be email only.
+- Owners and Staff get in-app notifications for the notices that used to be
+  email only. Their preferences appear on the settings page from #1150; until
+  that ships, each one follows its defaults.
 - Upload, report and signup notices go to managers and editors instead of
-  `ADMIN_EMAIL_LIST`. Signup notices can be turned off; upload and report
-  notices keep their in-app notification.
+  `ADMIN_EMAIL_LIST`. Once the settings page from #1150 ships, signup notices
+  can be turned off there; upload and report notices always keep their in-app
+  notification.
 - Owners no longer get the "published" notice for their own publish. A
   scheduled publish sends one.
 - Owners now hear when the schedule, reports or Staff change a film's
