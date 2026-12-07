@@ -261,6 +261,17 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
 
         self.assertEqual(ink_near_the_rim, [])
 
+    def test_letters_an_inter_subset_lacks_are_drawn_from_the_subset_that_has_them(self):
+        # inter.css gives Ґ (Ukrainian) and Ұ (Kazakh) to its cyrillic-ext subset, which draws neither, so both showed
+        # the same missing-glyph box. The rest of each name is the same, so the cards differ only by that letter.
+        cards = []
+        for name in ("Ґалина", "Ұалина"):
+            User.objects.filter(pk=self.member.pk).update(name=name)
+            with Image.open(self.card_file(self.shared_tags())) as card:
+                cards.append(card.tobytes())
+
+        self.assertTrue(cards[0] != cards[1], "both cards draw the same missing-glyph box")
+
     def test_a_vietnamese_name_gets_its_own_card(self):
         User.objects.filter(pk=self.member.pk).update(name="Nguyễn Thị Ánh")
 

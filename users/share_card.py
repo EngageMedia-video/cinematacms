@@ -114,7 +114,10 @@ class Face:
     def covers(self, code):
         ranges = self.unicode_ranges if self.inter else _cmap_ranges(self.source)
         index = bisect.bisect_right(ranges, (code, math.inf)) - 1
-        return index >= 0 and ranges[index][1] >= code
+        if index < 0 or ranges[index][1] < code:
+            return False
+        # An Inter subset can lack a character in its inter.css ranges, as cyrillic-ext lacks Ґ.
+        return not self.inter or _inter_draws(self.source, code)
 
 
 def profile_share_image(user):
@@ -384,6 +387,23 @@ def _faces():
     inter = [Face(data, _merged(ranges)) for data, ranges in _inter_faces()]
     fallback = [Face(ASSETS / "fonts" / name, shaped=shaped) for name, shaped in FALLBACK_FONTS]
     return (*inter, *fallback)
+
+
+@cache
+def _inter_draws(source, code):
+    """Whether an Inter subset has a glyph for the character, rather than its missing-glyph box.
+
+    The subsets are WOFF2, whose tables are compressed, so the glyph is compared with the box a character no font
+    has gets.
+    """
+    font = ImageFont.truetype(io.BytesIO(source), 32)
+
+    def pixels(character):
+        image = Image.new("L", (64, 64))
+        ImageDraw.Draw(image).text((16, 48), character, font=font, fill=255, anchor="ls")
+        return image.tobytes()
+
+    return pixels(chr(code)) != pixels("\U0010fffd")
 
 
 @cache
