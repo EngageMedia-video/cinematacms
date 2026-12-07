@@ -4,9 +4,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    # Also merges the media Published records from main, which branched off 0038 alongside the impact fields.
     dependencies = [
-        ("files", "0040_backfill_media_published"),
         ("files", "0040_communityimpact_term"),
     ]
 
