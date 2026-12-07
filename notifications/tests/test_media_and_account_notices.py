@@ -6,6 +6,7 @@ from unittest.mock import patch
 from allauth.account.signals import user_signed_up
 from django.contrib import admin
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection, transaction
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -14,7 +15,7 @@ from actions.models import MediaAction
 from events.models import DomainEvent
 from events.service import emit
 from files.media_operations import change_listing, change_visibility, review, set_encoding_status
-from files.models import Language, Subtitle
+from files.models import Language, Media, Subtitle
 from files.tests.helpers import create_test_media, create_test_user
 from notifications.models import Notification, NotificationPreference
 from users.admin import UserAdmin
@@ -241,6 +242,21 @@ class UploadNoticeTests(NoticeTestCase):
         self.assertEqual(
             [(username, kind) for username, kind, _ in self.notices()],
             [("editor", "upload_received"), ("manager", "media_uploaded")],
+        )
+
+    def test_an_upload_through_the_api_notifies_like_a_resumable_upload(self):
+        client = Client()
+        client.force_login(self.owner)
+        upload = SimpleUploadedFile("clip.mp4", b"fake video bytes", content_type="video/mp4")
+
+        with self.committed(), patch.object(Media, "media_init", return_value=None):
+            response = client.post("/api/v1/media", {"media_file": upload})
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(DomainEvent.objects.filter(type="media.uploaded").count(), 1)
+        self.assertEqual(
+            [(username, kind) for username, kind, _ in self.notices()],
+            [("editor", "media_uploaded"), ("manager", "media_uploaded"), ("owner", "upload_received")],
         )
 
     def test_media_created_without_an_upload_sends_no_notice(self):

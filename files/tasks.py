@@ -807,23 +807,23 @@ def _whisper_transcribe(friendly_token, translate, notify):
                     transcription_request.delete()
                     return False
 
-            # Create the subtitle entry in the database
+            # Create the subtitle entry in the database. The row and the event that tells the owner commit together.
             subtitle = None
             try:
-                subtitle = Subtitle.objects.create(media=media, user=media.user, language=language)
+                with transaction.atomic():
+                    subtitle = Subtitle.objects.create(media=media, user=media.user, language=language)
 
-                with open(output_name_with_vtt_ending, "rb") as f:
-                    subtitle.subtitle_file.save(subtitle_name, File(f))
+                    with open(output_name_with_vtt_ending, "rb") as f:
+                        subtitle.subtitle_file.save(subtitle_name, File(f))
 
-                logger.info("Subtitle created and saved to database")
-
-                if notify:
-                    with transaction.atomic():
+                    if notify:
                         emit(
                             "subtitle.generated",
                             actor=None,
                             payload={"subtitle_id": subtitle.pk, "media_id": media.pk, "translated": bool(translate)},
                         )
+
+                logger.info("Subtitle created and saved to database")
 
                 # Success! Keep the transcription request
                 return True
@@ -1228,7 +1228,7 @@ def _claim_report_notification(key):
         )
     except Exception as error:
         # An unreachable cache must not hide a report from moderators.
-        logger.warning("Report notification claim failed for %s", key)
+        logger.warning("Report notification claim failed")
         capture_unexpected_exception(error)
         return True
 
@@ -1238,7 +1238,7 @@ def _release_report_notification(key):
     try:
         report_notification_cache.delete(key)
     except Exception as error:
-        logger.warning("Report notification release failed for %s", key)
+        logger.warning("Report notification release failed")
         capture_unexpected_exception(error)
 
 
@@ -1287,12 +1287,13 @@ def save_user_action(user_or_session, friendly_token=None, action="watch", extra
         extra_info=extra_info,
         remote_ip=remote_ip,
     )
-    # A report and the event that notifies Staff about it commit together.
+    # A report, its count and the event that notifies Staff about it commit together.
     claim = None
     try:
         with transaction.atomic():
             ma.save()
             if action == "report":
+                recount_reported_times([media.pk])
                 key = _report_notification_key(user, session_key, media)
                 if _claim_report_notification(key):
                     claim = key
@@ -1314,8 +1315,9 @@ def save_user_action(user_or_session, friendly_token=None, action="watch", extra
     if action == "watch":
         Media.objects.filter(friendly_token=media.friendly_token).update(views=F("views") + 1)
     elif action == "report":
-        recount_reported_times([media.pk])
-        # Need to refresh to check the threshold
+        # The threshold change runs after the report commits. change_visibility locks the media row FOR UPDATE,
+        # which waits on the key-share lock of a concurrent report's insert while that report waits on this
+        # recount's lock, so inside the report's transaction the two would deadlock.
         media.refresh_from_db()
         if media.reported_times >= settings.REPORTED_TIMES_THRESHOLD:
             change_visibility(media, "private", None, reason=REPORTS)

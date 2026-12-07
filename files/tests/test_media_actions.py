@@ -477,6 +477,24 @@ class MediaReportNotificationTests(TestCase):
         with patch("files.tasks.emit", side_effect=RuntimeError("outbox down")), self.assertRaises(RuntimeError):
             report()
         self.assertFalse(MediaAction.objects.filter(media=self.media, action="report").exists())
+        self.media.refresh_from_db()
+        self.assertEqual(self.media.reported_times, 0)
 
         self.assertTrue(report())
         self.assertEqual(self._reports_recorded(), 1)
+
+    def test_the_report_count_is_stored_in_the_transaction_that_notifies_moderators(self):
+        from files import tasks
+
+        counts_when_recorded = []
+        record = tasks.emit
+
+        def record_and_read_the_count(*args, **kwargs):
+            counts_when_recorded.append(Media.objects.get(pk=self.media.pk).reported_times)
+            return record(*args, **kwargs)
+
+        self.client.force_login(self.viewer)
+        with patch("files.tasks.emit", side_effect=record_and_read_the_count):
+            self._report()
+
+        self.assertEqual(counts_when_recorded, [1])

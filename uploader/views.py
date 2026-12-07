@@ -69,6 +69,29 @@ def log_upload_event(request, event_name, upload_ref=None):
     )
 
 
+def record_upload(request, media, upload_ref=None):
+    """Record ``media.uploaded`` for a Media the caller just uploaded, so Staff and the owner hear about it.
+
+    The Media insert commits first, because media_init runs in post_save and queues encoding tasks that must
+    find the row. A failure here therefore costs the upload's notices, never the upload: failing would report
+    a failed upload whose Media exists, and a retry would store a second one.
+    """
+    try:
+        with transaction.atomic():
+            emit("media.uploaded", actor=request.user, payload={"media_id": media.pk, "owner_id": media.user_id})
+    except Exception as error:
+        logger.error(
+            "cinematacms.upload.event_not_recorded",
+            extra={
+                "route_group": UPLOAD_ROUTE_GROUP,
+                "operation": UPLOAD_ROUTE_GROUP,
+                "upload_ref": upload_ref or upload_reference(request),
+            },
+            exc_info=True,
+        )
+        capture_unexpected_exception(error)
+
+
 def create_media_from_upload(request, assembly, *, is_draft, upload_ref=None):
     """Create the caller's media from an uploaded file and return its URL."""
     media_file = os.path.join(settings.MEDIA_ROOT, assembly.real_path)
@@ -81,15 +104,7 @@ def create_media_from_upload(request, assembly, *, is_draft, upload_ref=None):
         # is never saved waits for orphan cleanup unseen. Inserting it private
         # also covers media_init, which runs in post_save right after the insert.
         new.save(force_insert=True, initial_state="private")
-    # The insert stays outside a transaction: media_init queues encoding tasks that must see the committed row.
-    # The Media is stored by now, so a failure to record the event costs Staff and the owner one notice, never
-    # the upload: failing here would report a failed upload whose Media exists, and a retry would store another.
-    try:
-        with transaction.atomic():
-            emit("media.uploaded", actor=request.user, payload={"media_id": new.pk, "owner_id": new.user_id})
-    except Exception as error:
-        logger.error("Could not record media.uploaded for media %s", new.friendly_token, exc_info=True)
-        capture_unexpected_exception(error)
+    record_upload(request, new, upload_ref)
     rm_file(media_file)
     shutil.rmtree(os.path.join(settings.MEDIA_ROOT, assembly.upload_dir))
     log_upload_event(request, "cinematacms.upload.finished", upload_ref)
