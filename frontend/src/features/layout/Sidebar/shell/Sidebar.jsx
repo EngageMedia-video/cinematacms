@@ -76,16 +76,6 @@ export function Sidebar({ id = 'app-sidebar' }) {
 		<div className="relative z-10 flex flex-col gap-4 py-4 px-4">
 			<StorageUsage />
 
-			<Link
-				variant="secondary"
-				href="https://support.cinemata.org"
-				target="_blank"
-				align="left"
-				icon={<Icon name="donate" />}
-			>
-				DONATE
-			</Link>
-
 			<SidebarThemeSwitcher />
 
 			{footerLogo || footerLinks.length ? (
