@@ -6,14 +6,14 @@ It returns plain English text; there is no locale yet. Never put data in a messa
 
 from django.conf import settings
 
-from .registry import EMAIL, IN_APP, NotificationSpec, Rendered, define
+from .registry import EMAIL, IN_APP, NotificationCategory, NotificationSpec, Rendered, define, define_category
 
-COMMENTS = "comments"
-ACTIVITY = "activity"
-FOLLOWING = "following"
-STAFF = "staff"
-ACCOUNT = "account"
-MY_MEDIA = "my_media"
+COMMENTS = define_category(NotificationCategory("comments", "Comments")).key
+ACTIVITY = define_category(NotificationCategory("activity", "Activity")).key
+FOLLOWING = define_category(NotificationCategory("following", "Following")).key
+STAFF = define_category(NotificationCategory("staff", "Staff")).key
+ACCOUNT = define_category(NotificationCategory("account", "Account")).key
+MY_MEDIA = define_category(NotificationCategory("my_media", "My media")).key
 
 # What each role lets the user do, for role_upgraded. Keys are the ``users.models.ROLE_FIELDS``.
 ROLE_DESCRIPTIONS = {

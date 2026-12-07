@@ -218,7 +218,7 @@ class UploadNoticeTests(NoticeTestCase):
             emit("media.uploaded", actor=uploader, payload={"media_id": media.pk, "owner_id": media.user_id})
 
     def test_staff_hear_about_an_upload_and_the_owner_gets_a_confirmation(self):
-        # media_uploaded cannot be turned off, so the in-app notice stays.
+        # media_uploaded cannot be changed, so the editor who turned it off still hears.
         NotificationPreference.objects.create(user=self.editor, channels_by_type={"media_uploaded": []})
         media = self.media(state="private")
 
@@ -303,7 +303,7 @@ class AccountNoticeTests(NoticeTestCase):
             UserAdmin(User, admin.site).save_model(request, user, form=None, change=True)
 
     def test_a_role_upgrade_reaches_the_user_and_a_removal_does_not(self):
-        # role_upgraded cannot be turned off.
+        # role_upgraded cannot be changed, so it arrives in-app and by email although the user turned it off.
         NotificationPreference.objects.create(user=self.viewer, channels_by_type={"role_upgraded": []})
 
         self.save_in_admin(self.viewer, is_editor=True, advancedUser=True)
@@ -321,7 +321,7 @@ class AccountNoticeTests(NoticeTestCase):
                 {"user_id": self.viewer.pk, "added_roles": [], "removed_roles": ["is_editor"]},
             ],
         )
-        self.deliver.assert_not_called()
+        self.assertEqual([call.args[0].recipient for call in self.deliver.call_args_list], [self.viewer])
 
     def test_the_stored_roles_are_read_under_a_row_lock(self):
         # Two admins saving one role change at once must not both compare against the old roles.
