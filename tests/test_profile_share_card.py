@@ -314,6 +314,17 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
         self.assertEqual(share_image.url, f"{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
         self.assertFalse((self.media_root / "profile_cards").exists())
 
+    def test_deleting_an_account_removes_its_card(self):
+        card = self.card_file(self.shared_tags())
+        other_member = User.objects.create_user(username="ana", password="sample-password-849", name="Ana Reyes")
+        other_card = self.media_root / profile_share_image(other_member).url.removeprefix(settings.MEDIA_URL)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.member.delete()
+
+        self.assertFalse(card.exists())
+        self.assertTrue(other_card.exists())
+
     def test_the_card_shows_an_uploaded_photo_in_the_avatar_circle(self):
         photo = self.media_root / "userlogos" / "jen-photo.jpg"
         photo.parent.mkdir(parents=True)

@@ -1,5 +1,7 @@
+from functools import partial
+
 from django.contrib.auth.models import AbstractUser
-from django.db import models
+from django.db import models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.urls import reverse
@@ -284,6 +286,14 @@ class Notification(models.Model):
 def delete_content(sender, instance, **kwargs):
     Media.objects.filter(user=instance).delete()
     Tag.objects.filter(user=instance).delete()
+
+
+@receiver(post_delete, sender=User)
+def delete_share_cards(sender, instance, **kwargs):
+    from users.share_card import remove_cards
+
+    # Once the deletion commits, so a deletion that rolls back keeps the cards. A failure is logged, not raised.
+    transaction.on_commit(partial(remove_cards, instance.pk), robust=True)
 
 
 class BlackListedEmail(models.Model):

@@ -647,3 +647,9 @@ def _remove_older_cards(user_id, keep):
     for older in keep.parent.glob(f"{user_id}-*.jpg"):
         if older != keep:
             older.unlink(missing_ok=True)
+
+
+def remove_cards(user_id):
+    """Remove a member's cards, so a deleted account's name and photo are no longer public."""
+    for card in (Path(settings.MEDIA_ROOT) / CARD_DIR).glob(f"{user_id}-*.jpg"):
+        card.unlink(missing_ok=True)
