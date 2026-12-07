@@ -14,6 +14,6 @@ class NotificationAdmin(admin.ModelAdmin):
 
 @admin.register(NotificationPreference)
 class NotificationPreferenceAdmin(admin.ModelAdmin):
-    list_display = ["user", "on_comment", "on_like", "on_follow", "updated_at"]
+    list_display = ["user", "channels_by_type", "updated_at"]
     search_fields = ["user__username"]
     raw_id_fields = ["user"]

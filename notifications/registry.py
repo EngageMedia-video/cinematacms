@@ -1,0 +1,89 @@
+"""The notification type registry: one ``NotificationSpec`` per type.
+
+Add a type with one ``define()`` call in ``notifications/catalog.py``, its ``render`` function and its line in
+``notifications/event_handlers.py``. ``NotificationType`` choices and the preference defaults come from here,
+so a new type needs no migration of the preference table.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import timedelta
+
+from django.core.exceptions import ImproperlyConfigured
+
+IN_APP = "in_app"
+EMAIL = "email"
+# Push is the third Delivery channel and ships in a follow-up issue (#1151).
+DELIVERY_CHANNELS = (IN_APP, EMAIL)
+
+THROTTLE_WINDOW = timedelta(minutes=5)
+TYPE_KEY_MAX_LENGTH = 20  # Notification.notification_type
+
+
+@dataclass(frozen=True)
+class Rendered:
+    """What one Recipient sees for one notification, in every Delivery channel."""
+
+    message: str
+    action_url: str = ""
+    metadata: dict = field(default_factory=dict)
+    email_subject: str = ""
+    email_body: str = ""
+
+
+@dataclass(frozen=True)
+class NotificationSpec:
+    key: str
+    label: str
+    category: str
+    default_channels: tuple[str, ...]
+    # render(*, recipient, actor, target, context) -> Rendered
+    render: Callable[..., Rendered]
+    # False keeps the in-app notification whatever the stored preference says. Email stays the user's choice.
+    user_can_disable: bool = True
+    # No second notification with the same Recipient, Actor, type and target inside this window. None turns it off.
+    throttle_window: timedelta | None = THROTTLE_WINDOW
+    # A Confirmation is the one notification an Actor gets about their own change.
+    is_confirmation: bool = False
+
+    def resolve_channels(self, override) -> tuple[str, ...]:
+        """The Delivery channels for this type, given the user's stored override or ``None``.
+
+        An empty result means off. Otherwise in-app always comes first: no email without the in-app record.
+        """
+
+        chosen = self.default_channels if override is None else override
+        chosen = {channel for channel in chosen if channel in DELIVERY_CHANNELS}
+        if chosen or not self.user_can_disable:
+            chosen.add(IN_APP)
+        return tuple(channel for channel in DELIVERY_CHANNELS if channel in chosen)
+
+
+_specs: dict[str, NotificationSpec] = {}
+
+
+def define(spec: NotificationSpec) -> NotificationSpec:
+    if spec.key in _specs:
+        raise ImproperlyConfigured(f"Notification type {spec.key!r} is already defined")
+    if len(spec.key) > TYPE_KEY_MAX_LENGTH:
+        raise ImproperlyConfigured(f"Notification type {spec.key!r} is longer than {TYPE_KEY_MAX_LENGTH} characters")
+    unknown = set(spec.default_channels) - set(DELIVERY_CHANNELS)
+    if unknown:
+        raise ImproperlyConfigured(f"Notification type {spec.key!r} names unknown channels {sorted(unknown)}")
+    if spec.default_channels and IN_APP not in spec.default_channels:
+        raise ImproperlyConfigured(f"Notification type {spec.key!r} must deliver in-app when it delivers at all")
+    if not spec.user_can_disable and not spec.default_channels:
+        raise ImproperlyConfigured(f"Notification type {spec.key!r} cannot be disabled, so it needs a default")
+    _specs[spec.key] = spec
+    return spec
+
+
+def get_spec(key: str) -> NotificationSpec:
+    try:
+        return _specs[key]
+    except KeyError:
+        raise LookupError(f"Unknown notification type {key!r}") from None
+
+
+def all_specs() -> list[NotificationSpec]:
+    return list(_specs.values())
