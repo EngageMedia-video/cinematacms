@@ -15,7 +15,7 @@ export function ManageTable({ caption, columns, rows, rowKey, isRowSelected = ()
 				aria-label={caption}
 				className="table w-full min-w-[660px] border-collapse max-sm:block max-sm:min-w-0"
 			>
-				<div role="rowgroup" className="table-header-group max-sm:hidden">
+				<div role="rowgroup" className="table-header-group max-sm:sr-only">
 					<div role="row" className="table-row">
 						{columns.map((column) => (
 							<div

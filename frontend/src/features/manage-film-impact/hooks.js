@@ -35,13 +35,19 @@ function moveCount(counts, from, to) {
 /**
  * Saves changes to one entry. The row is replaced in the list on screen and the
  * tab counts follow its status, but the list is not reloaded: an entry whose
- * status changed stays in view until the tab, filters or page change.
+ * status changed stays in view until the tab, filters or page change. An edit to
+ * another field while a search, category or date filter is on can move the entry
+ * in or out of those filters, so then the list reloads for counts that match.
  */
-export function useSaveEntry(apiUrl, listKey) {
+export function useSaveEntry(apiUrl, filters) {
 	const queryClient = useQueryClient();
+	const listKey = listKeyFor(filters);
+	const filtered = Boolean(filters.search || filters.category || filters.from || filters.to);
 	return useMutation({
 		mutationFn: ({ entry, changes }) => updateEntry(apiUrl, entry.uid, changes),
-		onSuccess: (saved, { entry }) => {
+		onSuccess: async (saved, { entry, changes }) => {
+			// A list reload that started before the save would answer with the old row.
+			await queryClient.cancelQueries({ queryKey: LIST_KEY });
 			queryClient.invalidateQueries({ queryKey: LIST_KEY, refetchType: 'none' });
 			queryClient.setQueryData(entryKey(saved.uid), saved);
 			queryClient.setQueryData(listKey, (data) =>
@@ -53,17 +59,23 @@ export function useSaveEntry(apiUrl, listKey) {
 						}
 					: data
 			);
+			if (filtered && Object.keys(changes).some((field) => field !== 'status')) {
+				queryClient.invalidateQueries({ queryKey: listKey, exact: true });
+			}
 		},
 	});
 }
 
-/** Deletes one entry and drops it from the list on screen and from its tab counts. */
+/**
+ * Deletes one entry. Its row leaves the list on screen at once, then the list reloads,
+ * so the page refills and the tab counts match the server, even for an entry an old
+ * edit link opened from outside the list.
+ */
 export function useDeleteEntry(apiUrl, listKey) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: (entry) => deleteEntry(apiUrl, entry.uid),
 		onSuccess: (_result, entry) => {
-			queryClient.invalidateQueries({ queryKey: LIST_KEY, refetchType: 'none' });
 			queryClient.removeQueries({ queryKey: entryKey(entry.uid) });
 			queryClient.setQueryData(listKey, (data) => {
 				if (!data?.results.some((row) => row.uid === entry.uid)) return data;
@@ -79,6 +91,7 @@ export function useDeleteEntry(apiUrl, listKey) {
 					counts,
 				};
 			});
+			queryClient.invalidateQueries({ queryKey: LIST_KEY });
 		},
 	});
 }

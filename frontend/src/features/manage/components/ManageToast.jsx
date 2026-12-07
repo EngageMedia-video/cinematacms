@@ -11,11 +11,11 @@ export function ManageToast({ message, tone = 'default', actionLabel, onAction, 
 				tone === 'danger' ? 'bg-bg-danger-subtle text-text-danger' : 'bg-bg-surface-inverse text-text-inverse'
 			)}
 		>
-			<span className="body-body-14-medium">{message}</span>
+			<span className="body-body-14-medium min-w-0 [overflow-wrap:anywhere]">{message}</span>
 			{actionLabel ? (
 				<button
 					type="button"
-					className="body-body-14-medium min-h-9 cursor-pointer rounded-ds-4 border-0 bg-transparent px-2 text-current hover:bg-bg-surface-hover/10 max-sm:min-h-11"
+					className="body-body-14-medium min-h-9 shrink-0 cursor-pointer rounded-ds-4 border-0 bg-transparent px-2 text-current hover:bg-bg-surface-hover/10 max-sm:min-h-11"
 					onClick={onAction}
 				>
 					{actionLabel}
@@ -24,7 +24,7 @@ export function ManageToast({ message, tone = 'default', actionLabel, onAction, 
 			<button
 				type="button"
 				aria-label="Dismiss"
-				className="inline-flex size-9 cursor-pointer items-center justify-center rounded-ds-4 border-0 bg-transparent text-current hover:bg-bg-surface-hover/10 max-sm:size-11"
+				className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-ds-4 border-0 bg-transparent text-current hover:bg-bg-surface-hover/10 max-sm:size-11"
 				onClick={onDismiss}
 			>
 				<Icon name="close" size={16} decorative />

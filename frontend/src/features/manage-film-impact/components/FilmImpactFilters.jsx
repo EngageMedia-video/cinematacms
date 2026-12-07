@@ -7,7 +7,12 @@ const SEARCH_DELAY_MS = 300;
 export function FilmImpactFilters({ filters, categories, onChange }) {
 	const [search, setSearch] = useState(filters.search);
 	const searchTimer = useRef(null);
+	// The timer calls the latest onChange, so a tab or filter picked while it waits is kept.
+	const latestOnChange = useRef(onChange);
 
+	useEffect(() => {
+		latestOnChange.current = onChange;
+	});
 	useEffect(() => () => window.clearTimeout(searchTimer.current), []);
 
 	// Search waits for a pause in typing, so each keystroke does not reload the list.
@@ -15,7 +20,10 @@ export function FilmImpactFilters({ filters, categories, onChange }) {
 		const value = event.target.value;
 		setSearch(value);
 		window.clearTimeout(searchTimer.current);
-		searchTimer.current = window.setTimeout(() => onChange({ search: value.trim() }), SEARCH_DELAY_MS);
+		searchTimer.current = window.setTimeout(
+			() => latestOnChange.current({ search: value.trim() }),
+			SEARCH_DELAY_MS
+		);
 	}
 
 	return (

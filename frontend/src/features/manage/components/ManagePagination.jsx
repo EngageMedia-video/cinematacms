@@ -18,7 +18,7 @@ export function ManagePagination({ shown, total, noun = 'entries', page, totalPa
 			<span className="body-body-14-regular text-text-muted">
 				Showing {shown} of {total} {noun}
 			</span>
-			<nav aria-label="Pages" className="flex items-center gap-1">
+			<nav aria-label="Pages" className="flex max-w-full flex-wrap items-center gap-1">
 				<button
 					type="button"
 					className={PAGE_BUTTON}

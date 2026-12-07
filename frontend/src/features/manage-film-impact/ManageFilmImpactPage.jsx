@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon } from '../shared/components';
 import {
 	ManageButton,
@@ -14,7 +14,7 @@ import {
 import { CategoryEmblem } from './components/CategoryEmblem';
 import { FilmImpactFilters } from './components/FilmImpactFilters';
 import { ReviewDrawer, STATUS_TONES } from './components/ReviewDrawer';
-import { readFilters, filtersToSearch } from './filters';
+import { DEFAULT_FILTERS, readFilters, filtersToSearch } from './filters';
 import { formatDate } from './formatDate';
 import { listKeyFor, useDeleteEntry, useEntries, useEntry, useSaveEntry } from './hooks';
 import { readManageFilmImpactConfig } from './pageConfig';
@@ -39,10 +39,17 @@ function RowStatusButton({ label, icon, hoverClassName, onClick, disabled }) {
 	);
 }
 
+// A status the page doesn't know, from an edited or outdated URL, opens the default tab.
+function readPageFilters(config) {
+	const filters = readFilters(window.location.search);
+	const known = filters.status === 'all' || config.statuses.some((status) => status.value === filters.status);
+	return known ? filters : { ...filters, status: DEFAULT_FILTERS.status };
+}
+
 function FilmImpactManager({ config }) {
-	const [filters, setFilters] = useState(() => readFilters(window.location.search));
+	const [filters, setFilters] = useState(() => readPageFilters(config));
 	const entries = useEntries(config.apiUrl, filters);
-	const saveEntry = useSaveEntry(config.apiUrl, listKeyFor(filters));
+	const saveEntry = useSaveEntry(config.apiUrl, filters);
 	const removeEntry = useDeleteEntry(config.apiUrl, listKeyFor(filters));
 	const [toast, setToast] = useState(null);
 	const [openUid, setOpenUid] = useState(config.openUid);
@@ -50,7 +57,10 @@ function FilmImpactManager({ config }) {
 	const listedEntry = results.find((row) => row.uid === openUid);
 	const linkedEntry = useEntry(config.apiUrl, openUid, { enabled: entries.isSuccess && !listedEntry });
 	const openEntry = listedEntry ?? linkedEntry.data ?? null;
-	const missingEntry = Boolean(openUid) && linkedEntry.isError;
+	// Only a 404 means the entry is gone; any other failure can be tried again.
+	const linkError = openUid && linkedEntry.isError ? linkedEntry.error : null;
+	const missingEntry = linkError?.status === 404;
+	const entryLoadFailed = Boolean(linkError) && !missingEntry;
 	const counts = entries.data?.counts ?? {};
 	const total = entries.data?.count ?? 0;
 	const categoryLabels = Object.fromEntries(config.categories.map((category) => [category.value, category.label]));
@@ -60,11 +70,22 @@ function FilmImpactManager({ config }) {
 		count: counts[status.value],
 	}));
 
+	// An Undo offer is for a row in the view it was made in, so a new view drops it.
 	function changeFilters(patch) {
 		const next = { ...filters, page: 1, ...patch };
 		setFilters(next);
+		setToast((current) => (current?.undo ? null : current));
 		window.history.replaceState(window.history.state, '', `${config.pageUrl}${filtersToSearch(next)}`);
 	}
+
+	// A page past the end, from an old URL or after deletes, starts again from page 1.
+	const pageGone = entries.isError && entries.error?.status === 404 && filters.page > 1;
+	useEffect(() => {
+		if (!pageGone) return;
+		const next = { ...filters, page: 1 };
+		setFilters(next);
+		window.history.replaceState(window.history.state, '', `${config.pageUrl}${filtersToSearch(next)}`);
+	}, [pageGone, filters, config.pageUrl]);
 
 	// An old edit link leaves its URL when its drawer closes, so a reload shows the list.
 	function closeDrawer() {
@@ -102,6 +123,13 @@ function FilmImpactManager({ config }) {
 					}),
 			}
 		);
+	}
+
+	// A save from the drawer outdates an Undo offer for the same entry; a failed save leaves it.
+	async function saveFromDrawer(entry, changes) {
+		const saved = await saveEntry.mutateAsync({ entry, changes });
+		setToast((current) => (current?.undo?.uid === entry.uid ? null : current));
+		return saved;
 	}
 
 	function undoLastChange() {
@@ -236,12 +264,20 @@ function FilmImpactManager({ config }) {
 				entry={openEntry}
 				config={config}
 				onClose={closeDrawer}
-				onSave={(entry, changes) => saveEntry.mutateAsync({ entry, changes })}
+				onSave={saveFromDrawer}
 				onDelete={deleteOpenEntry}
 			/>
 
 			{missingEntry ? (
 				<ManageToast tone="danger" message="That entry no longer exists." onDismiss={closeDrawer} />
+			) : entryLoadFailed ? (
+				<ManageToast
+					tone="danger"
+					message="That entry didn’t load."
+					actionLabel="Try again"
+					onAction={() => linkedEntry.refetch()}
+					onDismiss={closeDrawer}
+				/>
 			) : toast ? (
 				<ManageToast
 					message={toast.message}

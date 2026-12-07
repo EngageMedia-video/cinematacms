@@ -117,8 +117,10 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 	const isDirty = changedFields.length > 0;
 	const isInvalid = !draft.title.trim() || !draft.event_date || words > detailsMaxWords;
 
-	// Escape, the overlay and the close button ask first when there are unsaved changes.
+	// Escape, the overlay and the close button ask first when there are unsaved changes,
+	// and wait while a save or delete is on its way.
 	function requestClose() {
+		if (pending) return;
 		if (confirming === 'discard') setConfirming(null);
 		else if (isDirty) setConfirming('discard');
 		else onClose();
@@ -168,14 +170,24 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 	}
 
 	async function submit(status, successNotice) {
-		const changes = Object.fromEntries(changedFields.map((field) => [field, draft[field]]));
+		const submitted = draft;
+		const changes = Object.fromEntries(changedFields.map((field) => [field, submitted[field]]));
 		if (status) changes.status = status;
 		setPending(true);
 		setFieldErrors({});
 		setNotice(null);
 		try {
 			const saved = await onSave(entry, changes);
-			setDraft(draftOf(saved));
+			// A field edited again while the save was on its way keeps the newer text, still unsaved.
+			const savedDraft = draftOf(saved);
+			setDraft((current) =>
+				Object.fromEntries(
+					FIELDS.map((field) => [
+						field,
+						current[field] === submitted[field] ? savedDraft[field] : current[field],
+					])
+				)
+			);
 			setNotice(successNotice);
 		} catch (error) {
 			const errors = error.fieldErrors ?? {};
@@ -413,6 +425,7 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 					message="Close without saving? Your changes to this entry will be lost."
 					cancelLabel="Keep editing"
 					confirmLabel="Discard changes"
+					disabled={pending}
 					onCancel={() => setConfirming(null)}
 					onConfirm={onClose}
 				/>
