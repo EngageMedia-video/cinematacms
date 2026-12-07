@@ -63,6 +63,17 @@ vi.mock('../hooks/useUpdateNotificationPreferences', () => ({
 	}),
 }));
 
+// The API's answer after the given type's delivery channels changed on the server.
+function pageWith(typeKey, channels) {
+	return {
+		...PAGE,
+		categories: PAGE.categories.map((category) => ({
+			...category,
+			types: category.types.map((type) => (type.key === typeKey ? { ...type, channels } : type)),
+		})),
+	};
+}
+
 function box(channel, type) {
 	return screen.getByRole('checkbox', { name: `${channel} for ${type}` });
 }
@@ -170,6 +181,19 @@ describe('NotificationPreferencesForm', () => {
 		expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
 	});
 
+	it('a box changed and changed back follows the server when the preferences are fetched again', async () => {
+		const user = userEvent.setup();
+		const { rerender } = renderForm();
+
+		await user.click(box('Email', 'New comment on your media'));
+		await user.click(box('Email', 'New comment on your media'));
+		hookMocks.queryState.data = pageWith('comment', ['in_app']);
+		rerender(<NotificationPreferencesForm />);
+
+		expect(box('Email', 'New comment on your media')).not.toBeChecked();
+		expect(screen.queryByRole('status')).not.toBeInTheDocument();
+	});
+
 	it('turning on a type that was off saves it as in-app only', async () => {
 		const user = userEvent.setup();
 		renderForm();
@@ -193,17 +217,27 @@ describe('NotificationPreferencesForm', () => {
 	});
 
 	it('clears the draft once the save succeeds, so the page shows what the server saved', async () => {
-		hookMocks.mutate.mockImplementation((_patch, options) => options.onSuccess());
+		// The update hook puts the server's answer in the query cache before calling onSuccess.
+		hookMocks.mutate.mockImplementation((_patch, options) => {
+			hookMocks.queryState.data = pageWith('comment', ['in_app']);
+			hookMocks.mutationState.isSuccess = true;
+			options.onSuccess();
+		});
 		const user = userEvent.setup();
 		const { rerender } = renderForm();
 
 		await user.click(box('Email', 'New comment on your media'));
 		await user.click(screen.getByRole('button', { name: 'Save changes' }));
-		hookMocks.mutationState.isSuccess = true;
+		rerender(<NotificationPreferencesForm />);
+
+		expect(box('Email', 'New comment on your media')).not.toBeChecked();
+		expect(screen.getByRole('status')).toHaveTextContent('Saved');
+
+		// A later change on the server shows, because no draft is left over.
+		hookMocks.queryState.data = pageWith('comment', ['in_app', 'email']);
 		rerender(<NotificationPreferencesForm />);
 
 		expect(box('Email', 'New comment on your media')).toBeChecked();
-		expect(screen.getByRole('status')).toHaveTextContent('Saved');
 	});
 
 	it('shows a save error', () => {

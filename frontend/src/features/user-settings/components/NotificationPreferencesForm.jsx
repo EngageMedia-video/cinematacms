@@ -81,7 +81,13 @@ export function NotificationPreferencesForm() {
 
 	function updateChoice(type, change) {
 		const choice = choiceFor(type);
-		setEdits((prev) => ({ ...prev, [type.key]: { ...choice, ...change(choice) } }));
+		const next = { ...choice, ...change(choice) };
+		// A type changed back to what the server has drops its draft, so a refetch shows the server's answer.
+		const matchesServer = sameChannels(deliveryChannelsOf(next, deliveryChannels), type.channels);
+		setEdits((prev) => {
+			const { [type.key]: _dropped, ...rest } = prev;
+			return matchesServer ? rest : { ...rest, [type.key]: next };
+		});
 		if (isSuccess || isSaveError) reset();
 	}
 
