@@ -317,6 +317,8 @@ def _photo_path(user):
 
 def _without_emoji(text):
     """Leave out the emoji, which no bundled font draws, and the extra spaces they leave."""
+    # A keycap, such as 1️⃣, is a digit, # or * with the keycap mark; the digit goes with it.
+    text = re.sub("[0-9#*]\ufe0f?\u20e3", "", text)
     kept = []
     in_emoji = False
     for character in text:

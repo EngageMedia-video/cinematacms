@@ -235,6 +235,17 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
 
         self.assertEqual(self.shared_tags()["og:image"], card_without_a_name)
 
+    def test_a_keycap_emoji_is_left_out_with_its_digit(self):
+        card_without_emoji = self.shared_tags()["og:image"]
+        User.objects.filter(pk=self.member.pk).update(name="Jen Tarnate 1️⃣")
+        card_with_a_keycap = self.shared_tags()["og:image"]
+        # A digit that is not part of a keycap stays.
+        User.objects.filter(pk=self.member.pk).update(name="Jen Tarnate 1")
+        card_with_a_digit = self.shared_tags()["og:image"]
+
+        self.assertEqual(card_with_a_keycap, card_without_emoji)
+        self.assertNotEqual(card_with_a_digit, card_without_emoji)
+
     def test_a_location_in_another_script_is_on_the_card(self):
         User.objects.filter(pk=self.member.pk).update(location="เชียงใหม่")
         card_in_chiang_mai = self.shared_tags()["og:image"]
