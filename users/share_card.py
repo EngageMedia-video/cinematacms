@@ -158,7 +158,13 @@ def _draw_current_card(user):
         path = Path(settings.MEDIA_ROOT) / relative_path
         if not path.exists():
             _save_atomically(card.render(), path)
-            _remove_older_cards(member.pk, keep=path)
+            try:
+                _remove_older_cards(member.pk, keep=path)
+            except OSError:
+                # Later views skip the cleanup while the new card exists. Without it, the next view draws the card
+                # again and retries, so an older card does not stay public.
+                path.unlink(missing_ok=True)
+                raise
     return relative_path
 
 

@@ -105,6 +105,26 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
         self.assertTrue(self.card_file({"og:image": new_card_url}).exists())
         self.assertEqual(f"{HOST}{share_image.url}", new_card_url)
 
+    def test_an_older_card_that_could_not_be_removed_is_removed_by_the_next_view(self):
+        older = self.card_file(self.shared_tags())
+        create_test_media(self.member)
+        unlink = Path.unlink
+
+        def fail_for_the_older_card(path, *args, **kwargs):
+            if path == older:
+                raise PermissionError
+            return unlink(path, *args, **kwargs)
+
+        with (
+            mock.patch("pathlib.Path.unlink", autospec=True, side_effect=fail_for_the_older_card),
+            self.assertLogs("users.share_card", "WARNING"),
+        ):
+            self.shared_tags()
+        current = self.card_file(self.shared_tags())
+
+        self.assertTrue(current.exists())
+        self.assertFalse(older.exists())
+
     def test_films_visitors_cannot_open_leave_the_card_unchanged(self):
         before = self.shared_tags()["og:image"]
 
