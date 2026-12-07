@@ -261,6 +261,15 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
 
         self.assertEqual(ink_near_the_rim, [])
 
+    def test_a_name_of_only_zero_width_characters_gets_a_card(self):
+        # Its initials have no width, which the avatar sizing used to divide by.
+        User.objects.filter(pk=self.member.pk).update(name="​")
+
+        response = self.client.get(self.member.get_absolute_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(self.card_file(meta_tags(response)).exists())
+
     def test_letters_an_inter_subset_lacks_are_drawn_from_the_subset_that_has_them(self):
         # inter.css gives Ґ (Ukrainian) and Ұ (Kazakh) to its cyrillic-ext subset, which draws neither, so both showed
         # the same missing-glyph box. The rest of each name is the same, so the cards differ only by that letter.

@@ -277,7 +277,10 @@ class ProfileCard:
             letters = initials(self.name)
             size = round(diameter * 0.36)
             # Wide letters, such as Malayalam ones, shrink to fit the circle; the widest Latin pairs reach 0.74.
-            size = min(size, math.floor(size * 0.75 * diameter / _text_width(letters, size, 600)))
+            # Zero width characters, such as a name of only U+200B, have nothing to shrink.
+            width = _text_width(letters, size, 600)
+            if width:
+                size = min(size, math.floor(size * 0.75 * diameter / width))
             _draw_text(draw, (0, 0), letters, size, 600, diameter, gradient.initials_text, width=diameter)
         card.paste(face, position, _circle_mask(diameter))
 
