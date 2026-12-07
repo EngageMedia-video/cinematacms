@@ -1,0 +1,13 @@
+{% extends "base_modern.html" %}
+{% load django_vite %}
+
+{% block headtitle %}Manage film impact - {{ block.super }}{% endblock headtitle %}
+
+{% block modernpageimports %}
+{% vite_asset 'src/entries/manage-film-impact-revamp.js' %}
+{% endblock modernpageimports %}
+
+{% block content %}
+{{ manage_film_impact_page_config|json_script:"manage-film-impact-page-config" }}
+<div id="app-root"></div>
+{% endblock content %}

@@ -125,6 +125,7 @@ export default defineConfig({
 				'manage-comments': 'src/entries/manage-comments.js',
 				'manage-film-impact': 'src/entries/manage-film-impact.js',
 				'film-impact-review': 'src/entries/film-impact-review.js',
+				'manage-film-impact-revamp': 'src/entries/manage-film-impact-revamp.js',
 				'manage-uploads': 'src/entries/manage-uploads.js',
 				'profile-home': 'src/entries/profile-home.js',
 				'profile-revamp': 'src/entries/profile-revamp.js',

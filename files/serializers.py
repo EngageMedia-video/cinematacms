@@ -260,6 +260,7 @@ class ManageCommunityImpactSerializer(serializers.ModelSerializer):
     edit_url = serializers.SerializerMethodField()
     media = serializers.SerializerMethodField()
     user = serializers.SerializerMethodField()
+    edited_by = serializers.SerializerMethodField()
 
     def get_edit_url(self, obj):
         url = reverse("manage_film_impact_edit", args=[obj.uid])
@@ -283,9 +284,17 @@ class ManageCommunityImpactSerializer(serializers.ModelSerializer):
             "name": obj.user.name,
         }
 
+    def get_edited_by(self, obj):
+        if obj.edited_by is None:
+            return None
+        return {
+            "username": obj.edited_by.username,
+            "name": obj.edited_by.name,
+        }
+
     def validate_details(self, value):
-        if len(value.split()) > 80:
-            raise serializers.ValidationError("Details cannot exceed 80 words.")
+        if len(value.split()) > CommunityImpact.DETAILS_MAX_WORDS:
+            raise serializers.ValidationError(f"Details cannot exceed {CommunityImpact.DETAILS_MAX_WORDS} words.")
         return value
 
     def validate_category(self, value):
@@ -338,6 +347,7 @@ class ManageCommunityImpactSerializer(serializers.ModelSerializer):
             "user",
             "add_date",
             "edit_date",
+            "edited_by",
             "edit_url",
         )
         fields = (
@@ -367,6 +377,7 @@ class ManageCommunityImpactSerializer(serializers.ModelSerializer):
             "award_result_label",
             "add_date",
             "edit_date",
+            "edited_by",
             "url",
             "edit_url",
         )
@@ -866,8 +877,8 @@ class CommunityImpactSerializer(serializers.ModelSerializer):
         )
 
     def validate_details(self, value):
-        if len(value.split()) > 80:
-            raise serializers.ValidationError("Details cannot exceed 80 words.")
+        if len(value.split()) > CommunityImpact.DETAILS_MAX_WORDS:
+            raise serializers.ValidationError(f"Details cannot exceed {CommunityImpact.DETAILS_MAX_WORDS} words.")
         return value
 
     def validate_category(self, value):

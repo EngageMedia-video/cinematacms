@@ -2639,6 +2639,7 @@ class CommunityImpact(models.Model):
         ("nominated", "Nominated"),
         ("special_mention", "Special Mention"),
     ]
+    DETAILS_MAX_WORDS = 80
 
     uid = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
     media = models.ForeignKey(Media, on_delete=models.CASCADE, related_name="community_impacts")
@@ -2673,6 +2674,8 @@ class CommunityImpact(models.Model):
     thanked_at = models.DateTimeField(null=True, blank=True)
     add_date = models.DateTimeField(auto_now_add=True)
     edit_date = models.DateTimeField(auto_now=True)
+    # The last person to change the entry from the manage page.
+    edited_by = models.ForeignKey("users.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
 
     class Meta:
         ordering = community_impact_date_ordering()
@@ -2693,8 +2696,8 @@ class CommunityImpact(models.Model):
         self.term = strip_tags(self.term)
         self.publication = strip_tags(self.publication)
         words = self.details.split()
-        if len(words) > 80:
-            self.details = " ".join(words[:80])
+        if len(words) > self.DETAILS_MAX_WORDS:
+            self.details = " ".join(words[: self.DETAILS_MAX_WORDS])
         super(CommunityImpact, self).save(*args, **kwargs)
         # community_impacts is exposed by SingleMediaSerializer, so the cached
         # media detail must be invalidated when an impact entry changes.

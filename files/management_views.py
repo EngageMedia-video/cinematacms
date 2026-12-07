@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
 from rest_framework import status
@@ -384,11 +384,9 @@ class CommunityImpactList(APIView):
         if impact_status not in status_options:
             impact_status = None
 
-        qs = CommunityImpact.objects.select_related("media", "user")
+        qs = CommunityImpact.objects.select_related("media", "user", "edited_by")
         if category:
             qs = qs.filter(category=category)
-        if impact_status:
-            qs = qs.filter(status=impact_status)
         if search:
             qs = qs.filter(
                 Q(title__icontains=search)
@@ -412,6 +410,14 @@ class CommunityImpactList(APIView):
                 | Q(event_date__isnull=True, year__lte=parsed_event_date_to.year)
             )
 
+        # The status tabs count every status under the other filters, in one query.
+        counts = qs.aggregate(
+            all=Count("pk"),
+            **{value: Count("pk", filter=Q(status=value)) for value, _label in CommunityImpact.STATUS_CHOICES},
+        )
+        if impact_status:
+            qs = qs.filter(status=impact_status)
+
         if sort_by == "event_date":
             impacts = qs.order_by(*community_impact_date_ordering(descending=ordering == "-"))
         else:
@@ -422,7 +428,9 @@ class CommunityImpactList(APIView):
         page = paginator.paginate_queryset(impacts, request)
 
         serializer = ManageCommunityImpactSerializer(page, many=True, context={"request": request})
-        return paginator.get_paginated_response(serializer.data)
+        response = paginator.get_paginated_response(serializer.data)
+        response.data["counts"] = counts
+        return response
 
 
 class CommunityImpactDetail(APIView):
@@ -430,7 +438,7 @@ class CommunityImpactDetail(APIView):
     parser_classes = (JSONParser,)
 
     def get_object(self, uid):
-        return get_object_or_404(CommunityImpact.objects.select_related("media", "user"), uid=uid)
+        return get_object_or_404(CommunityImpact.objects.select_related("media", "user", "edited_by"), uid=uid)
 
     def get(self, request, uid, format=None):
         impact = self.get_object(uid)
@@ -446,7 +454,7 @@ class CommunityImpactDetail(APIView):
         )
         if serializer.is_valid():
             with transaction.atomic():
-                impact = serializer.save()
+                impact = serializer.save(edited_by=request.user)
                 record_impact_updated(request.user, impact, previous_status, previous_content)
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
