@@ -692,7 +692,7 @@ def _edit_profile_page_config(user, form):
 def legacy_settings_redirect(request, username):
     # Back-compat only: the settings UI now lives as the "Preferences" tab on
     # `/notifications/`. This route is kept alive so the footer link in
-    # already-sent notification emails (prefs_link in notifications/tasks.py)
+    # already-sent notification emails (the preferences link in notifications/catalog.py)
     # still lands users in the right place.
     #
     # The `username` path parameter is captured for URL-pattern matching only

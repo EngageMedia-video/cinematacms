@@ -88,6 +88,7 @@ rules. The wiki helps contributors find those sources.
 - [🤖 Video Recommendation Algorithms](technical/CinemataCMS-recommendations-algorithms.md)
 - [📁 Directory Structure](technical/directory.md)
 - [📨 Domain Events](technical/domain-events.md)
+- [🔔 Notifications](technical/notifications.md)
 - [📈 System Monitoring & Optimization](technical/system_monitoring_and_optimization.md)
 - [📝 TinyMCE Editor Configuration](features/tinymce.md)
 
