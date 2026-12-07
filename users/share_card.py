@@ -4,12 +4,14 @@ The card follows the Figma "OG CARDS" frame (420x221), drawn at 1200x630. The ri
 icons in ``share_card_assets/`` were rasterized from that frame at this size.
 """
 
+import bisect
 import hashlib
 import io
 import logging
 import math
 import os
 import re
+import struct
 import tempfile
 import unicodedata
 from dataclasses import dataclass
@@ -19,7 +21,7 @@ from pathlib import Path
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError, features
 
 from files import helpers
 from files.models import CommunityImpact, Media, listed_q
@@ -35,6 +37,27 @@ FALLBACK_IMAGE = "userlogos/cinemata_share_banner-01.png"
 DESIGN_VERSION = "1"
 ASSETS = Path(__file__).resolve().parent / "share_card_assets"
 INTER_CSS = Path(settings.BASE_DIR) / "static" / "lib" / "Inter" / "inter.css"
+# Tried in this order for the characters Inter lacks (fonts/README.md). Han, kana and Hangul need no shaping.
+FALLBACK_FONTS = (
+    ("NotoSansThai.ttf", True),
+    ("NotoSansLao.ttf", True),
+    ("NotoSansKhmer.ttf", True),
+    ("NotoSansMyanmar.ttf", True),
+    ("NotoSansDevanagari.ttf", True),
+    ("NotoSansBengali.ttf", True),
+    ("NotoSansGurmukhi.ttf", True),
+    ("NotoSansGujarati.ttf", True),
+    ("NotoSansTamil.ttf", True),
+    ("NotoSansTelugu.ttf", True),
+    ("NotoSansKannada.ttf", True),
+    ("NotoSansMalayalam.ttf", True),
+    ("NotoSansSinhala.ttf", True),
+    ("NotoSerifTibetan.ttf", True),
+    ("NotoSansArabic.ttf", True),
+    ("NotoSansThaana.ttf", True),
+    ("NotoSansSC.ttf", False),
+    ("NotoSansKR.ttf", False),
+)
 
 NAME_COLOR = "#d3ffef"
 HANDLE_COLOR = "#f6a474"
@@ -71,7 +94,27 @@ class ShareImage:
 
 
 class UnsupportedText(ValueError):
-    """The bundled Inter fonts cannot draw the text."""
+    """The bundled fonts cannot draw the text, or Raqm is not there to shape it."""
+
+
+@dataclass(frozen=True)
+class Face:
+    """A font the card draws with: an Inter subset in memory, or a fallback font on disk."""
+
+    source: bytes | Path
+    # The Inter subsets list their ranges in inter.css; a fallback font's come from its cmap table.
+    unicode_ranges: tuple | None = None
+    # A fallback font needs Raqm to place its vowel marks, conjuncts and right-to-left letters.
+    shaped: bool = False
+
+    @property
+    def inter(self):
+        return isinstance(self.source, bytes)
+
+    def covers(self, code):
+        ranges = self.unicode_ranges if self.inter else _cmap_ranges(self.source)
+        index = bisect.bisect_right(ranges, (code, math.inf)) - 1
+        return index >= 0 and ranges[index][1] >= code
 
 
 def profile_share_image(user):
@@ -83,7 +126,9 @@ def profile_share_image(user):
         relative_path = _card_path(user, ProfileCard.for_user(user))
         if not (Path(settings.MEDIA_ROOT) / relative_path).exists():
             relative_path = _draw_current_card(user)
-    except UnsupportedText:
+    except UnsupportedText as error:
+        # The reason is a fixed phrase, never the member's text.
+        logger.warning("Profile share card could not be drawn: %s", error)
         return fallback
     except (OSError, ValueError, UnidentifiedImageError) as error:
         logger.warning("Profile share card could not be drawn: %s", type(error).__name__)
@@ -126,8 +171,10 @@ class ProfileCard:
 
     @classmethod
     def for_user(cls, user):
-        # User.save turns a name of only tags, such as "<b> </b>", into spaces; the card shows the username then.
-        name = unicodedata.normalize("NFC", (user.name or "").strip() or user.username).upper()
+        # A name left blank once User.save strips its tags, such as "<b> </b>", or once its emoji are left out
+        # shows the username.
+        name = _without_emoji(unicodedata.normalize("NFC", user.name or "")) or user.username
+        name = name.upper()
         handle = unicodedata.normalize("NFC", f"@{user.username}")
         _text_runs(name)
         _text_runs(handle)
@@ -251,6 +298,26 @@ def _photo_path(user):
     return path if os.path.isfile(path) else None
 
 
+def _without_emoji(text):
+    """Leave out the emoji, which no bundled font draws, and the extra spaces they leave."""
+    kept = []
+    in_emoji = False
+    for character in text:
+        code = ord(character)
+        in_emoji = (
+            # Presentation selectors, the keycap mark, and the tags of subdivision flags.
+            code in (0xFE0E, 0xFE0F, 0x20E3)
+            or 0xE0020 <= code <= 0xE007F
+            # The joiner between the emoji of a sequence such as a family.
+            or (character == "\u200d" and in_emoji)
+            # Emoji, skin tones and the letters of flags are symbols.
+            or (unicodedata.category(character) in ("So", "Sk") and _face_for(character) is None)
+        )
+        if not in_emoji:
+            kept.append(character)
+    return " ".join("".join(kept).split())
+
+
 def _initials(name):
     words = name.split()
     if len(words) == 1:
@@ -281,59 +348,145 @@ def _inter_faces():
     return tuple(sorted(faces, key=lambda face: face[1][0][0] != 0))
 
 
-def _face_for(character):
+@cache
+def _faces():
+    inter = [Face(data, _merged(ranges)) for data, ranges in _inter_faces()]
+    fallback = [Face(ASSETS / "fonts" / name, shaped=shaped) for name, shaped in FALLBACK_FONTS]
+    return (*inter, *fallback)
+
+
+@cache
+def _cmap_ranges(path):
+    """Return the code point ranges the font maps to glyphs, from its cmap table (OpenType spec, "cmap")."""
+    with open(path, "rb") as font:
+        header = font.read(12)
+        (table_count,) = struct.unpack_from(">H", header, 4)
+        tables = {
+            tag: (offset, length)
+            for tag, _, offset, length in struct.iter_unpack(">4sIII", font.read(16 * table_count))
+        }
+        offset, length = tables[b"cmap"]
+        font.seek(offset)
+        cmap = font.read(length)
+    (subtable_count,) = struct.unpack_from(">H", cmap, 2)
+    records = struct.iter_unpack(">HHI", cmap[4 : 4 + 8 * subtable_count])
+    subtables = {(platform, encoding): start for platform, encoding, start in records}
+    # The full Unicode subtables (format 12) first, then the ones limited to the Basic Multilingual Plane (format 4).
+    for key in ((3, 10), (0, 4), (3, 1), (0, 3)):
+        start = subtables.get(key)
+        if start is None:
+            continue
+        (table_format,) = struct.unpack_from(">H", cmap, start)
+        if table_format == 12:
+            (count,) = struct.unpack_from(">I", cmap, start + 12)
+            groups = struct.iter_unpack(">III", cmap[start + 16 : start + 16 + 12 * count])
+            return _merged((first, last) for first, last, _ in groups)
+        if table_format == 4:
+            (doubled_count,) = struct.unpack_from(">H", cmap, start + 6)
+            count = doubled_count // 2
+            ends = struct.unpack_from(f">{count}H", cmap, start + 14)
+            starts = struct.unpack_from(f">{count}H", cmap, start + 16 + doubled_count)
+            return _merged((first, last) for first, last in zip(starts, ends, strict=True) if first != 0xFFFF)
+    return ()
+
+
+def _merged(ranges):
+    merged = []
+    for start, end in sorted(ranges):
+        if merged and start <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return tuple(merged)
+
+
+def _face_for(character, current=None):
     code = ord(character)
-    for index, (_, ranges) in enumerate(_inter_faces()):
-        if any(start <= code <= end for start, end in ranges):
-            return index
-    return None
+    faces = _faces()
+    # A space, digit, mark or punctuation stays in the run it continues, so Raqm shapes and orders that run whole.
+    if current is not None and not unicodedata.category(character).startswith("L") and faces[current].covers(code):
+        return current
+    return next((index for index, face in enumerate(faces) if face.covers(code)), None)
 
 
 def _can_draw(text):
-    return all(_face_for(character) is not None for character in text)
+    try:
+        _text_runs(text)
+    except UnsupportedText:
+        return False
+    return True
 
 
 def _text_runs(text):
     runs = []
     for character in text:
-        face = _face_for(character)
+        face = _face_for(character, runs[-1][0] if runs else None)
         if face is None:
-            raise UnsupportedText(text)
+            raise UnsupportedText("no bundled font covers a character")
         if runs and runs[-1][0] == face:
             runs[-1][1] += character
-        else:
-            runs.append([face, character])
+            continue
+        # Pillow falls back to its basic layout without Raqm, which misplaces marks, so the card is not drawn.
+        if _faces()[face].shaped and not features.check_feature("raqm"):
+            raise UnsupportedText("Raqm text layout is not available")
+        runs.append([face, character])
     return runs
 
 
 def _font(face, size, weight):
-    font = ImageFont.truetype(io.BytesIO(_inter_faces()[face][0]), size)
+    face = _faces()[face]
+    if face.inter:
+        font = ImageFont.truetype(io.BytesIO(face.source), size)
+    else:
+        # Opened from disk, not memory: the CJK fonts are large and the card measures text many times.
+        layout = ImageFont.Layout.RAQM if face.shaped else None
+        font = ImageFont.truetype(str(face.source), size, layout_engine=layout)
+    # The weight is the first variation axis of Inter and of every fallback font.
     font.set_variation_by_axes([weight])
     return font
 
 
 def _text_width(text, size, weight, tracking=0.0):
-    runs = _text_runs(text)
-    return sum(_font(face, size, weight).getlength(run) for face, run in runs) + tracking * len(text)
+    width = 0.0
+    for face, run in _text_runs(text):
+        width += _font(face, size, weight).getlength(run)
+        if _faces()[face].inter:
+            width += tracking * len(run)
+    return width
 
 
 def _draw_text(draw, origin, text, size, weight, line_height, color, width=None, tracking=0.0):
     """Draw one line as CSS lays it out: the baseline sits half the leading below the line box top."""
-    runs = [(_font(face, size, weight), run) for face, run in _text_runs(text)]
-    ascent, descent = runs[0][0].getmetrics()
+    runs = [(_faces()[face], _font(face, size, weight), run) for face, run in _text_runs(text)]
+    # Inter sets the line box, as in Figma, whichever script the text is in.
+    ascent, descent = _font(0, size, weight).getmetrics()
     left, top = origin
     if width is not None:
         left += (width - _text_width(text, size, weight, tracking)) / 2
     baseline = top + (line_height - ascent - descent) / 2 + ascent
-    for font, run in runs:
-        if tracking:
+    for face, font, run in _visual_order(runs):
+        if tracking and face.inter:
             # Pillow has no letter spacing, so each character is placed where the kerned text puts it.
             for index, character in enumerate(run):
                 x = left + font.getlength(run[: index + 1]) - font.getlength(character) + index * tracking
                 draw.text((x, baseline), character, font=font, fill=color, anchor="ls")
+            left += font.getlength(run) + tracking * len(run)
         else:
+            # A run in a fallback font is drawn whole, so Raqm can shape it.
             draw.text((left, baseline), run, font=font, fill=color, anchor="ls")
-        left += font.getlength(run) + tracking * len(run)
+            left += font.getlength(run)
+
+
+def _visual_order(runs):
+    """Raqm orders the characters in a run. A line that starts right to left, such as an Arabic name, also
+    places its runs from right to left."""
+    for character in "".join(run for *_, run in runs):
+        direction = unicodedata.bidirectional(character)
+        if direction == "L":
+            return runs
+        if direction in ("R", "AL"):
+            return runs[::-1]
+    return runs
 
 
 def _wrap(text, measure, max_width, max_lines):

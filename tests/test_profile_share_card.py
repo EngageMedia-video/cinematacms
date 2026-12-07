@@ -133,14 +133,93 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
 
         self.assertEqual(self.shared_tags()["og:image"], before)
 
-    def test_a_name_the_card_fonts_cannot_draw_shares_the_generic_banner(self):
-        User.objects.filter(pk=self.member.pk).update(name="สมชาย ใจดี")
+    def test_a_name_no_bundled_font_covers_shares_the_generic_banner(self):
+        User.objects.filter(pk=self.member.pk).update(name="አበበ በቀለ")
 
-        tags = self.shared_tags()
+        with self.assertLogs("users.share_card", "WARNING") as logs:
+            tags = self.shared_tags()
 
         self.assertEqual(tags["og:image"], f"{HOST}{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
         self.assertNotIn("og:image:width", tags)
         self.assertFalse((self.media_root / "profile_cards").exists())
+        self.assertIn("no bundled font covers a character", logs.output[0])
+        self.assertNotIn("አበበ", logs.output[0])
+
+    def test_names_in_the_scripts_of_the_sites_languages_get_a_card(self):
+        # The scripts of the languages files.management.commands.load_apac_languages puts on the site.
+        names = {
+            "Thai": "สมชาย ใจดี",
+            "Khmer": "សុខ ចាន់",
+            "Lao": "ສົມພອນ",
+            "Burmese": "မောင်မောင်",
+            "Hindi": "प्रिया शर्मा",
+            "Bengali": "সুমন দাস",
+            "Punjabi": "ਗੁਰਪ੍ਰੀਤ ਸਿੰਘ",
+            "Gujarati": "કિરણ પટેલ",
+            "Tamil": "முருகன்",
+            "Telugu": "లక్ష్మి",
+            "Kannada": "ರಮೇಶ್",
+            "Malayalam": "അനിൽ കുമാർ",
+            "Sinhala": "නිමල් පෙරේරා",
+            "Tibetan": "བཀྲ་ཤིས",
+            "Arabic": "أحمد حسن",
+            "Urdu": "عائشہ خان",
+            "Dhivehi": "އަހުމަދު",
+            "Chinese": "王小明",
+            "Japanese": "山田 さくら",
+            "Korean": "김민준",
+            "Latin and Thai": "Somchai สมชาย",
+            "Arabic and Latin": "أحمد Ali",
+        }
+        for script, name in names.items():
+            with self.subTest(script):
+                User.objects.filter(pk=self.member.pk).update(name=name)
+
+                tags = self.shared_tags()
+
+                self.assertTrue(self.card_file(tags).exists())
+
+    def test_without_raqm_a_name_that_needs_shaping_shares_the_generic_banner(self):
+        User.objects.filter(pk=self.member.pk).update(name="สมชาย ใจดี")
+
+        with (
+            mock.patch("PIL.features.check_feature", return_value=False),
+            self.assertLogs("users.share_card", "WARNING") as logs,
+        ):
+            tags = self.shared_tags()
+
+        self.assertEqual(tags["og:image"], f"{HOST}{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
+        self.assertIn("Raqm text layout is not available", logs.output[0])
+
+    def test_without_raqm_latin_chinese_and_korean_names_still_get_a_card(self):
+        for name in ("Jen Tarnate", "王小明", "김민준"):
+            with self.subTest(name), mock.patch("PIL.features.check_feature", return_value=False):
+                User.objects.filter(pk=self.member.pk).update(name=name)
+
+                tags = self.shared_tags()
+
+                self.assertTrue(self.card_file(tags).exists())
+
+    def test_emoji_in_a_name_are_left_out_of_the_card(self):
+        card_without_emoji = self.shared_tags()["og:image"]
+        # A ZWJ sequence with a skin tone, and a flag.
+        User.objects.filter(pk=self.member.pk).update(name="Jen 👩🏽‍🎤 Tarnate 🇵🇭")
+
+        self.assertEqual(self.shared_tags()["og:image"], card_without_emoji)
+
+    def test_a_name_of_only_emoji_shows_the_username(self):
+        User.objects.filter(pk=self.member.pk).update(name="")
+        card_without_a_name = self.shared_tags()["og:image"]
+        User.objects.filter(pk=self.member.pk).update(name="🎬🎥")
+
+        self.assertEqual(self.shared_tags()["og:image"], card_without_a_name)
+
+    def test_a_location_in_another_script_is_on_the_card(self):
+        User.objects.filter(pk=self.member.pk).update(location="เชียงใหม่")
+        card_in_chiang_mai = self.shared_tags()["og:image"]
+        User.objects.filter(pk=self.member.pk).update(location="กรุงเทพ")
+
+        self.assertNotEqual(self.shared_tags()["og:image"], card_in_chiang_mai)
 
     def test_a_vietnamese_name_gets_its_own_card(self):
         User.objects.filter(pk=self.member.pk).update(name="Nguyễn Thị Ánh")
