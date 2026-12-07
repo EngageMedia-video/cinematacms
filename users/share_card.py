@@ -149,8 +149,9 @@ def _draw_current_card(user):
     otherwise draw the old card and remove the new one, whose address another request returned.
     """
     with transaction.atomic():
-        member = type(user).objects.select_for_update().get(pk=user.pk)
-        if not member.is_active:
+        # A member deleted or deactivated since the profile was read shares the banner.
+        member = type(user).objects.select_for_update().filter(pk=user.pk).first()
+        if member is None or not member.is_active:
             return None
         card = ProfileCard.for_user(member)
         relative_path = _card_path(member, card)

@@ -274,6 +274,15 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
         self.assertEqual(share_image.url, f"{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
         self.assertFalse((self.media_root / "profile_cards").exists())
 
+    def test_an_account_deleted_after_the_profile_was_read_shares_the_generic_banner(self):
+        read_before_deletion = User.objects.get(pk=self.member.pk)
+        User.objects.filter(pk=self.member.pk).delete()
+
+        share_image = profile_share_image(read_before_deletion)
+
+        self.assertEqual(share_image.url, f"{settings.MEDIA_URL}userlogos/cinemata_share_banner-01.png")
+        self.assertFalse((self.media_root / "profile_cards").exists())
+
     def test_the_card_shows_an_uploaded_photo_in_the_avatar_circle(self):
         photo = self.media_root / "userlogos" / "jen-photo.jpg"
         photo.parent.mkdir(parents=True)
