@@ -35,7 +35,7 @@ export default [
 	},
 
 	{
-		files: ['src/**/*.{js,jsx}'],
+		files: ['src/**/*.{js,jsx}', 'design-system/**/*.{js,jsx}'],
 		languageOptions: {
 			parserOptions: {
 				ecmaFeatures: { jsx: true },
@@ -49,6 +49,7 @@ export default [
 			'src/test/**/*.{js,jsx}',
 			'.storybook/**/*.{js,jsx,mjs}',
 			'vitest.config.js',
+			'design-system/**/*.{js,jsx}',
 		],
 		languageOptions: {
 			globals: {

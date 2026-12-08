@@ -123,6 +123,104 @@ install_postgresql() {
         fail "could not install PostgreSQL $POSTGRESQL_MAJOR_VERSION"
 }
 
+# Management commands of the installer run with the settings and keys that the services read from this file.
+render_and_load_app_env() {
+    local app_env="$1"
+    python3 deploy/render-app-env.py --output "$app_env" --domain "$FRONTEND_DOMAIN" --otel-enabled false
+    set -a
+    # shellcheck source=/dev/null
+    . "$app_env"
+    set +a
+}
+
+# Print the URL of the Redis database after the cache's, on the same server. Only a plain redis:// cache URL has a
+# broker URL that Kombu reads as redis-py reads the cache URL, so any other form fails.
+broker_url_beside_cache() {
+    python - <<'PY'
+import os
+import sys
+from urllib.parse import urlsplit
+
+from redis.connection import parse_url
+
+DATABASES_OF_A_DEFAULT_REDIS = 16
+cache_url = os.environ["REDIS_LOCATION"]
+cache = urlsplit(cache_url)
+if cache.scheme != "redis" or cache.query or cache.fragment:
+    sys.exit(1)
+broker_database = (parse_url(cache_url).get("db", 0) + 1) % DATABASES_OF_A_DEFAULT_REDIS
+print(cache._replace(path=f"/{broker_database}").geturl())
+PY
+}
+
+# A cache clear flushes the cache's whole Redis database, so a new server keeps the Celery queues in another one.
+give_broker_a_database_of_its_own() {
+    local app_env="$1"
+    [ -z "${CELERY_BROKER_URL:-}" ] || return 0
+    if ! CELERY_BROKER_URL="$(broker_url_beside_cache)"; then
+        fail "cannot derive a Celery broker URL from the cache URL in REDIS_LOCATION; set CELERY_BROKER_URL to another Redis database than the cache's"
+    fi
+    export CELERY_BROKER_URL
+    render_and_load_app_env "$app_env"
+}
+
+# The application's own check compares the two URLs as the cache client and Celery read them. It runs with the
+# settings of the runtime environment file alone, because the services get no setting from the installer's shell.
+require_broker_database_apart_from_cache() {
+    local app_env="$1"
+    local report
+    if report="$(env -i PATH="$PATH" bash -c \
+        'set -ea; . "$1"; set +a; exec python manage.py check --tag celery_broker --fail-level WARNING' \
+        bash "$app_env" 2>&1)"; then
+        return 0
+    fi
+    echo "$report" >&2
+    case "$report" in
+        *cms.W001*)
+            fail "the Celery broker must not use a cache's Redis database; set CELERY_BROKER_URL to another database"
+            ;;
+    esac
+    fail "the check of the Celery broker database did not run, so the error above is not about the broker"
+}
+
+# The workers consume every task in the broker database, including the tasks of another application that uses it, so
+# the installation proceeds only when Redis reports that database empty. A server that does not answer, or does not
+# have the database, stops the installation too.
+require_empty_broker_database() {
+    local app_env="$1"
+    if ! env -i PATH="$PATH" bash -c 'set -ea; . "$1"; set +a; exec python manage.py shell -c "$2"' \
+        bash "$app_env" '
+from cms.celery import app, broker_urls
+for url in sorted(broker_urls()):
+    with app.connection(url) as connection:
+        keys = connection.channel().client.dbsize()
+    if keys != 0:
+        raise SystemExit(f"{connection.as_uri()} holds {keys} keys")
+'; then
+        fail "the Celery broker needs an empty Redis database that its server has; set CELERY_BROKER_URL to one"
+    fi
+}
+
+# A server that has the runtime environment file gets no derived broker, because its queued tasks are in the database
+# that its services use now. Its file is rendered in place as a release renders it: a setting in the installer's
+# environment replaces the file's. A new server gets the file only after its broker passes both checks, so a failed
+# check leaves no file whose broker a restart or another run of the installer would take.
+create_runtime_environment() {
+    local app_env="$1"
+    if [ -e "$app_env" ]; then
+        render_and_load_app_env "$app_env"
+        return 0
+    fi
+    local candidate
+    candidate="$(dirname "$app_env")/.$(basename "$app_env").candidate"
+    rm -f "$candidate"
+    render_and_load_app_env "$candidate"
+    give_broker_a_database_of_its_own "$candidate"
+    require_broker_database_apart_from_cache "$candidate"
+    require_empty_broker_database "$candidate"
+    mv "$candidate" "$app_env"
+}
+
 ensure_services_ready() {
     systemctl enable --now postgresql redis-server || \
         fail "could not start PostgreSQL and Redis"
@@ -396,7 +494,7 @@ CURRENT_STEP="system dependency installation"
 echo 'Performing system update and dependency installation, this will take a few minutes'
 apt-get update
 apt-get -y upgrade
-apt-get install python3-venv python3-dev python3-virtualenv python3-pip virtualenv redis-server nginx git gcc vim unzip ffmpeg imagemagick telnet htop certbot make build-essential libssl-dev zlib1g-dev libbz2-dev libreadline-dev libsqlite3-dev wget curl gnupg llvm libncurses-dev xz-utils tk-dev libffi-dev liblzma-dev python3-openssl python3-certbot cmake libpq-dev python3-certbot-nginx -y
+apt-get install python3-venv python3-dev python3-virtualenv python3-pip virtualenv redis-server nginx git gcc vim unzip ffmpeg imagemagick libfribidi0 telnet htop certbot make build-essential libssl-dev zlib1g-dev libbz2-dev libreadline-dev libsqlite3-dev wget curl gnupg llvm libncurses-dev xz-utils tk-dev libffi-dev liblzma-dev python3-openssl python3-certbot cmake libpq-dev python3-certbot-nginx -y
 
 CURRENT_STEP="PostgreSQL installation"
 install_postgresql
@@ -466,16 +564,11 @@ cd ../cinematacms || exit 1
 CURRENT_STEP="runtime environment creation"
 export CINEMATACMS_APP_PORTAL_NAME="$PORTAL_NAME"
 export CINEMATACMS_APP_FRONTEND_HOST="$FRONTEND_DOMAIN"
-# Management commands below run with the same settings and keys as the services.
-# apply-release-config.sh later sets OTEL_ENABLED from the observability mode.
-python3 deploy/render-app-env.py --output /etc/cinematacms/app.env --domain "$FRONTEND_DOMAIN" --otel-enabled false
-set -a
-# shellcheck source=/dev/null
-. /etc/cinematacms/app.env
-set +a
-
+# The application opens its log file when it starts, so the directory comes before the first management command.
 mkdir -p logs
 mkdir -p pids
+# apply-release-config.sh later sets OTEL_ENABLED from the observability mode.
+create_runtime_environment /etc/cinematacms/app.env
 
 # Build frontend if Node.js is available
 CURRENT_STEP="frontend build"

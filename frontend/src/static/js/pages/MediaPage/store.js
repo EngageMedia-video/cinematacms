@@ -68,6 +68,21 @@ function extractPlaylistId() {
 	return playlistId;
 }
 
+// Category-specific fields accepted by CommunityImpactSerializer.
+const COMMUNITY_IMPACT_DETAIL_FIELDS = [
+	'year',
+	'is_online',
+	'city',
+	'country',
+	'organiser',
+	'organiser_private',
+	'creator',
+	'term',
+	'publication',
+	'medium',
+	'award_result',
+];
+
 function firstCommunityImpactErrorMessage(value) {
 	if (Array.isArray(value)) {
 		return value.length ? firstCommunityImpactErrorMessage(value[0]) : '';
@@ -1194,6 +1209,7 @@ class MediaPageStore extends EventEmitter {
 				}
 				i += 1;
 			}
+			this.syncCommunityImpactPlaylist(playlist_id, true);
 			this.emit('media_playlist_addition_completed', playlist_id);
 		} else {
 			// @todo
@@ -1227,6 +1243,7 @@ class MediaPageStore extends EventEmitter {
 				}
 				i += 1;
 			}
+			this.syncCommunityImpactPlaylist(playlist_id, false);
 			this.emit('media_playlist_removal_completed', playlist_id);
 		} else {
 			// @todo
@@ -1317,6 +1334,15 @@ class MediaPageStore extends EventEmitter {
 
 				this.submitCommunityImpact(action.communityImpactData);
 				break;
+			case 'UPDATE_COMMUNITY_IMPACT':
+				this.updateCommunityImpact(action.uid, action.communityImpactData);
+				break;
+			case 'DELETE_COMMUNITY_IMPACT':
+				this.deleteCommunityImpact(action.uid);
+				break;
+			case 'THANK_COMMUNITY_IMPACT':
+				this.thankCommunityImpact(action.uid);
+				break;
 			case 'CREATE_PLAYLIST':
 				postRequest(
 					this.mediacms_config.api.playlists,
@@ -1392,7 +1418,7 @@ class MediaPageStore extends EventEmitter {
 		);
 	}
 
-	submitCommunityImpact(communityImpactData) {
+	buildCommunityImpactPayload(communityImpactData) {
 		const payload = {
 			category: communityImpactData.category,
 			details: communityImpactData.details || '',
@@ -1402,10 +1428,19 @@ class MediaPageStore extends EventEmitter {
 		if (communityImpactData.event_date) {
 			payload.event_date = communityImpactData.event_date;
 		}
+		COMMUNITY_IMPACT_DETAIL_FIELDS.forEach((field) => {
+			if (void 0 !== communityImpactData[field]) {
+				payload[field] = communityImpactData[field];
+			}
+		});
 
+		return payload;
+	}
+
+	submitCommunityImpact(communityImpactData) {
 		postRequest(
 			this.communityImpactAPIUrl,
-			payload,
+			this.buildCommunityImpactPayload(communityImpactData),
 			{ headers: { 'X-CSRFToken': getCSRFToken() } },
 			false,
 			this.submitCommunityImpactResponse,
@@ -1426,7 +1461,10 @@ class MediaPageStore extends EventEmitter {
 
 	submitCommunityImpactResponse(response) {
 		if (response && 201 === response.status && response.data && Object.keys(response.data)) {
-			this.emit('community_impact_submit', response.data.uid);
+			// The new entry carries the viewer's permissions, so it shows in the section
+			// (with its status) without reloading the media.
+			this.appendCommunityImpact(response.data);
+			this.emit('community_impact_submit', response.data.uid, response.data.status);
 		}
 		setTimeout(
 			function (ins) {
@@ -1437,7 +1475,107 @@ class MediaPageStore extends EventEmitter {
 		);
 	}
 
-	appendCommunityImpact(impact) {
+	updateCommunityImpact(uid, communityImpactData) {
+		axios
+			.patch(this.communityImpactAPIUrl + '/' + uid, this.buildCommunityImpactPayload(communityImpactData), {
+				headers: { 'X-CSRFToken': getCSRFToken() },
+			})
+			.then((response) => {
+				this.appendCommunityImpact(response.data, { keepPosition: true });
+				this.emit('community_impact_update', uid, response.data.status);
+			})
+			.catch((error) => {
+				this.emit('community_impact_update_fail', normalizeCommunityImpactSubmitError(error));
+			});
+	}
+
+	deleteCommunityImpact(uid) {
+		axios
+			.delete(this.communityImpactAPIUrl + '/' + uid, { headers: { 'X-CSRFToken': getCSRFToken() } })
+			.then(() => {
+				this.removeCommunityImpact(uid);
+				this.emit('community_impact_delete', uid);
+			})
+			.catch(() => {
+				this.emit('community_impact_delete_fail', uid);
+			});
+	}
+
+	thankCommunityImpact(uid) {
+		axios
+			.post(this.communityImpactAPIUrl + '/' + uid + '/thanks', null, {
+				headers: { 'X-CSRFToken': getCSRFToken() },
+			})
+			.then((response) => {
+				this.appendCommunityImpact(response.data, { keepPosition: true });
+				this.emit('community_impact_thank', uid, response.data.author_name || response.data.author_username);
+			})
+			.catch(() => {
+				this.emit('community_impact_thank_fail', uid);
+			});
+	}
+
+	// Keeps the Community Impact PLAYLISTS card in step with the viewer's own saves, which
+	// the server lists only on the next page load.
+	syncCommunityImpactPlaylist(playlistId, added) {
+		const currentImpacts = MediaPageStoreData[this.id].communityImpacts;
+
+		if (!currentImpacts) {
+			return;
+		}
+
+		const saves = currentImpacts.saves || {};
+		const listed = Array.isArray(saves.playlists) ? saves.playlists : [];
+		const others = listed.filter((playlist) => playlist.friendly_token !== playlistId);
+		const playlist = (MediaPageStoreData[this.id].playlists || []).find((item) => item.playlist_id === playlistId);
+		const member = this.mediacms_config.member;
+		const nextPlaylists =
+			added && playlist
+				? [
+						{
+							friendly_token: playlistId,
+							title: playlist.title,
+							url: '/playlists/' + playlistId,
+							add_date: playlist.add_date,
+							curator_name: member.name || member.username,
+						},
+					].concat(others)
+				: others;
+		const total = Number(saves.totalCount?.playlists) || listed.length;
+
+		this.setCommunityImpacts({
+			...currentImpacts,
+			saves: {
+				...saves,
+				playlists: nextPlaylists,
+				totalCount: {
+					...(saves.totalCount || {}),
+					playlists: Math.max(0, total + nextPlaylists.length - listed.length),
+				},
+			},
+		});
+	}
+
+	setCommunityImpacts(nextImpacts) {
+		MediaPageStoreData[this.id].communityImpacts = nextImpacts;
+
+		if (MediaPageStoreData[this.id].data) {
+			MediaPageStoreData[this.id].data.community_impacts = nextImpacts;
+		}
+	}
+
+	removeCommunityImpact(uid) {
+		const currentImpacts = MediaPageStoreData[this.id].communityImpacts || {};
+		const nextImpacts = {};
+
+		Object.entries(currentImpacts).forEach(([category, value]) => {
+			nextImpacts[category] = Array.isArray(value) ? value.filter((entry) => entry.uid !== uid) : value;
+		});
+
+		this.setCommunityImpacts(nextImpacts);
+	}
+
+	appendCommunityImpact(impact, { keepPosition = false } = {}) {
 		if (!impact || !impact.category) {
 			return;
 		}
@@ -1449,9 +1587,13 @@ class MediaPageStore extends EventEmitter {
 			: Array.isArray(currentCategory?.entries)
 				? currentCategory.entries
 				: [];
-		const nextEntries = [impact].concat(currentEntries.filter((entry) => entry.uid !== impact.uid));
+		const existingIndex = currentEntries.findIndex((entry) => entry.uid === impact.uid);
+		const nextEntries =
+			keepPosition && existingIndex >= 0
+				? currentEntries.map((entry) => (entry.uid === impact.uid ? impact : entry))
+				: [impact].concat(currentEntries.filter((entry) => entry.uid !== impact.uid));
 
-		MediaPageStoreData[this.id].communityImpacts = {
+		this.setCommunityImpacts({
 			...currentImpacts,
 			[impact.category]: Array.isArray(currentCategory)
 				? nextEntries
@@ -1460,11 +1602,7 @@ class MediaPageStore extends EventEmitter {
 						entries: nextEntries,
 						totalCount: Math.max(Number(currentCategory?.totalCount) || 0, nextEntries.length),
 					},
-		};
-
-		if (MediaPageStoreData[this.id].data) {
-			MediaPageStoreData[this.id].data.community_impacts = MediaPageStoreData[this.id].communityImpacts;
-		}
+		});
 	}
 }
 

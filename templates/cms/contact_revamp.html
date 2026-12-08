@@ -1,0 +1,13 @@
+{% extends "base_modern.html" %}
+{% load django_vite %}
+
+{% block headtitle %}Contact us - {{ block.super }}{% endblock headtitle %}
+
+{% block modernpageimports %}
+{% vite_asset 'src/entries/contact.js' %}
+{% endblock modernpageimports %}
+
+{% block content %}
+{{ contact_page_config|json_script:"contact-page-config" }}
+<div id="app-root"></div>
+{% endblock content %}

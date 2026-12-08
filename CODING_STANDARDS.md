@@ -23,6 +23,12 @@ formatting, lint, import ordering, and Django upgrade rules. Run
 Apply these project rules:
 
 - Put a new `files/urls.py` route above the catch-all slug pattern.
+- Change a Media's `state`, `is_reviewed` or `encoding_status` only through
+  `files/media_operations.py`, passing the Actor (`None` for the system).
+  The operations record Published. `scripts/check_media_listing_writes.py`
+  fails on any other write outside migrations and tests, including
+  `QuerySet.update()`; loop over the operation instead. See
+  [ADR 0002](docs/adr/0002-media-listing-changes-go-through-domain-operations.md).
 
 ## Protect Django request boundaries
 
@@ -89,6 +95,21 @@ defines the ORM behavior behind these rules.
 - Add a reverse operation when the data transformation has a safe inverse.
 - For a large table, assess locks, transaction duration, and deployment order.
   Process data in bounded batches when one transaction would be unsafe.
+- When a backfill on a large table, such as `files_media`, precedes or follows
+  a schema change, put the backfill in its own migration. Django runs each
+  migration in one transaction on PostgreSQL, so a combined migration holds its
+  locks for the data writes plus the schema change, and a failed schema step
+  rolls back the finished backfill. To add a unique field, follow Django's
+  three steps: add the field as nullable, populate it, then make it unique.
+- A small, one-shot data change that a schema operation needs, such as copying
+  data out of a field before `RemoveField` on a small table, can stay in the
+  same migration as that operation.
+- When a backfill is too long for one transaction, must resume after an
+  interruption, or must run outside a maintenance window, write an idempotent
+  management command in `<app>/management/commands/`. Document when to run it
+  between the schema migrations. Before the schema change that depends on it,
+  add a `RunPython` check that fails with a clear message when rows remain
+  unpopulated.
 - Test the forward migration. Test the reverse migration when it is supported.
 
 Use the [Django migration guidance](https://docs.djangoproject.com/en/5.2/howto/writing-migrations/)

@@ -26,7 +26,6 @@ class StorageUsageTests(TestCase):
         self.hls_dir = os.path.join(self.tmpdir.name, "hls")
         os.makedirs(self.hls_dir, exist_ok=True)
         self.override = override_settings(
-            ADMINS_NOTIFICATIONS={"NEW_USER": False},
             MEDIA_ROOT=self.tmpdir.name,
             HLS_DIR=self.hls_dir,
             TEMP_DIRECTORY=self.tmpdir.name,

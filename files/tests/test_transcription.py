@@ -1,3 +1,5 @@
+import os
+import subprocess
 import tempfile
 from unittest.mock import patch
 
@@ -7,9 +9,18 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 
+from events.models import DomainEvent
 from files import tasks
 from files.helpers import get_whisper_command
-from files.models import EncodeProfile, Encoding, Media, TranscriptionRequest, transcription_dispatch_cache
+from files.models import (
+    EncodeProfile,
+    Encoding,
+    Language,
+    Media,
+    Subtitle,
+    TranscriptionRequest,
+    transcription_dispatch_cache,
+)
 from files.tests.helpers import create_test_media, create_test_user
 
 
@@ -223,3 +234,48 @@ class WhisperTaskTests(TestCase):
         self.assertIsNone(second)
         self.assertIsNotNone(other_flag)
         self.assertEqual(TranscriptionRequest.objects.filter(media=self.media).count(), 2)
+
+
+def _fake_ffmpeg_and_whisper(cmd, **kwargs):
+    """Write what ffmpeg and whisper.cpp would: the WAV file, and the VTT file next to it."""
+    wav_file = next(arg for arg in cmd if str(arg).endswith(".wav"))
+    with open(wav_file, "wb") as wav:
+        wav.write(b"RIFF")
+    with open(f"{wav_file[: -len('.wav')]}.vtt", "w") as vtt:
+        vtt.write("WEBVTT\n\n00:00.000 --> 00:01.000\nHello\n")
+    return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+
+@override_settings(WHISPER_CPP_COMMAND=__file__, WHISPER_CPP_MODEL=__file__)
+class WhisperSubtitleEventTests(TestCase):
+    """The subtitle and the subtitle.generated event that tells the owner commit together (#1149)."""
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        media_root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(override_settings(MEDIA_ROOT=media_root, TEMP_DIRECTORY=media_root))
+        os.makedirs(os.path.join(media_root, "original"))
+        with open(os.path.join(media_root, "original", "clip.mp4"), "wb") as clip:
+            clip.write(b"video")
+        self.media = create_test_media(create_test_user(username="subtitle_owner"))
+        Media.objects.filter(pk=self.media.pk).update(media_file="original/clip.mp4")
+        Language.objects.get_or_create(code="automatic", defaults={"title": "Automatic"})
+
+    def transcribe(self):
+        with patch("files.tasks.subprocess.run", side_effect=_fake_ffmpeg_and_whisper):
+            return tasks.whisper_transcribe.run(self.media.friendly_token)
+
+    def test_a_stored_subtitle_records_one_event(self):
+        self.assertIs(self.transcribe(), True)
+
+        subtitle = Subtitle.objects.get(media=self.media)
+        event = DomainEvent.objects.get(type="subtitle.generated")
+        self.assertEqual(event.payload, {"subtitle_id": subtitle.pk, "media_id": self.media.pk, "translated": False})
+
+    def test_a_subtitle_whose_event_cannot_be_recorded_is_not_stored(self):
+        with patch("files.tasks.emit", side_effect=RuntimeError("outbox down")):
+            self.assertIs(self.transcribe(), False)
+
+        self.assertFalse(Subtitle.objects.filter(media=self.media).exists())
+        self.assertFalse(DomainEvent.objects.filter(type="subtitle.generated").exists())

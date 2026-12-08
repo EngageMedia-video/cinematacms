@@ -11,6 +11,7 @@ from tinymce.widgets import TinyMCE
 from users.models import User
 from users.validators import validate_internal_html
 
+from .media_operations import LISTING_FIELDS, change_listing, one_edit, prepare_new_media
 from .models import (
     Category,
     Comment,
@@ -47,8 +48,24 @@ class CommentAdmin(admin.ModelAdmin):
     readonly_fields = ("user", "media", "parent")
 
 
+class MediaAdminForm(forms.ModelForm):
+    # Declared here and listed in MediaAdmin.exclude, so the form shows them but never
+    # writes them to the instance: MediaAdmin.save_model changes them through
+    # files.media_operations.
+    state = Media._meta.get_field("state").formfield()
+    is_reviewed = Media._meta.get_field("is_reviewed").formfield()
+    encoding_status = Media._meta.get_field("encoding_status").formfield()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name in LISTING_FIELDS:
+            self.initial.setdefault(name, getattr(self.instance, name))
+
+
 @admin.register(Media)
 class MediaAdmin(admin.ModelAdmin):
+    form = MediaAdminForm
+    exclude = LISTING_FIELDS
     search_fields = ["title"]
     list_display = [
         "title",
@@ -106,6 +123,29 @@ class MediaAdmin(admin.ModelAdmin):
         form.base_fields["user"].queryset = User.objects.filter().order_by("username")
         return form
 
+    def save_model(self, request, obj, form, change):
+        if not change:
+            # A new media is stored with the submitted review, so media_init sees it.
+            prepare_new_media(obj, reviewed=form.cleaned_data["is_reviewed"])
+        # Adding a media keeps the owner's default Visibility, as Media.save() always
+        # gave it, and the encoding status media_init gave it unless the editor chose one.
+        changed = {
+            field: form.cleaned_data[field]
+            for field in LISTING_FIELDS
+            if field in form.changed_data and (change or field not in ("state", "is_reviewed"))
+        }
+        # media_init may make a new media Listed before the editor's encoding status
+        # is applied, so Published waits until the whole save is done.
+        with one_edit():
+            super().save_model(request, obj, form, change)
+            change_listing(
+                obj,
+                request.user,
+                visibility=changed.get("state"),
+                approved=changed.get("is_reviewed"),
+                encoding_status=changed.get("encoding_status"),
+            )
+
 
 @admin.register(Encoding)
 class EncodingAdmin(admin.ModelAdmin):
@@ -120,6 +160,7 @@ class CommunityImpactAdmin(admin.ModelAdmin):
         "status",
         "media",
         "user",
+        "year",
         "event_date",
         "add_date",
     ]
@@ -132,7 +173,6 @@ class CommunityImpactAdmin(admin.ModelAdmin):
         "user__email",
     ]
     date_hierarchy = "event_date"
-    ordering = ("-event_date", "-add_date")
     autocomplete_fields = ["media", "user"]
     readonly_fields = ("uid", "url_display", "add_date", "edit_date")
     list_select_related = ("media", "user")
@@ -140,7 +180,24 @@ class CommunityImpactAdmin(admin.ModelAdmin):
 
     fieldsets = (
         (None, {"fields": ("media", "user", "category", "title", "details")}),
-        ("Event", {"fields": ("event_date", "url", "url_display")}),
+        ("Event", {"fields": ("event_date", "year", "url", "url_display")}),
+        (
+            "Category details",
+            {
+                "fields": (
+                    "is_online",
+                    "city",
+                    "country",
+                    "organiser",
+                    "organiser_private",
+                    "creator",
+                    "term",
+                    "publication",
+                    "medium",
+                    "award_result",
+                ),
+            },
+        ),
         (
             "Audit",
             {

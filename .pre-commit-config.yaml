@@ -17,6 +17,8 @@ repos:
       - id: check-merge-conflict
       - id: check-added-large-files
         args: [--maxkb=1000]
+        # The share card's CJK, Tibetan and Sinhala fonts are larger (users/share_card_assets/fonts/README.md).
+        exclude: ^users/share_card_assets/fonts/.+\.ttf$
       - id: debug-statements
       - id: detect-private-key
         exclude: ^deploy/mediacms\.io_privkey\.pem$
@@ -72,3 +74,13 @@ repos:
         language: python
         pass_filenames: false
         files: ^((frontend/src|templates)/.*\.(js|jsx|ts|tsx|mdx|html|css|scss)|scripts/check_color_token_references\.py)$
+
+  # ── Media listing fields (ADR 0002) ─────────────────────
+  - repo: local
+    hooks:
+      - id: media-listing-writes
+        name: Media state, review and encoding change only in files/media_operations.py
+        entry: python scripts/check_media_listing_writes.py
+        language: python
+        pass_filenames: false
+        types: [python]

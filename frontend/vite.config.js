@@ -7,8 +7,9 @@ import svgoConfig from './svgo.config.mjs';
 
 const modernTrackVendorPackages = ['/node_modules/@tanstack/', '/node_modules/zustand/'];
 
-export default defineConfig({
-	plugins: [
+/** The plugins that compile application source; design-system/vite.config.js builds with the same set. */
+export function sourcePlugins() {
+	return [
 		// This codebase uses .js files for JSX (legacy Webpack convention).
 		// Vite only parses .jsx/.tsx as JSX by default, so we need a
 		// pre-transform plugin to handle .js files containing JSX before
@@ -39,21 +40,18 @@ export default defineConfig({
 			},
 		}),
 		tailwindcss(),
+	];
+}
+
+export default defineConfig({
+	plugins: [
+		...sourcePlugins(),
 		viteStaticCopy({
-			targets: [
-				{
-					src: 'src/static/images',
-					dest: '.',
-				},
-				{
-					src: 'src/static/lib/Inter',
-					dest: 'lib',
-				},
-				{
-					src: 'src/static/lib/BarlowSemiCondensed',
-					dest: 'lib',
-				},
-			],
+			targets: ['src/static/images', 'src/static/lib/Inter', 'src/static/lib/BarlowSemiCondensed'].map((src) => ({
+				src,
+				dest: '.',
+				rename: { stripBase: 2 }, // strips `src/static/`
+			})),
 		}),
 	],
 
@@ -126,6 +124,7 @@ export default defineConfig({
 				'manage-users': 'src/entries/manage-users.js',
 				'manage-comments': 'src/entries/manage-comments.js',
 				'manage-film-impact': 'src/entries/manage-film-impact.js',
+				'film-impact-review': 'src/entries/film-impact-review.js',
 				'manage-uploads': 'src/entries/manage-uploads.js',
 				'profile-home': 'src/entries/profile-home.js',
 				'profile-revamp': 'src/entries/profile-revamp.js',
@@ -134,6 +133,8 @@ export default defineConfig({
 				liked: 'src/entries/liked.js',
 				'add-media': 'src/entries/add-media.js',
 				'edit-media': 'src/entries/edit-media.js',
+				'edit-profile': 'src/entries/edit-profile.js',
+				contact: 'src/entries/contact.js',
 				error: 'src/entries/error.js',
 				'modern-demo': 'src/entries/modern-demo.js',
 				notifications: 'src/entries/notifications.js',

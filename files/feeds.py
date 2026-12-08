@@ -1,7 +1,6 @@
 from django.conf import settings
 from django.contrib.postgres.search import SearchQuery
 from django.contrib.syndication.views import Feed
-from django.db.models import Q
 from django.urls import reverse
 from django.utils.feedgenerator import Rss201rev2Feed
 
@@ -95,8 +94,7 @@ class IndexRSSFeed(Feed):
     description = "Latest Media RSS feed"
 
     def items(self):
-        basic_query = Q(state="public", is_reviewed=True, encoding_status="success")
-        media = Media.objects.filter(basic_query).order_by("-add_date")
+        media = Media.objects.listed().order_by("-add_date")
         media = media.prefetch_related("user")
         return media[:20]
 
@@ -149,8 +147,7 @@ class SearchRSSFeed(Feed):
         award = request.GET.get("award", "")
         community_impact = _getlist(request.GET, "community_impact")
 
-        basic_query = Q(state="public", is_reviewed=True)
-        media = Media.objects.filter(basic_query)
+        media = Media.objects.listed()
 
         if category:
             media = media.filter(category__title__in=category).distinct()
@@ -188,6 +185,7 @@ class SearchRSSFeed(Feed):
                 community_impacts__category__in=[
                     CommunityImpact.SCREENING,
                     CommunityImpact.FEATURED,
+                    CommunityImpact.AWARD,
                 ],
             ).distinct()
 

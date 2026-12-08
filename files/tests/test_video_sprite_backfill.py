@@ -19,7 +19,6 @@ class VideoSpriteBackfillTests(TestCase):
         self.fake_ffmpeg = self._fake_executable("ffmpeg")
         self.fake_magick = self._fake_executable("magick")
         self.override = override_settings(
-            ADMINS_NOTIFICATIONS={"NEW_USER": False},
             MEDIA_ROOT=self.tmpdir.name,
             TEMP_DIRECTORY=self.tmpdir.name,
             FFMPEG_COMMAND=self.fake_ffmpeg,

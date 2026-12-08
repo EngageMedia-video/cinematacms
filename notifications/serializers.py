@@ -1,7 +1,9 @@
 from rest_framework import serializers
 from rest_framework.pagination import PageNumberPagination
 
-from .models import Notification, NotificationPreference
+from .models import Notification
+from .preferences import settings_categories
+from .registry import DELIVERY_CHANNEL_LABELS, DELIVERY_CHANNELS, get_spec
 
 
 class NotificationActorSerializer(serializers.Serializer):
@@ -38,7 +40,8 @@ class NotificationSerializer(serializers.ModelSerializer):
         ]
 
     def get_actor(self, obj):
-        if obj.actor is None:
+        # A moderation result comes from Cinemata; it does not say which moderator acted.
+        if obj.actor is None or obj.metadata.get("sender") == "cinemata":
             return None
         return NotificationActorSerializer(obj.actor, context=self.context).data
 
@@ -49,15 +52,62 @@ class NotificationPagination(PageNumberPagination):
     max_page_size = 100
 
 
-class NotificationPreferenceSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = NotificationPreference
-        fields = [
-            "on_comment",
-            "on_reply",
-            "on_like",
-            "on_follow",
-            "on_mention",
-            "on_new_media_from_following",
-            "on_added_to_playlist",
-        ]
+class ChannelsByTypeSerializer(serializers.Serializer):
+    """A change to some types' Delivery channels: ``{"channels_by_type": {"like": [], "comment": ["email"]}}``.
+
+    Types left out keep their current choice. The view passes the user in the context as ``user``.
+    """
+
+    channels_by_type = serializers.DictField(
+        child=serializers.ListField(child=serializers.ChoiceField(choices=DELIVERY_CHANNELS)),
+        allow_empty=False,
+    )
+
+    def validate_channels_by_type(self, value):
+        errors = {}
+        cleaned = {}
+        for key, channels in value.items():
+            try:
+                spec = get_spec(key)
+            except LookupError:
+                errors[key] = "Unknown notification type."
+                continue
+            if not spec.is_shown_to(self.context["user"]):
+                errors[key] = "This notification is not on your settings page."
+            elif not spec.user_can_disable:
+                errors[key] = "This notification cannot be changed."
+            elif len(set(channels)) != len(channels):
+                errors[key] = "Each delivery channel can appear once."
+            else:
+                cleaned[key] = [channel for channel in DELIVERY_CHANNELS if channel in channels]
+        if errors:
+            raise serializers.ValidationError(errors)
+        return cleaned
+
+
+def preferences_page(preferences) -> dict:
+    """The settings page: the Delivery channels, then each type by category with the user's choice."""
+
+    return {
+        "delivery_channels": [
+            {"key": channel, "label": DELIVERY_CHANNEL_LABELS[channel]} for channel in DELIVERY_CHANNELS
+        ],
+        "categories": [
+            {
+                "key": category.key,
+                "label": category.label,
+                "types": [
+                    {
+                        "key": spec.key,
+                        "label": spec.label,
+                        "description": spec.description,
+                        "group": spec.group,
+                        "user_can_disable": spec.user_can_disable,
+                        "channels": list(preferences.channels_for(spec.key)),
+                    }
+                    for spec in specs
+                ],
+            }
+            for category, specs in settings_categories(preferences.user)
+        ],
+    }
