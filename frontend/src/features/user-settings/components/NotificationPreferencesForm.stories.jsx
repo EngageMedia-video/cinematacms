@@ -120,6 +120,52 @@ const PAGE = {
 				},
 			],
 		},
+		{
+			key: 'community_impact',
+			label: 'Community Impact',
+			types: [
+				{
+					key: 'impact_on_film',
+					label: 'Impact added to your film',
+					description: 'Live or waiting for review, and when someone else’s entry is approved.',
+					group: 'Your film',
+					user_can_disable: true,
+					channels: ['in_app', 'email'],
+				},
+				{
+					key: 'impact_film_change',
+					label: 'Changes to impact on your film',
+					description: 'When a Moderator or Curator edits an entry on your film.',
+					group: 'Your film',
+					user_can_disable: true,
+					channels: ['in_app', 'email'],
+				},
+				{
+					key: 'impact_reviewed',
+					label: 'Impact you added was reviewed',
+					description: 'Approved or not approved, with the reviewer’s note if there is one.',
+					group: 'Impact story you added',
+					user_can_disable: true,
+					channels: ['in_app', 'email'],
+				},
+				{
+					key: 'impact_removed',
+					label: 'Impact you added was deleted',
+					description: 'When a moderator deleted an impact that was previously approved.',
+					group: 'Impact story you added',
+					user_can_disable: true,
+					channels: ['in_app', 'email'],
+				},
+				{
+					key: 'impact_thanked',
+					label: 'Thanks for impact you added',
+					description: 'When a filmmaker thanks you for adding impact.',
+					group: 'Impact story you added',
+					user_can_disable: true,
+					channels: ['in_app'],
+				},
+			],
+		},
 	],
 };
 
@@ -144,7 +190,7 @@ const meta = {
 		docs: {
 			description: {
 				component:
-					'The notification settings panel. It draws every type the preferences API returns, grouped by category, with one checkbox per delivery channel. Each channel turns on and off on its own, and a type with every channel unticked is off.',
+					'The notification settings panel. It draws every type the preferences API returns, grouped by category, with one checkbox per delivery channel. A type can carry a description under its label and a group, shown as a subheading inside its category. Each channel turns on and off on its own, and a type with every channel unticked is off.',
 			},
 		},
 	},

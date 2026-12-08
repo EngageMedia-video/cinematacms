@@ -160,6 +160,7 @@ class CommunityImpactAdmin(admin.ModelAdmin):
         "status",
         "media",
         "user",
+        "year",
         "event_date",
         "add_date",
     ]
@@ -172,7 +173,6 @@ class CommunityImpactAdmin(admin.ModelAdmin):
         "user__email",
     ]
     date_hierarchy = "event_date"
-    ordering = ("-event_date", "-add_date")
     autocomplete_fields = ["media", "user"]
     readonly_fields = ("uid", "url_display", "add_date", "edit_date")
     list_select_related = ("media", "user")
@@ -180,7 +180,24 @@ class CommunityImpactAdmin(admin.ModelAdmin):
 
     fieldsets = (
         (None, {"fields": ("media", "user", "category", "title", "details")}),
-        ("Event", {"fields": ("event_date", "url", "url_display")}),
+        ("Event", {"fields": ("event_date", "year", "url", "url_display")}),
+        (
+            "Category details",
+            {
+                "fields": (
+                    "is_online",
+                    "city",
+                    "country",
+                    "organiser",
+                    "organiser_private",
+                    "creator",
+                    "term",
+                    "publication",
+                    "medium",
+                    "award_result",
+                ),
+            },
+        ),
         (
             "Audit",
             {

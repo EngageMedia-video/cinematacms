@@ -48,12 +48,12 @@ def channels_by_user(users, notification_type) -> dict[int, tuple[str, ...]]:
     return {user.pk: _resolve(user, stored.get(user.pk), notification_type) for user in users}
 
 
-def settings_categories() -> list:
-    """The settings page groups, each with its types: ``[(category, [spec, ...]), ...]``."""
+def settings_categories(user) -> list:
+    """The settings page groups that ``user`` sees, each with its types: ``[(category, [spec, ...]), ...]``."""
 
     groups = []
     for category in all_categories():
-        specs = [spec for spec in all_specs() if spec.category == category.key]
+        specs = [spec for spec in all_specs() if spec.category == category.key and spec.is_shown_to(user)]
         if specs:
             groups.append((category, specs))
     return groups

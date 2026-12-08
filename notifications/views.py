@@ -91,7 +91,7 @@ class NotificationPreferenceDetail(APIView):
         return Response(preferences_page(prefs))
 
     def patch(self, request):
-        serializer = ChannelsByTypeSerializer(data=request.data)
+        serializer = ChannelsByTypeSerializer(data=request.data, context={"user": request.user})
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         get_or_create_preferences(request.user)

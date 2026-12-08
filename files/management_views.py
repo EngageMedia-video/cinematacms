@@ -12,6 +12,7 @@ from users.models import User
 from users.serializers import UserSerializer
 
 from . import lists
+from .community_impact_events import impact_content, record_impact_deleted, record_impact_updated
 from .media_operations import change_visibility
 from .methods import is_mediacms_manager
 from .models import (
@@ -22,6 +23,7 @@ from .models import (
     License,
     Media,
     Topic,
+    community_impact_date_ordering,
     get_language_choices,
 )
 from .permissions import (
@@ -395,15 +397,25 @@ class CommunityImpactList(APIView):
                 | Q(user__username__icontains=search)
             )
 
+        # An entry with only a year matches a date range that reaches into that year.
         parsed_event_date_from = parse_date(event_date_from) if event_date_from else None
         if parsed_event_date_from:
-            qs = qs.filter(event_date__gte=parsed_event_date_from)
+            qs = qs.filter(
+                Q(event_date__gte=parsed_event_date_from)
+                | Q(event_date__isnull=True, year__gte=parsed_event_date_from.year)
+            )
 
         parsed_event_date_to = parse_date(event_date_to) if event_date_to else None
         if parsed_event_date_to:
-            qs = qs.filter(event_date__lte=parsed_event_date_to)
+            qs = qs.filter(
+                Q(event_date__lte=parsed_event_date_to)
+                | Q(event_date__isnull=True, year__lte=parsed_event_date_to.year)
+            )
 
-        impacts = qs.order_by(f"{ordering}{sort_by}", "-add_date")
+        if sort_by == "event_date":
+            impacts = qs.order_by(*community_impact_date_ordering(descending=ordering == "-"))
+        else:
+            impacts = qs.order_by(f"{ordering}{sort_by}", "-add_date")
 
         pagination_class = api_settings.DEFAULT_PAGINATION_CLASS
         paginator = pagination_class()
@@ -427,15 +439,21 @@ class CommunityImpactDetail(APIView):
 
     def patch(self, request, uid, format=None):
         impact = self.get_object(uid)
+        previous_status = impact.status
+        previous_content = impact_content(impact)
         serializer = ManageCommunityImpactSerializer(
             impact, data=request.data, partial=True, context={"request": request}
         )
         if serializer.is_valid():
-            serializer.save()
+            with transaction.atomic():
+                impact = serializer.save()
+                record_impact_updated(request.user, impact, previous_status, previous_content)
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, uid, format=None):
         impact = self.get_object(uid)
-        impact.delete()
+        with transaction.atomic():
+            impact.delete()
+            record_impact_deleted(request.user, impact)
         return Response(status=status.HTTP_204_NO_CONTENT)

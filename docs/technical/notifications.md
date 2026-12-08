@@ -34,6 +34,9 @@ the handler, instead of during the request.
 | `user_can_disable` | `False` sends every default channel whatever the user chose, so the user cannot change the type. |
 | `throttle_window` | Defaults to 5 minutes. `None` turns the throttle off. |
 | `is_confirmation` | A Confirmation is the one notification an Actor gets about their own change. |
+| `description` | Optional line under the label on the settings page. |
+| `group` | Optional subheading inside the category on the settings page. Types with the same group sit together under it. |
+| `shown_to` | Optional `shown_to(user) -> bool`. The settings page lists the type only for users it returns true for. `None` lists it for everyone. A hidden type still reaches the user, with their stored choice or its default. |
 
 | Type | Event | Recipient | Can disable | Default channels |
 |---|---|---|---|---|
@@ -49,6 +52,12 @@ the handler, instead of during the request.
 | `subtitle_generated` | `subtitle.generated` | owner | yes | in-app, email |
 | `role_upgraded` | `user.role_changed`, when a role was added | the user | no | in-app, email |
 | `user_registered` | `user.registered` | Staff | yes | in-app, email |
+| `impact_moderation` | `community_impact.submitted`, `community_impact.edited` by the film's owner | moderators | no | in-app, email |
+| `impact_on_film` | `community_impact.approved` | film owner, when someone else added the entry | yes | in-app, email |
+| `impact_film_change` | `community_impact.edited` by a moderator, `community_impact.deleted` by a moderator | film owner, when someone else added the entry | yes | in-app, email |
+| `impact_reviewed` | `community_impact.approved`, `community_impact.rejected`, `community_impact.edited` | entry contributor | yes | in-app, email |
+| `impact_removed` | `community_impact.deleted` by a moderator | entry contributor | yes | in-app, email |
+| `impact_thanked` | `community_impact.thanked` | entry contributor | yes | in-app |
 
 Staff are active users with `is_manager` or `is_editor`. `ADMIN_EMAIL_LIST`
 now only receives the contact form, which writes to addresses that are not
@@ -65,6 +74,7 @@ users.
 | `subtitle.generated` | `whisper_transcribe`, in the transaction that stores the subtitle | `None` |
 | `user.role_changed` | `UserAdmin.save_model`, when a role field changed | the admin user |
 | `user.registered` | allauth's `user_signed_up` signal, for a form or social signup | the new user |
+| `community_impact.*` | `files/community_impact_events.py`, called by the film page and review page views in the transaction that saves or deletes the entry | the person who made the change |
 
 Media created by a management command or the admin, and accounts created by an
 admin or `createsuperuser`, record no upload or signup event.
@@ -95,6 +105,19 @@ why the system changed the Visibility: `schedule`, `reports`, or empty.
 
 `media_published`, `visibility_changed` and `role_upgraded` have no throttle,
 because each notification stands for one change.
+
+For community impact, `files/community_impact_events.py` compares the entry
+before and after a save and records one event: `submitted` (with `resubmitted`
+when an edit sent a published entry back to review), `approved` (with
+`with_edits`), `rejected`, `edited` (with `by_owner`), `deleted` or `thanked`.
+The handlers in `notifications/event_handlers.py` find the entry and call
+`notifications/community_impact.py`, which picks the Recipients. A deleted
+entry is gone, so `community_impact.deleted` carries a snapshot of its uid,
+film, contributor and category, and the notices render from that snapshot.
+Several entries share a film's link, so these types turn the `action_url`
+throttle off. Their `source_key` names the entry, the event and the Domain
+event's id, and `notifications/community_impact.py` applies its own five-minute
+throttle per entry and event while the earlier notification is unread.
 
 For `comment.posted`, each person gets at most one notification. The handler
 tries `mention`, then `reply`, then `comment`, and stops at the first type that
@@ -186,7 +209,7 @@ as `on_comment`, and was removed in #1150.
       "key": "comments",
       "label": "Comments",
       "types": [
-        {"key": "comment", "label": "New comment on your media", "user_can_disable": true, "channels": ["in_app", "email"]}
+        {"key": "comment", "label": "New comment on your media", "description": "", "group": "", "user_can_disable": true, "channels": ["in_app", "email"]}
       ]
     }
   ]
@@ -194,17 +217,25 @@ as `on_comment`, and was removed in #1150.
 ```
 
 Categories appear in the order `catalog.py` defines them, and types in the
-order of their `define()` calls.
+order of their `define()` calls. The page leaves out every type whose
+`shown_to` returns false for the user, and a category with no type left.
+For Community Impact, admins and editors (superusers, managers and editors) see
+only "Impact you added was reviewed" and "Thanks for impact you added". Everyone
+else, curators included, also sees the film owner's rows and "Impact you added
+was deleted". Nobody sees `impact_moderation`, which moderators always get.
 
 `PATCH` takes the types to change and returns the page:
 `{"channels_by_type": {"like": [], "comment": ["email"]}}`. Types left out
 keep their choice. The request fails with 400, and saves nothing, when it names
-an unknown type, an unknown or repeated Delivery channel, or any change to a
-type that cannot be disabled.
+an unknown type, an unknown or repeated Delivery channel, any change to a type
+that cannot be disabled, or any change to a type that the user's page leaves
+out.
 
 The page shows one checkbox per Delivery channel, and each turns on and off on
 its own. A type with no channel ticked is off. A type that cannot be disabled
-shows every channel ticked and locked, with "App and Email are always on".
+shows every channel ticked and locked, with "App and Email are always on". A
+type's `description` shows under its label, and each `group` shows as a
+subheading above the first type in it.
 
 ## Behaviour changes in the #1150 follow-up
 

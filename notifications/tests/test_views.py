@@ -136,6 +136,19 @@ class NotificationListTest(TestCase):
         item = resp.json()["results"][0]
         self.assertIsNone(item["actor"])
 
+    def test_list_hides_the_moderator_behind_a_cinemata_card(self):
+        _create_notification(
+            self.user,
+            self.actor,
+            NotificationType.IMPACT_REVIEWED,
+            message="Your impact story on Test has been approved by a moderator. It is now published.",
+            metadata={"sender": "cinemata"},
+        )
+        resp = self.client.get("/api/v1/notifications/")
+        item = resp.json()["results"][0]
+        self.assertIsNone(item["actor"])
+        self.assertEqual(item["metadata"]["sender"], "cinemata")
+
     def test_list_filter_invalid_type_returns_400(self):
         """Invalid type param returns 400 with error detail."""
         resp = self.client.get("/api/v1/notifications/?type=nonexistent")
@@ -370,7 +383,8 @@ class AuthenticationTest(TestCase):
 
 PREFERENCES_URL = "/api/v2/notifications/preferences/"
 
-# The page for a user with no stored choice: every registry type, by category, at its default.
+# The page for a member with no stored choice and no staff role: every type the settings page shows them, by
+# category, at its default. The review notice for moderators has no row.
 DEFAULT_PAGE = {
     "delivery_channels": [{"key": "in_app", "label": "App"}, {"key": "email", "label": "Email"}],
     "categories": [
@@ -381,18 +395,24 @@ DEFAULT_PAGE = {
                 {
                     "key": "comment",
                     "label": "New comment on your media",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app", "email"],
                 },
                 {
                     "key": "reply",
                     "label": "Reply to your comment",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app", "email"],
                 },
                 {
                     "key": "mention",
                     "label": "You were mentioned in a comment",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app", "email"],
                 },
@@ -402,10 +422,19 @@ DEFAULT_PAGE = {
             "key": "activity",
             "label": "Activity",
             "types": [
-                {"key": "like", "label": "Someone liked your media", "user_can_disable": True, "channels": ["in_app"]},
+                {
+                    "key": "like",
+                    "label": "Someone liked your media",
+                    "description": "",
+                    "group": "",
+                    "user_can_disable": True,
+                    "channels": ["in_app"],
+                },
                 {
                     "key": "added_to_playlist",
                     "label": "Your media was added to a playlist",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app"],
                 },
@@ -418,12 +447,16 @@ DEFAULT_PAGE = {
                 {
                     "key": "follow",
                     "label": "Someone followed you",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app", "email"],
                 },
                 {
                     "key": "new_media",
                     "label": "New upload from someone you follow",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app"],
                 },
@@ -436,18 +469,24 @@ DEFAULT_PAGE = {
                 {
                     "key": "media_uploaded",
                     "label": "New media uploaded",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": False,
                     "channels": ["in_app", "email"],
                 },
                 {
                     "key": "media_reported",
                     "label": "Media was reported",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": False,
                     "channels": ["in_app", "email"],
                 },
                 {
                     "key": "user_registered",
                     "label": "New user registered",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app", "email"],
                 },
@@ -460,6 +499,8 @@ DEFAULT_PAGE = {
                 {
                     "key": "role_upgraded",
                     "label": "Your account role changed",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": False,
                     "channels": ["in_app", "email"],
                 }
@@ -472,26 +513,80 @@ DEFAULT_PAGE = {
                 {
                     "key": "upload_received",
                     "label": "Your upload was received",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app", "email"],
                 },
                 {
                     "key": "media_published",
                     "label": "Your media was published",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app", "email"],
                 },
                 {
                     "key": "visibility_changed",
                     "label": "Your media's visibility changed",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app", "email"],
                 },
                 {
                     "key": "subtitle_generated",
                     "label": "Automatic subtitles are ready",
+                    "description": "",
+                    "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app", "email"],
+                },
+            ],
+        },
+        {
+            "key": "community_impact",
+            "label": "Community Impact",
+            "types": [
+                {
+                    "key": "impact_on_film",
+                    "label": "Impact added to your film",
+                    "description": "Live or waiting for review, and when someone else\u2019s entry is approved.",
+                    "group": "Your film",
+                    "user_can_disable": True,
+                    "channels": ["in_app", "email"],
+                },
+                {
+                    "key": "impact_film_change",
+                    "label": "Changes to impact on your film",
+                    "description": "When a Moderator or Curator edits an entry on your film.",
+                    "group": "Your film",
+                    "user_can_disable": True,
+                    "channels": ["in_app", "email"],
+                },
+                {
+                    "key": "impact_reviewed",
+                    "label": "Impact you added was reviewed",
+                    "description": "Approved or not approved, with the reviewer\u2019s note if there is one.",
+                    "group": "Impact story you added",
+                    "user_can_disable": True,
+                    "channels": ["in_app", "email"],
+                },
+                {
+                    "key": "impact_removed",
+                    "label": "Impact you added was deleted",
+                    "description": "When a moderator deleted an impact that was previously approved.",
+                    "group": "Impact story you added",
+                    "user_can_disable": True,
+                    "channels": ["in_app", "email"],
+                },
+                {
+                    "key": "impact_thanked",
+                    "label": "Thanks for impact you added",
+                    "description": "When a filmmaker thanks you for adding impact.",
+                    "group": "Impact story you added",
+                    "user_can_disable": True,
+                    "channels": ["in_app"],
                 },
             ],
         },
@@ -526,12 +621,19 @@ class NotificationPreferenceDetailTest(TestCase):
         data = self.client.get(PREFERENCES_URL).json()
 
         keys = [item["key"] for category in data["categories"] for item in category["types"]]
-        self.assertEqual(sorted(keys), sorted(NotificationType.values))
+        # Moderators get the review notice whatever they choose, so nobody has a row for it.
+        self.assertEqual(sorted(keys), sorted(set(NotificationType.values) - {"impact_moderation"}))
 
     def test_get_reads_stored_channels(self):
         NotificationPreference.objects.create(
             user=self.user,
-            channels_by_type={"comment": [], "like": ["in_app", "email"], "mention": ["in_app"]},
+            channels_by_type={
+                "comment": [],
+                "like": ["in_app", "email"],
+                "mention": ["in_app"],
+                "impact_reviewed": [],
+                "impact_thanked": ["in_app", "email"],
+            },
         )
 
         types = _page_types(self.client.get(PREFERENCES_URL).json())
@@ -540,6 +642,8 @@ class NotificationPreferenceDetailTest(TestCase):
         self.assertEqual(types["like"]["channels"], ["in_app", "email"])
         self.assertEqual(types["mention"]["channels"], ["in_app"])
         self.assertEqual(types["reply"]["channels"], ["in_app", "email"])
+        self.assertEqual(types["impact_reviewed"]["channels"], [])
+        self.assertEqual(types["impact_thanked"]["channels"], ["in_app", "email"])
 
     def test_get_lazily_creates_the_preference_row(self):
         self.assertFalse(NotificationPreference.objects.filter(user=self.user).exists())
@@ -684,3 +788,66 @@ class NotificationPreferenceDetailTest(TestCase):
                 resp = getattr(self.client, method)("/api/v1/notifications/preferences/")
 
                 self.assertEqual(resp.status_code, 404)
+
+
+class CommunityImpactPreferenceRowsTest(TestCase):
+    """The Community Impact rows follow the user's role: admins and editors see only the impact they added."""
+
+    FILM_OWNER_ROWS = ["impact_on_film", "impact_film_change", "impact_reviewed", "impact_removed", "impact_thanked"]
+    ADMIN_ROWS = ["impact_reviewed", "impact_thanked"]
+
+    def impact_rows(self, user):
+        self.client.force_login(user)
+        categories = {category["key"]: category for category in self.client.get(PREFERENCES_URL).json()["categories"]}
+        return [(item["key"], item["group"]) for item in categories["community_impact"]["types"]]
+
+    def test_each_role_sees_its_rows_under_their_groups(self):
+        own, added = "Your film", "Impact story you added"
+        film_owner_rows = list(zip(self.FILM_OWNER_ROWS, [own, own, added, added, added], strict=True))
+        admin_rows = [(key, added) for key in self.ADMIN_ROWS]
+        cases = [
+            ("member", {}, film_owner_rows),
+            ("trusted user", {"advancedUser": True}, film_owner_rows),
+            ("curator", {"is_curator": True}, film_owner_rows),
+            ("editor", {"is_editor": True}, admin_rows),
+            ("manager", {"is_manager": True}, admin_rows),
+            ("superuser", {"is_superuser": True}, admin_rows),
+        ]
+        for name, roles, expected in cases:
+            with self.subTest(name):
+                user = _create_user(name.replace(" ", "_"))
+                for field, value in roles.items():
+                    setattr(user, field, value)
+                user.save()
+
+                self.assertEqual(self.impact_rows(user), expected)
+
+    def test_an_admin_cannot_change_a_row_their_page_leaves_out(self):
+        editor = _create_user("editor")
+        editor.is_editor = True
+        editor.save(update_fields=["is_editor"])
+        self.client.force_login(editor)
+
+        for notification_type in ("impact_on_film", "impact_film_change", "impact_removed", "impact_moderation"):
+            with self.subTest(notification_type):
+                resp = self.client.patch(
+                    PREFERENCES_URL,
+                    data={"channels_by_type": {notification_type: []}},
+                    content_type="application/json",
+                )
+
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(
+                    resp.json()["channels_by_type"][notification_type],
+                    "This notification is not on your settings page.",
+                )
+        self.assertFalse(NotificationPreference.objects.filter(user=editor).exists())
+
+    def test_a_hidden_row_keeps_the_choice_saved_before_the_role_changed(self):
+        member = _create_user("member")
+        NotificationPreference.objects.create(user=member, channels_by_type={"impact_on_film": []})
+        member.is_editor = True
+        member.save(update_fields=["is_editor"])
+
+        self.assertNotIn("impact_on_film", dict(self.impact_rows(member)))
+        self.assertEqual(NotificationPreference.objects.get(user=member).channels_for("impact_on_film"), ())
