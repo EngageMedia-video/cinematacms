@@ -207,11 +207,11 @@ class User(AbstractUser):
             ]
         return ret
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         strip_text_items = ["name", "description", "institution", "title"]
         for item in strip_text_items:
             setattr(self, item, strip_tags(getattr(self, item, None)))
-        super(User, self).save(*args, **kwargs)
+        super(User, self).save(**kwargs)
 
 
 class Channel(models.Model):
@@ -230,7 +230,7 @@ class Channel(models.Model):
         blank=True,
     )
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         strip_text_items = ["description", "title"]
         for item in strip_text_items:
             setattr(self, item, strip_tags(getattr(self, item, None)))
@@ -241,7 +241,7 @@ class Channel(models.Model):
                 if not Channel.objects.filter(friendly_token=friendly_token):
                     self.friendly_token = friendly_token
                     break
-        super(Channel, self).save(*args, **kwargs)
+        super(Channel, self).save(**kwargs)
 
     def __str__(self):
         return f"{self.user.username} -{self.title}"
@@ -273,8 +273,8 @@ class Notification(models.Model):
     notify = models.BooleanField(default=False)
     method = models.CharField(max_length=20, choices=NOTIFICATION_METHODS, default="email")
 
-    def save(self, *args, **kwargs):
-        super(Notification, self).save(*args, **kwargs)
+    def save(self, **kwargs):
+        super(Notification, self).save(**kwargs)
 
     def __str__(self):
         return self.user.username

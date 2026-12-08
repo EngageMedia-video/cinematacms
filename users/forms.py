@@ -7,6 +7,7 @@ from django.core.files.uploadedfile import UploadedFile
 from django.utils.translation import gettext_lazy as _
 from kombu.exceptions import OperationalError
 
+from cms.form_fields import HttpURLField
 from files.lists import video_countries
 from files.tasks import subscribe_user
 
@@ -90,6 +91,7 @@ class SignupForm(forms.Form):
 class UserForm(forms.ModelForm):
     class Meta:
         model = User
+        field_classes = {"home_page": HttpURLField}
         fields = (
             "name",
             "description",

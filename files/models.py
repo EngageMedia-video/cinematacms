@@ -761,23 +761,13 @@ class Media(models.Model):
 
     def save(
         self,
-        *args,
+        *,
         force_insert=False,
         force_update=False,
         using=None,
         update_fields=None,
         initial_state=None,
     ):
-        # Read Django's deprecated positional parameters so every decision below sees them.
-        if args:
-            force_insert, force_update, using, update_fields = self._parse_save_params(
-                *args,
-                method_name="save",
-                force_insert=force_insert,
-                force_update=force_update,
-                using=using,
-                update_fields=update_fields,
-            )
         # A deferred load left these originals unrecorded. The stored row holds
         # them; without it a publish would not notify and an unchanged state
         # would read as changed. They stay skipped until the lookup succeeds, so
@@ -1925,13 +1915,13 @@ class Category(models.Model):
 
         return None
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         strip_text_items = ["title", "description"]
         for item in strip_text_items:
             setattr(self, item, strip_tags(getattr(self, item, None)))
         if not self.slug:
             self.slug = _generate_unique_slug(Category, self.title, self.pk, "category")
-        super(Category, self).save(*args, **kwargs)
+        super(Category, self).save(**kwargs)
 
 
 class Topic(models.Model):
@@ -1968,10 +1958,10 @@ class Topic(models.Model):
             return self.listings_thumbnail
         return None
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         if not self.slug:
             self.slug = _generate_unique_slug(Topic, self.title, self.pk, "topic")
-        super().save(*args, **kwargs)
+        super().save(**kwargs)
 
     def update_tag_media(self):
         self.media_count = Media.objects.listed().filter(topics=self).count()
@@ -2018,12 +2008,12 @@ class Tag(models.Model):
         self.save(update_fields=["media_count"])
         return True
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         self.title = slugify(self.title[:99])
         strip_text_items = ["title"]
         for item in strip_text_items:
             setattr(self, item, strip_tags(getattr(self, item, None)))
-        super(Tag, self).save(*args, **kwargs)
+        super(Tag, self).save(**kwargs)
 
     @property
     def thumbnail_url(self):
@@ -2183,7 +2173,7 @@ class Encoding(models.Model):
             return helpers.build_versioned_url(base_url, self.media.media_version)
         return None
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         # Auto-populate filename from media_file for faster lookups
         if self.media_file:
             self.filename = os.path.basename(self.media_file.name)
@@ -2201,7 +2191,7 @@ class Encoding(models.Model):
             if stdout:
                 md5sum = stdout.strip().split()[0]
                 self.md5sum = md5sum
-        super(Encoding, self).save(*args, **kwargs)
+        super(Encoding, self).save(**kwargs)
 
     def __str__(self):
         return f"{self.profile.name}-{self.media.title}"
@@ -2395,7 +2385,7 @@ class Playlist(models.Model):
             return True
         return False
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         #        strip_text_items = ['title', 'description']
         #       for item in strip_text_items:
         #          setattr(self, item, strip_tags(getattr(self, item, None)))
@@ -2406,7 +2396,7 @@ class Playlist(models.Model):
                 if not Playlist.objects.filter(friendly_token=friendly_token):
                     self.friendly_token = friendly_token
                     break
-        super(Playlist, self).save(*args, **kwargs)
+        super(Playlist, self).save(**kwargs)
 
     @property
     def thumbnail_url(self):
@@ -2534,13 +2524,13 @@ class Comment(MPTTModel):
     def __str__(self):
         return f"On {self.media.title} by {self.user.username}"
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         strip_text_items = ["text"]
         for item in strip_text_items:
             setattr(self, item, strip_tags(getattr(self, item, None)))
         if self.text:
             self.text = self.text[: settings.MAX_CHARS_FOR_COMMENT]
-        super(Comment, self).save(*args, **kwargs)
+        super(Comment, self).save(**kwargs)
         if settings.UNLISTED_WORKFLOW_MAKE_PUBLIC_UPON_COMMENTARY_ADD:
             if self.media.state == "unlisted":
                 from .media_operations import change_visibility
@@ -2575,12 +2565,12 @@ class PrivateJournalNote(models.Model):
     def __str__(self):
         return f"Private journal note on {self.media.title} by {self.user.username}"
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         self.text = strip_tags(self.text or "")
         if self.text:
             self.text = self.text[: settings.MAX_CHARS_FOR_COMMENT]
         self.timestamp_seconds = max(0, float(self.timestamp_seconds or 0))
-        super(PrivateJournalNote, self).save(*args, **kwargs)
+        super(PrivateJournalNote, self).save(**kwargs)
 
 
 def community_impact_date_ordering(descending=True):
@@ -2684,7 +2674,7 @@ class CommunityImpact(models.Model):
     def __str__(self):
         return f"{self.get_category_display()} for {self.media.title}"
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         self.title = strip_tags(self.title)
         self.details = strip_tags(self.details)
         self.city = strip_tags(self.city)
@@ -2695,7 +2685,7 @@ class CommunityImpact(models.Model):
         words = self.details.split()
         if len(words) > 80:
             self.details = " ".join(words[:80])
-        super(CommunityImpact, self).save(*args, **kwargs)
+        super(CommunityImpact, self).save(**kwargs)
         # community_impacts is exposed by SingleMediaSerializer, so the cached
         # media detail must be invalidated when an impact entry changes.
         invalidate_media_cache(self.media.friendly_token)

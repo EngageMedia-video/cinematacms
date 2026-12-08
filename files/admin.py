@@ -3,11 +3,13 @@ import logging
 
 from django import forms
 from django.contrib import admin
+from django.db import models
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
 from tinymce.widgets import TinyMCE
 
+from cms.form_fields import HttpURLField
 from users.models import User
 from users.validators import validate_internal_html
 
@@ -154,6 +156,7 @@ class EncodingAdmin(admin.ModelAdmin):
 
 @admin.register(CommunityImpact)
 class CommunityImpactAdmin(admin.ModelAdmin):
+    formfield_overrides = {models.URLField: {"form_class": HttpURLField}}
     list_display = [
         "title",
         "category",
