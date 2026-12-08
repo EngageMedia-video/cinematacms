@@ -127,17 +127,23 @@ harmless. Rows created before #1148 have no `source_key`.
 `Notification` row is the in-app notification. The email channel hands the
 rendered email to the `email_delivery` outbox in the handler's transaction, and
 `deliver_email` skips the send with `preference_changed` when the Recipient
-turned email off before it went out. A recipient without an email address, or
-with one the outbox rejects, still gets the in-app notification. Push is a
-follow-up (#1151).
+turned email off before it went out. Push is a follow-up (#1151).
+
+Each channel is delivered on its own. A Recipient who chose email only still
+gets a row, with `in_app` set to false: it backs the duplicate check, the
+throttle and the email's send-time check, and the in-app list, the unread count
+and both mark-read endpoints leave it out. A Recipient without an email address
+gets no email; when email was their only channel, `notify()` stores nothing and
+reports the type as off. An address the outbox rejects is found only when the
+email is built, so an email-only notification to it reaches no channel.
 
 ## Preferences
 
 `NotificationPreference.channels_by_type` stores only the user's overrides, for
 example `{"comment": ["in_app", "email"], "like": []}`. An empty list means off.
-A missing type follows its `default_channels`. A stored email without in-app
-resolves to in-app plus email; the settings API rejects it. A stored choice
-for a type that cannot be disabled is ignored. A user who has never saved a
+A missing type follows its `default_channels`. Each Delivery channel is chosen
+on its own, so `["email"]` means email only. A stored choice for a type that
+cannot be disabled is ignored. A user who has never saved a
 preference and turned off "Notify me about comments on my content" on the
 account form starts with `{"comment": []}`.
 
@@ -156,6 +162,13 @@ choice saved here; after a rollback of the code, the previous release shows
 those stale values. A later release drops the columns, the trigger and its
 function. The reverse of `0003` restores
 the columns from `channels_by_type`.
+
+Before migration `notifications.0005`, a stored list with email but no in-app
+also delivered in-app. `0005` writes in-app into each such list, so every user
+keeps what they got. It also adds `Notification.in_app` with a database
+default, so the previous release can keep inserting rows. After a rollback of
+the code, the previous release shows email-only notifications in the in-app
+list and reads a stored `["email"]` as in-app plus email.
 
 ## Settings page
 
@@ -184,15 +197,23 @@ Categories appear in the order `catalog.py` defines them, and types in the
 order of their `define()` calls.
 
 `PATCH` takes the types to change and returns the page:
-`{"channels_by_type": {"like": [], "comment": ["in_app"]}}`. Types left out
+`{"channels_by_type": {"like": [], "comment": ["email"]}}`. Types left out
 keep their choice. The request fails with 400, and saves nothing, when it names
-an unknown type, an unknown or repeated Delivery channel, a channel
-other than in-app without in-app, or any change to a type that cannot be
-disabled.
+an unknown type, an unknown or repeated Delivery channel, or any change to a
+type that cannot be disabled.
 
-The page shows one checkbox per Delivery channel. Unticking App turns the type
-off and disables the other channels. A type that cannot be disabled shows
-every channel ticked and locked, with "App and Email are always on".
+The page shows one checkbox per Delivery channel, and each turns on and off on
+its own. A type with no channel ticked is off. A type that cannot be disabled
+shows every channel ticked and locked, with "App and Email are always on".
+
+## Behaviour changes in the #1150 follow-up
+
+Copy these into the same release notes:
+
+- App and Email are separate choices. A user can get a notification by email
+  only; it does not appear in their in-app notifications.
+- Unticking every channel of a type turns it off.
+- Choices saved before keep what they delivered.
 
 ## Behaviour changes in #1150
 

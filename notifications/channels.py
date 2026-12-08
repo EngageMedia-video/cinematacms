@@ -21,7 +21,7 @@ class DeliveryChannel:
 
 
 class InAppChannel(DeliveryChannel):
-    """The ``Notification`` row is the in-app notification, so there is nothing more to do."""
+    """The ``Notification`` row, with ``in_app`` set, is the in-app notification, so there is nothing more to do."""
 
     key = IN_APP
 

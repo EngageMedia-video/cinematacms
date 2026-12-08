@@ -137,11 +137,13 @@ describe('NotificationPreferencesForm', () => {
 		expect(box('Email', 'Someone liked your media')).not.toBeChecked();
 	});
 
-	it('disables the other delivery channels of a type that is off', () => {
+	it('lets every delivery channel of a type that is off be ticked', () => {
 		renderForm();
 
-		expect(box('App', 'You were mentioned in a comment')).not.toBeChecked();
-		expect(box('Email', 'You were mentioned in a comment')).toBeDisabled();
+		for (const channel of ['App', 'Email']) {
+			expect(box(channel, 'You were mentioned in a comment')).not.toBeChecked();
+			expect(box(channel, 'You were mentioned in a comment')).toBeEnabled();
+		}
 	});
 
 	it('shows every delivery channel of a type that cannot be disabled as always on', () => {
@@ -166,20 +168,34 @@ describe('NotificationPreferencesForm', () => {
 
 		expect(hookMocks.mutate).toHaveBeenCalledTimes(1);
 		expect(hookMocks.mutate.mock.calls[0][0]).toEqual({
-			channels_by_type: { comment: [], like: ['in_app', 'email'], mention: ['in_app'] },
+			channels_by_type: { comment: ['email'], like: ['in_app', 'email'], mention: ['in_app'] },
 		});
 	});
 
-	it('turning App back on restores the delivery channels the type had', async () => {
+	it('each delivery channel turns on and off on its own', async () => {
 		const user = userEvent.setup();
 		renderForm();
 
 		await user.click(box('App', 'New comment on your media'));
-		expect(box('Email', 'New comment on your media')).not.toBeChecked();
-		await user.click(box('App', 'New comment on your media'));
-
+		expect(box('App', 'New comment on your media')).not.toBeChecked();
 		expect(box('Email', 'New comment on your media')).toBeChecked();
+		expect(box('Email', 'New comment on your media')).toBeEnabled();
+
+		await user.click(box('App', 'New comment on your media'));
+		expect(box('App', 'New comment on your media')).toBeChecked();
 		expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+	});
+
+	it('saves a type with every delivery channel unticked as off, and email alone as email only', async () => {
+		const user = userEvent.setup();
+		renderForm();
+
+		await user.click(box('App', 'New comment on your media'));
+		await user.click(box('Email', 'New comment on your media'));
+		await user.click(box('Email', 'You were mentioned in a comment'));
+		await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+		expect(hookMocks.mutate.mock.calls[0][0]).toEqual({ channels_by_type: { comment: [], mention: ['email'] } });
 	});
 
 	it('a box changed and changed back follows the server when the preferences are fetched again', async () => {
@@ -195,7 +211,7 @@ describe('NotificationPreferencesForm', () => {
 		expect(screen.queryByRole('status')).not.toBeInTheDocument();
 	});
 
-	it('turning on a type that was off saves it as in-app only', async () => {
+	it('ticking App on a type that was off saves it as in-app only', async () => {
 		const user = userEvent.setup();
 		renderForm();
 

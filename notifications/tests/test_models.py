@@ -207,7 +207,7 @@ class NotificationPreferenceModelTest(TestCase):
             ("media_uploaded", {}, ("in_app", "email")),
             ("like", {"like": ["in_app", "email"]}, ("in_app", "email")),
             ("comment", {"comment": []}, ()),
-            ("comment", {"comment": ["email"]}, ("in_app", "email")),
+            ("comment", {"comment": ["email"]}, ("email",)),
             ("comment", {"comment": ["push", "in_app"]}, ("in_app",)),
             ("comment", {"like": []}, ("in_app", "email")),
             ("media_uploaded", {"media_uploaded": []}, ("in_app", "email")),

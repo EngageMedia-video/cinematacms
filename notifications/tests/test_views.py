@@ -308,6 +308,45 @@ class MarkAllAsReadTest(TestCase):
         self.assertEqual(Notification.objects.filter(recipient=self.user, is_read=False).count(), 0)
 
 
+class EmailOnlyNotificationTest(TestCase):
+    """A notification the Recipient gets by email only stays out of every in-app endpoint."""
+
+    def setUp(self):
+        self.user = _create_user("viewer")
+        self.actor = _create_user("filmmaker")
+        self.client.login(username="viewer", password="testpass123")
+        self.shown = _create_notification(self.user, self.actor, message="shown")
+        self.email_only = _create_notification(self.user, self.actor, message="email only")
+        Notification.objects.filter(pk=self.email_only.pk).update(in_app=False)
+
+    def test_in_app_endpoints_leave_it_out(self):
+        cases = [
+            (
+                "the list",
+                "get",
+                "/api/v1/notifications/",
+                lambda body: [n["id"] for n in body["results"]],
+                [self.shown.id],
+            ),
+            ("the unread count", "get", "/api/v1/notifications/unread-count/", lambda body: body["unread_count"], 1),
+            ("mark all read", "patch", "/api/v1/notifications/mark-all-read/", lambda body: body["marked_count"], 1),
+        ]
+        for name, method, url, read, expected in cases:
+            with self.subTest(name):
+                Notification.objects.update(is_read=False, read_at=None)
+                resp = getattr(self.client, method)(url, content_type="application/json")
+
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(read(resp.json()), expected)
+        self.email_only.refresh_from_db()
+        self.assertFalse(self.email_only.is_read)
+
+    def test_it_cannot_be_marked_read(self):
+        resp = self.client.patch(f"/api/v1/notifications/{self.email_only.id}/read/", content_type="application/json")
+
+        self.assertEqual(resp.status_code, 404)
+
+
 class AuthenticationTest(TestCase):
     """AC #8: All endpoints require authentication."""
 
@@ -540,6 +579,23 @@ class NotificationPreferenceDetailTest(TestCase):
         expected_types["like"] = {**expected_types["like"], "channels": []}
         self.assertEqual(_page_types(resp.json()), expected_types)
 
+    def test_each_delivery_channel_is_saved_on_its_own(self):
+        cases = [
+            ("email only", ["email"]),
+            ("in-app only", ["in_app"]),
+            ("both", ["in_app", "email"]),
+            ("off", []),
+        ]
+        for name, channels in cases:
+            with self.subTest(name):
+                resp = self._patch({"comment": channels})
+
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(_page_types(resp.json())["comment"]["channels"], channels)
+                self.assertEqual(
+                    NotificationPreference.objects.get(user=self.user).channels_by_type, {"comment": channels}
+                )
+
     def test_patch_stores_channels_in_delivery_channel_order(self):
         self._patch({"follow": ["email", "in_app"]})
 
@@ -580,7 +636,6 @@ class NotificationPreferenceDetailTest(TestCase):
         cases = [
             ("an unknown type", {"system_announcement": []}),
             ("an unknown channel", {"comment": ["in_app", "push"]}),
-            ("email without in-app", {"comment": ["email"]}),
             ("a repeated channel", {"comment": ["in_app", "in_app"]}),
             ("channels that are not a list", {"comment": "email"}),
         ]

@@ -3,21 +3,10 @@ import { CheckboxButton } from '../../shared/components/CheckboxButton';
 import { useNotificationPreferences } from '../hooks/useNotificationPreferences';
 import { useUpdateNotificationPreferences } from '../hooks/useUpdateNotificationPreferences';
 
-// Every other delivery channel needs the in-app notification, so its column turns the whole type on or off.
-const IN_APP = 'in_app';
-
-function savedChoice(type) {
-	return {
-		enabled: type.channels.length > 0 || !type.user_can_disable,
-		extras: type.channels.filter((channel) => channel !== IN_APP),
-	};
-}
-
-function deliveryChannelsOf(choice, deliveryChannels) {
-	if (!choice.enabled) return [];
-	return deliveryChannels
-		.map((channel) => channel.key)
-		.filter((key) => key === IN_APP || choice.extras.includes(key));
+// Each delivery channel is chosen on its own. A type with none ticked is off.
+// The channels in the API's delivery channel order, which is the order the server stores them in.
+function inChannelOrder(channels, deliveryChannels) {
+	return deliveryChannels.map((channel) => channel.key).filter((key) => channels.includes(key));
 }
 
 function sameChannels(a, b) {
@@ -73,24 +62,25 @@ export function NotificationPreferencesForm() {
 	if (!data) return null;
 
 	const deliveryChannels = data.delivery_channels;
-	const inApp = deliveryChannels.find((channel) => channel.key === IN_APP);
-	const extraChannels = deliveryChannels.filter((channel) => channel.key !== IN_APP);
 	const types = data.categories.flatMap((category) => category.types);
 
-	const choiceFor = (type) => edits[type.key] ?? savedChoice(type);
+	const choiceFor = (type) => edits[type.key] ?? type.channels;
 	const changed = {};
 	types.forEach((type) => {
-		const channels = deliveryChannelsOf(choiceFor(type), deliveryChannels);
+		const channels = choiceFor(type);
 		if (!sameChannels(channels, type.channels)) changed[type.key] = channels;
 	});
 	const changeCount = Object.keys(changed).length;
 	const isDirty = changeCount > 0;
 
-	function updateChoice(type, change) {
+	function toggleChannel(type, channelKey) {
 		const choice = choiceFor(type);
-		const next = { ...choice, ...change(choice) };
+		const next = inChannelOrder(
+			choice.includes(channelKey) ? choice.filter((key) => key !== channelKey) : [...choice, channelKey],
+			deliveryChannels
+		);
 		// A type changed back to what the server has drops its draft, so a refetch shows the server's answer.
-		const matchesServer = sameChannels(deliveryChannelsOf(next, deliveryChannels), type.channels);
+		const matchesServer = sameChannels(next, type.channels);
 		setEdits((prev) => {
 			const { [type.key]: _dropped, ...rest } = prev;
 			return matchesServer ? rest : { ...rest, [type.key]: next };
@@ -117,7 +107,7 @@ export function NotificationPreferencesForm() {
 				</h2>
 				<p className="m-0 text-[14px] font-normal leading-[20px] tracking-normal text-text-subtle">
 					Choose how you hear about activity on your films and in discussions. App shows it in your Cinemata
-					notifications. Email sends it to your inbox as well.
+					notifications. Email sends it to your inbox.
 				</p>
 			</div>
 
@@ -165,29 +155,13 @@ export function NotificationPreferencesForm() {
 												</span>
 											)}
 										</span>
-										{inApp && (
-											<DeliveryChannelCell
-												label={`${inApp.label} for ${type.label}`}
-												checked={choice.enabled}
-												disabled={locked || isPending}
-												onChange={() =>
-													updateChoice(type, (prev) => ({ enabled: !prev.enabled }))
-												}
-											/>
-										)}
-										{extraChannels.map((channel) => (
+										{deliveryChannels.map((channel) => (
 											<DeliveryChannelCell
 												key={channel.key}
 												label={`${channel.label} for ${type.label}`}
-												checked={choice.enabled && choice.extras.includes(channel.key)}
-												disabled={locked || !choice.enabled || isPending}
-												onChange={() =>
-													updateChoice(type, (prev) => ({
-														extras: prev.extras.includes(channel.key)
-															? prev.extras.filter((key) => key !== channel.key)
-															: [...prev.extras, channel.key],
-													}))
-												}
+												checked={choice.includes(channel.key)}
+												disabled={locked || isPending}
+												onChange={() => toggleChannel(type, channel.key)}
 											/>
 										))}
 									</div>

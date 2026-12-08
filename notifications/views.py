@@ -18,7 +18,7 @@ class NotificationList(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        queryset = Notification.objects.filter(recipient=request.user).select_related("actor")
+        queryset = Notification.objects.filter(recipient=request.user, in_app=True).select_related("actor")
 
         notification_type = request.query_params.get("type")
         if notification_type:
@@ -48,7 +48,7 @@ class UnreadCount(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        count = Notification.objects.filter(recipient=request.user, is_read=False).count()
+        count = Notification.objects.filter(recipient=request.user, in_app=True, is_read=False).count()
         return Response({"unread_count": count})
 
 
@@ -57,7 +57,7 @@ class MarkAsRead(APIView):
 
     def patch(self, request, notification_id):
         try:
-            notification = Notification.objects.get(id=notification_id, recipient=request.user)
+            notification = Notification.objects.get(id=notification_id, recipient=request.user, in_app=True)
         except Notification.DoesNotExist:
             return Response(status=status.HTTP_404_NOT_FOUND)
 
@@ -75,7 +75,7 @@ class MarkAllAsRead(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def patch(self, request):
-        count = Notification.objects.filter(recipient=request.user, is_read=False).update(
+        count = Notification.objects.filter(recipient=request.user, in_app=True, is_read=False).update(
             is_read=True, read_at=timezone.now()
         )
         return Response({"marked_count": count})

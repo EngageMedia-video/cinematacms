@@ -105,14 +105,14 @@ class NotifyRulesTest(TestCase):
         self.assertFalse(Notification.objects.exists())
         send_email.assert_not_called()
 
-    def test_email_is_delivered_only_when_the_recipient_chose_it(self, send_email):
+    def test_each_delivery_channel_is_delivered_only_when_the_recipient_chose_it(self, send_email):
         cases = [
-            ("default without email", None, False),
-            ("in-app only", [IN_APP], False),
-            ("in-app and email", [IN_APP, EMAIL], True),
-            ("email alone still keeps the in-app record", [EMAIL], True),
+            ("default without email", None, True, False),
+            ("in-app only", [IN_APP], True, False),
+            ("in-app and email", [IN_APP, EMAIL], True, True),
+            ("email only", [EMAIL], False, True),
         ]
-        for index, (name, stored, emailed) in enumerate(cases):
+        for index, (name, stored, in_app, emailed) in enumerate(cases):
             with self.subTest(name):
                 send_email.reset_mock()
                 Notification.objects.all().delete()
@@ -122,6 +122,7 @@ class NotifyRulesTest(TestCase):
                     "like", self.owner, actor=self.actor, target=self.media, source_key=f"media_action:{index}"
                 )
                 self.assertEqual(result.outcome, Outcome.CREATED)
+                self.assertEqual(result.notification.in_app, in_app)
                 self.assertEqual(send_email.called, emailed)
                 if emailed:
                     notification, rendered = send_email.call_args.args
@@ -312,6 +313,28 @@ class EmailChannelTest(TestCase):
 
         self.assertIsNotNone(notification)
         enqueue.assert_not_called()
+
+    def test_email_only_for_a_recipient_without_an_address_produces_nothing(self):
+        """No email can go out, so a row nobody would see is not stored either."""
+        self.owner.email = ""
+        self.owner.save(update_fields=["email"])
+        _prefer(self.owner, like=[EMAIL])
+
+        with patch("email_delivery.service.enqueue") as enqueue:
+            result = notify("like", self.owner, actor=self.actor, target=self.media, source_key="media_action:1")
+
+        self.assertEqual(result.outcome, Outcome.OFF)
+        self.assertFalse(Notification.objects.exists())
+        enqueue.assert_not_called()
+
+    def test_an_email_only_notification_is_emailed_and_kept_out_of_the_in_app_list(self):
+        _prefer(self.owner, like=[EMAIL])
+
+        notification, enqueue = self._like()
+
+        enqueue.assert_called_once()
+        self.assertFalse(notification.in_app)
+        self.assertEqual(enqueue.call_args.args[0].preference, {"kind": "notification", "id": notification.id})
 
     def test_an_invalid_address_keeps_the_in_app_notification(self):
         self.owner.email = "not-an-address"

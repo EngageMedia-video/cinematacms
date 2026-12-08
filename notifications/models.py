@@ -36,6 +36,9 @@ class Notification(models.Model):
     source_key = models.CharField(max_length=200, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     read_at = models.DateTimeField(null=True, blank=True)
+    # False when the Recipient gets this type by email only. The row still backs the duplicate check, the
+    # throttle and the email's send-time check, but the in-app list and the unread count leave it out.
+    in_app = models.BooleanField(default=True, db_default=True)
 
     class Meta:
         ordering = ["-created_at"]
