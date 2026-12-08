@@ -64,8 +64,10 @@ function validateYear(raw) {
 	return '';
 }
 
-// Returns the submission payload, or the per-field errors that block it.
-function buildSubmission(category, values) {
+// Returns the submission payload, or the per-field errors that block it. The year an entry
+// already has passes as it is: the server also takes next year, for a submitter whose new
+// year has already begun, so an edit to another field isn't blocked by it.
+function buildSubmission(category, values, keptYear = null) {
 	const errors = {};
 	const payload = { category };
 
@@ -85,7 +87,7 @@ function buildSubmission(category, values) {
 		}
 
 		if (field.type === 'year') {
-			const yearError = validateYear(text);
+			const yearError = keptYear != null && text === String(keptYear) ? '' : validateYear(text);
 			if (yearError) {
 				errors[field.name] = yearError;
 			} else {
@@ -383,7 +385,7 @@ export function ImpactForm({
 
 		setPendingIntent(intent);
 
-		const submission = buildSubmission(category, values);
+		const submission = buildSubmission(category, values, impact?.year);
 		setErrors(submission.errors);
 
 		const firstInvalidField = fields.find((field) => submission.errors[field.name]);

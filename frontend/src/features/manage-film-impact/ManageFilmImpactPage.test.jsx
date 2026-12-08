@@ -1034,6 +1034,53 @@ describe('ManageFilmImpactPage', () => {
 			});
 		});
 
+		describe('a save that comes back with the fields the impact form requires', () => {
+			// Someone filled the missing fields in Django admin while the manager fixed the title.
+			const PARTIAL = entry({ year: 2025, event_date: '2025-03-01', city: '', country: '', organiser: '' });
+			const FILLED = { city: 'Vientiane', country: 'LA', organiser: 'Mekong Youth Network' };
+			const note = 'This entry is missing details the current form requires, so it keeps the fields it has.';
+
+			it('keeps the form and the draft typed while the save was on its way', async () => {
+				const user = userEvent.setup();
+				let finish;
+				serve({
+					list: () => page([PARTIAL]),
+					patch: (current, body) =>
+						new Promise((resolve) => {
+							finish = () => resolve([200, { ...current, ...body, ...FILLED, ...SAVED_BY_MANAGER }]);
+						}),
+				});
+				renderPage();
+				const drawer = await openReview(user);
+				const title = within(drawer).getByRole('textbox', { name: 'Title' });
+				await user.type(title, ' (2025)');
+				await submitWith(user, drawer, 'SAVE CHANGES');
+				await waitFor(() => expect(finish).toBeTypeOf('function'));
+				await user.type(title, ' again');
+				finish();
+
+				expect(await within(drawer).findByText('Changes saved.')).toBeInTheDocument();
+				expect(within(drawer).getByText(note)).toBeInTheDocument();
+				expect(within(drawer).getByRole('textbox', { name: 'Title' })).toHaveValue(`${VIENTIANE} (2025) again`);
+			});
+
+			it('moves to the impact form once the save is in', async () => {
+				const user = userEvent.setup();
+				serve({
+					list: () => page([PARTIAL]),
+					patch: (current, body) => [200, { ...current, ...body, ...FILLED, ...SAVED_BY_MANAGER }],
+				});
+				renderPage();
+				const drawer = await openReview(user);
+				await user.type(within(drawer).getByRole('textbox', { name: 'Title' }), ' (2025)');
+				await submitWith(user, drawer, 'SAVE CHANGES');
+
+				expect(await within(drawer).findByText('Changes saved.')).toBeInTheDocument();
+				expect(within(drawer).queryByText(note)).toBeNull();
+				expect(within(drawer).getByLabelText('City')).toHaveValue('Vientiane');
+			});
+		});
+
 		it('saves an older entry that has a year and no event date without asking for a date', async () => {
 			const user = userEvent.setup();
 			const DATELESS = { ...SEMINAR, event_date: null, year: 2026 };

@@ -139,9 +139,10 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 	// The impact form edits the categories it offers. An older category keeps its own fields,
 	// and so does an entry missing a field the form requires, such as one added before the
 	// form or given only a year in Django admin, so a title fix doesn't make the manager
-	// invent the rest.
+	// invent the rest. The choice follows the entry the form starts from, so a list reload or
+	// a save's answer doesn't swap the form under a draft.
 	const categoryOffered = Boolean(IMPACT_FORM_FIELDS[entry.category]);
-	const usesImpactForm = categoryOffered && hasRequiredFields(entry);
+	const usesImpactForm = categoryOffered && hasRequiredFields(formBase.entry);
 	const legacyNote = categoryOffered
 		? 'This entry is missing details the current form requires, so it keeps the fields it has.'
 		: `${categoryLabel} is no longer offered for new entries, so the category can’t be changed.`;
@@ -204,11 +205,13 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 			// An edit typed while the save was on its way stays unsaved, and stays on screen.
 			if (edits.current === editsAtSubmit) {
 				setDirty(false);
-				// The server can store a value differently, such as a title without markup, and
-				// the form then shows what it stored.
-				if (Object.keys(payload).some((field) => String(saved[field] ?? '') !== String(payload[field] ?? ''))) {
-					setFormBase(({ version }) => ({ entry: saved, version: version + 1 }));
-				}
+				// The form goes on from what the server stored. A value stored differently, such as
+				// a title without markup, starts the form again to show it, and a field the entry
+				// now has can move it to the impact form.
+				const storedDifferently = Object.keys(payload).some(
+					(field) => String(saved[field] ?? '') !== String(payload[field] ?? '')
+				);
+				setFormBase(({ version }) => ({ entry: saved, version: storedDifferently ? version + 1 : version }));
 			}
 			setNotice(savedNotice);
 		} catch (error) {
