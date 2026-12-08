@@ -297,7 +297,9 @@ const SECONDARY_BUTTON_CLASSES = 'h-10 px-4 py-0 focus-visible:ring-2 focus-visi
 /**
  * The impact form: category options, the chosen category's fields, and its actions.
  * The add-impact dialog uses it with its intro; the film impact review page uses it
- * on a page with its own actions. Each action submits the form with its intent.
+ * on a page with its own actions. Each action submits the form with its intent, and
+ * can bring its own `variant` and `className` in place of the default style.
+ * `onValuesChange` reports each edit, so a page can ask before discarding it.
  */
 export function ImpactForm({
 	actions,
@@ -307,6 +309,7 @@ export function ImpactForm({
 	onCancel,
 	onSubmit,
 	onSubmitErrorClear,
+	onValuesChange,
 	submitError,
 	submitting = false,
 }) {
@@ -360,6 +363,7 @@ export function ImpactForm({
 
 	function handleValueChange(name, value) {
 		setValues((current) => ({ ...current, [name]: value }));
+		onValuesChange?.({ ...values, [name]: value });
 		setErrors((current) => {
 			if (!current[name]) {
 				return current;
@@ -485,8 +489,10 @@ export function ImpactForm({
 							<Button
 								key={action.intent}
 								type={primary ? 'submit' : 'button'}
-								variant={primary ? 'primary' : 'secondary'}
-								className={primary ? SUBMIT_BUTTON_CLASSES : SECONDARY_BUTTON_CLASSES}
+								variant={action.variant ?? (primary ? 'primary' : 'secondary')}
+								className={
+									action.className ?? (primary ? SUBMIT_BUTTON_CLASSES : SECONDARY_BUTTON_CLASSES)
+								}
 								disabled={submitting || !category}
 								onClick={primary ? undefined : (event) => handleSubmit(event, action.intent)}
 							>
@@ -514,8 +520,10 @@ ImpactForm.propTypes = {
 	actions: PropTypes.arrayOf(
 		PropTypes.shape({
 			busyLabel: PropTypes.string.isRequired,
+			className: PropTypes.string,
 			intent: PropTypes.string.isRequired,
 			label: PropTypes.string.isRequired,
+			variant: PropTypes.string,
 		})
 	),
 	className: PropTypes.string,
@@ -524,6 +532,7 @@ ImpactForm.propTypes = {
 	onCancel: PropTypes.func,
 	onSubmit: PropTypes.func,
 	onSubmitErrorClear: PropTypes.func,
+	onValuesChange: PropTypes.func,
 	submitError: submitErrorShape,
 	submitting: PropTypes.bool,
 };

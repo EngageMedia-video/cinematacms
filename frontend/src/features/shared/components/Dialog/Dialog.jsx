@@ -46,8 +46,90 @@ function focusDialogElement(container) {
 	(firstFocusable ?? container)?.focus();
 }
 
+// The open dialogs, oldest first. Only the newest answers Escape and holds focus, so a
+// confirmation can open over another dialog. Each entry also keeps the element that gets
+// focus back when it closes.
+const openLayers = [];
+
+// The page is hidden and locked while any dialog is open, and given back when the last one
+// closes, whatever order they close in: React runs a parent's cleanup before its child's.
+const hiddenElements = new Map();
+let pageLock = null;
+
+function isTopLayer(layer) {
+	return openLayers[openLayers.length - 1] === layer;
+}
+
+function hideElement(element) {
+	const hidden = hiddenElements.get(element);
+	if (hidden) {
+		hidden.count += 1;
+		return;
+	}
+
+	hiddenElements.set(element, {
+		count: 1,
+		ariaHidden: element.getAttribute('aria-hidden'),
+		inert: element.hasAttribute('inert'),
+	});
+	element.setAttribute('aria-hidden', 'true');
+	element.setAttribute('inert', '');
+}
+
+function revealElement(element) {
+	const hidden = hiddenElements.get(element);
+	if (!hidden || --hidden.count > 0) {
+		return;
+	}
+
+	hiddenElements.delete(element);
+	if (hidden.ariaHidden === null) {
+		element.removeAttribute('aria-hidden');
+	} else {
+		element.setAttribute('aria-hidden', hidden.ariaHidden);
+	}
+
+	if (!hidden.inert) {
+		element.removeAttribute('inert');
+	}
+}
+
+function lockPage() {
+	if (pageLock) {
+		pageLock.count += 1;
+		return;
+	}
+
+	// .page-main-wrap has will-change:padding-left which creates a stacking
+	// context and breaks fixed positioning for portal children.
+	const pageMainWrap = document.querySelector('.page-main-wrap');
+	pageLock = {
+		count: 1,
+		overflow: document.body.style.overflow,
+		pageMainWrap,
+		willChange: pageMainWrap?.style.willChange ?? '',
+	};
+	document.body.style.overflow = 'hidden';
+	if (pageMainWrap) {
+		pageMainWrap.style.willChange = 'auto';
+	}
+}
+
+function unlockPage() {
+	if (!pageLock || --pageLock.count > 0) {
+		return;
+	}
+
+	document.body.style.overflow = pageLock.overflow;
+	if (pageLock.pageMainWrap) {
+		pageLock.pageMainWrap.style.willChange = pageLock.willChange;
+	}
+	pageLock = null;
+}
+
 export function Dialog({ children, open, defaultOpen = false, onOpenChange }) {
 	const [internalOpen, setInternalOpen] = useState(defaultOpen);
+	const [layer] = useState(() => ({ returnFocusTo: null }));
 	const isControlled = open !== undefined;
 	const isOpen = isControlled ? open : internalOpen;
 
@@ -62,8 +144,10 @@ export function Dialog({ children, open, defaultOpen = false, onOpenChange }) {
 	// An effect event reads the latest onOpenChange, so a close rule that
 	// depends on state set after the dialog opened still applies on Escape.
 	const handleKeyDown = useEffectEvent((event) => {
-		// An inner widget (e.g. an open Dropdown menu) marks the Escape it consumed.
-		if (event.key === 'Escape' && !event.defaultPrevented) {
+		// An inner widget (e.g. an open Dropdown menu) marks the Escape it consumed, and a
+		// dialog opened over this one takes the Escape first.
+		const covered = openLayers.length > 0 && !isTopLayer(layer);
+		if (event.key === 'Escape' && !event.defaultPrevented && !covered) {
 			setOpen(false);
 		}
 	});
@@ -77,7 +161,7 @@ export function Dialog({ children, open, defaultOpen = false, onOpenChange }) {
 		return () => document.removeEventListener('keydown', handleKeyDown);
 	}, [isOpen]);
 
-	return <DialogContext.Provider value={{ isOpen, setOpen }}>{children}</DialogContext.Provider>;
+	return <DialogContext.Provider value={{ isOpen, setOpen, layer }}>{children}</DialogContext.Provider>;
 }
 
 export function DialogTrigger({ children }) {
@@ -131,10 +215,9 @@ export function DialogContent({
 	closeOnOverlayClick = true,
 	...props
 }) {
-	const { isOpen, setOpen } = useDialogContext('DialogContent');
+	const { isOpen, setOpen, layer } = useDialogContext('DialogContent');
 	const contentRef = useRef(null);
 	const portalNodeRef = useRef(null);
-	const previousActiveRef = useRef(null);
 
 	if (!portalNodeRef.current && typeof document !== 'undefined') {
 		portalNodeRef.current = document.createElement('div');
@@ -159,11 +242,13 @@ export function DialogContent({
 			return undefined;
 		}
 
-		previousActiveRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const content = contentRef.current;
+		layer.returnFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		openLayers.push(layer);
 		focusDialogElement(contentRef.current);
 
 		function handleFocusIn(event) {
-			if (!contentRef.current || contentRef.current.contains(event.target)) {
+			if (!isTopLayer(layer) || !contentRef.current || contentRef.current.contains(event.target)) {
 				return;
 			}
 
@@ -171,7 +256,7 @@ export function DialogContent({
 		}
 
 		function handleTabKey(event) {
-			if (event.key !== 'Tab' || !contentRef.current) {
+			if (event.key !== 'Tab' || !isTopLayer(layer) || !contentRef.current) {
 				return;
 			}
 
@@ -197,27 +282,8 @@ export function DialogContent({
 		}
 
 		const siblings = [...document.body.children].filter((element) => element !== portalNodeRef.current);
-		const siblingState = siblings.map((element) => ({
-			element,
-			ariaHidden: element.getAttribute('aria-hidden'),
-			inert: element.hasAttribute('inert'),
-		}));
-
-		siblings.forEach((element) => {
-			element.setAttribute('aria-hidden', 'true');
-			element.setAttribute('inert', '');
-		});
-
-		const previousOverflow = document.body.style.overflow;
-		document.body.style.overflow = 'hidden';
-
-		// .page-main-wrap has will-change:padding-left which creates a stacking
-		// context and breaks fixed positioning for portal children.
-		const pageMainWrap = document.querySelector('.page-main-wrap');
-		const previousWillChange = pageMainWrap?.style.willChange ?? '';
-		if (pageMainWrap) {
-			pageMainWrap.style.willChange = 'auto';
-		}
+		siblings.forEach(hideElement);
+		lockPage();
 
 		document.addEventListener('focusin', handleFocusIn);
 		document.addEventListener('keydown', handleTabKey);
@@ -226,32 +292,26 @@ export function DialogContent({
 			document.removeEventListener('focusin', handleFocusIn);
 			document.removeEventListener('keydown', handleTabKey);
 
-			document.body.style.overflow = previousOverflow;
+			const index = openLayers.indexOf(layer);
+			const layerAbove = openLayers[index + 1];
+			openLayers.splice(index, 1);
+			siblings.forEach(revealElement);
+			unlockPage();
 
-			if (pageMainWrap) {
-				pageMainWrap.style.willChange = previousWillChange;
+			// Closing under a dialog that is still open, as when both close at once, hands
+			// the focus target on: the one above would otherwise return focus into this one.
+			if (layerAbove) {
+				if (content?.contains(layerAbove.returnFocusTo)) {
+					layerAbove.returnFocusTo = layer.returnFocusTo;
+				}
+				return;
 			}
 
-			siblingState.forEach(({ element, ariaHidden, inert }) => {
-				if (ariaHidden === null) {
-					element.removeAttribute('aria-hidden');
-				} else {
-					element.setAttribute('aria-hidden', ariaHidden);
-				}
-
-				if (inert) {
-					element.setAttribute('inert', '');
-				} else {
-					element.removeAttribute('inert');
-				}
-			});
-
-			const previousActiveElement = previousActiveRef.current;
-			if (previousActiveElement?.isConnected) {
-				previousActiveElement.focus();
+			if (layer.returnFocusTo?.isConnected) {
+				layer.returnFocusTo.focus();
 			}
 		};
-	}, [isOpen]);
+	}, [isOpen, layer]);
 
 	if (!isOpen || typeof document === 'undefined' || !portalNodeRef.current) {
 		return null;

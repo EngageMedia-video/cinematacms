@@ -14,7 +14,7 @@ export function ManageResultsState({ state, emptyTitle, emptyHint, errorTitle, o
 			<div role="alert" className="flex flex-col items-center gap-3 px-4 py-12 text-center">
 				<p className="heading-h6-20-bold m-0 text-text-strong">{errorTitle}</p>
 				<ManageButton variant="secondary-outline" size="sm" onClick={onRetry}>
-					Try again
+					TRY AGAIN
 				</ManageButton>
 			</div>
 		);

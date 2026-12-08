@@ -1,7 +1,7 @@
 import { Icon } from '../../shared/components';
 import { cn } from '../../shared/utils/classNames';
 
-/** A message after an action, with an optional action such as Undo. A failure is announced as an alert. */
+/** A message after an action, with an optional action such as Try again. A failure is announced as an alert. */
 export function ManageToast({ message, tone = 'default', actionLabel, onAction, onDismiss }) {
 	return (
 		<div
@@ -15,7 +15,7 @@ export function ManageToast({ message, tone = 'default', actionLabel, onAction, 
 			{actionLabel ? (
 				<button
 					type="button"
-					className="body-body-14-medium min-h-9 shrink-0 cursor-pointer rounded-ds-4 border-0 bg-transparent px-2 text-current hover:bg-bg-surface-hover/10 max-sm:min-h-11"
+					className="body-body-14-bold min-h-9 shrink-0 cursor-pointer uppercase rounded-ds-4 border-0 bg-transparent px-2 text-current hover:bg-bg-surface-hover/10 max-sm:min-h-11"
 					onClick={onAction}
 				>
 					{actionLabel}

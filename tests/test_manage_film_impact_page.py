@@ -89,15 +89,20 @@ class ManageFilmImpactPageConfigTests(ManageFilmImpactPageTestCase):
     def test_an_edit_link_opens_its_entry(self):
         self.assertEqual(self.page_config(self.edit_url)["openUid"], str(self.impact.uid))
 
-    def test_the_page_lists_the_categories_a_manager_can_choose(self):
+    def test_the_page_lists_every_category_for_the_filter(self):
+        # The drawer keeps an entry's category, so the page only names each one.
         self.assertEqual(
             self.page_config()["categories"],
             [
-                {"value": "screening", "label": "Screened In", "writable": True},
-                {"value": "featured", "label": "Featured In", "writable": True},
-                {"value": "saves", "label": "Saves & Playlists", "writable": False},
-                {"value": "academic", "label": "Academic Usage", "writable": True},
-                {"value": "curated", "label": "Curated Into", "writable": False},
+                {"value": "screening", "label": "Screened In"},
+                {"value": "article", "label": "Article or Review"},
+                {"value": "referenced", "label": "Referenced in Another Work"},
+                {"value": "award", "label": "Award"},
+                {"value": "teaching", "label": "Teaching or Research"},
+                {"value": "featured", "label": "Featured In"},
+                {"value": "saves", "label": "Saves & Playlists"},
+                {"value": "academic", "label": "Academic Usage"},
+                {"value": "curated", "label": "Curated Into"},
             ],
         )
 

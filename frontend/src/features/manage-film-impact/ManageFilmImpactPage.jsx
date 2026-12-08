@@ -14,6 +14,13 @@ import {
 import { CategoryEmblem } from './components/CategoryEmblem';
 import { FilmImpactFilters } from './components/FilmImpactFilters';
 import { ReviewDrawer, STATUS_TONES } from './components/ReviewDrawer';
+import {
+	APPROVE_ACTION_CLASSES,
+	APPROVE_FILL,
+	DANGER_ACTION_CLASSES,
+	DANGER_FILL,
+	ReviewConfirmDialog,
+} from './components/reviewActions';
 import { DEFAULT_FILTERS, readFilters, filtersToSearch } from './filters';
 import { formatDate } from './formatDate';
 import { listKeyFor, useDeleteEntry, useEntries, useEntry, useSaveEntry } from './hooks';
@@ -22,16 +29,32 @@ import { createFilmImpactQueryClient } from './queryClient';
 
 const RESULTS_ID = 'film-impact-results';
 const STATUS_VERBS = { approved: ['Approved', 'approve'], rejected: ['Rejected', 'reject'] };
+// What a row asks before it approves or rejects an entry, as the drawer does.
+const ROW_QUESTIONS = {
+	approved: {
+		title: 'Approve this entry?',
+		message: (title) => `“${title}” shows in the Community Impact section of the film page.`,
+		confirmLabel: 'APPROVE',
+		confirmClassName: APPROVE_ACTION_CLASSES,
+	},
+	rejected: {
+		title: 'Reject this entry?',
+		message: (title) => `“${title}” stays off the film page.`,
+		confirmLabel: 'REJECT',
+		confirmClassName: DANGER_ACTION_CLASSES,
+	},
+};
+// Approve and reject in a row are filled green and red, as in the review drawer.
 const ROW_ICON_BUTTON =
-	'inline-flex size-9 cursor-pointer items-center justify-center rounded-ds-4 border border-border bg-bg-surface-raised text-text-muted transition-colors max-sm:size-11';
+	'inline-flex size-9 cursor-pointer items-center justify-center rounded-ds-4 border transition-colors focus-visible:ring-2 focus-visible:ring-ring-focus max-sm:size-11';
 
-function RowStatusButton({ label, icon, hoverClassName, onClick, disabled }) {
+function RowStatusButton({ label, icon, toneClassName, onClick, disabled }) {
 	return (
 		<button
 			type="button"
 			aria-label={label}
 			disabled={disabled}
-			className={`${ROW_ICON_BUTTON} ${hoverClassName} disabled:cursor-not-allowed disabled:opacity-45`}
+			className={`${ROW_ICON_BUTTON} ${toneClassName} disabled:cursor-not-allowed disabled:opacity-45`}
 			onClick={onClick}
 		>
 			<Icon name={icon} size={18} decorative />
@@ -52,6 +75,7 @@ function FilmImpactManager({ config }) {
 	const saveEntry = useSaveEntry(config.apiUrl, filters);
 	const removeEntry = useDeleteEntry(config.apiUrl, listKeyFor(filters));
 	const [toast, setToast] = useState(null);
+	const [rowQuestion, setRowQuestion] = useState(null);
 	const [openUid, setOpenUid] = useState(config.openUid);
 	const results = entries.data?.results ?? [];
 	const listedEntry = results.find((row) => row.uid === openUid);
@@ -70,11 +94,9 @@ function FilmImpactManager({ config }) {
 		count: counts[status.value],
 	}));
 
-	// An Undo offer is for a row in the view it was made in, so a new view drops it.
 	function changeFilters(patch) {
 		const next = { ...filters, page: 1, ...patch };
 		setFilters(next);
-		setToast((current) => (current?.undo ? null : current));
 		window.history.replaceState(window.history.state, '', `${config.pageUrl}${filtersToSearch(next)}`);
 	}
 
@@ -103,39 +125,20 @@ function FilmImpactManager({ config }) {
 		window.setTimeout(() => document.getElementById(`film-impact-tab-${filters.status}`)?.focus(), 0);
 	}
 
-	function setRowStatus(row, status, { isUndo = false } = {}) {
-		const [done, verb] = STATUS_VERBS[status] ?? [];
+	// A row asks before it calls this, so the message that follows offers no undo.
+	function setRowStatus(row, status) {
+		const [done, verb] = STATUS_VERBS[status];
 		saveEntry.mutate(
 			{ entry: row, changes: { status } },
 			{
-				onSuccess: () =>
-					setToast(
-						isUndo
-							? null
-							: { message: `${done} “${row.title}”`, undo: { uid: row.uid, status: row.status } }
-					),
-				onError: () =>
-					setToast({
-						tone: 'danger',
-						message: isUndo
-							? `Couldn’t undo the change to “${row.title}”. Try again.`
-							: `Couldn’t ${verb} “${row.title}”. Try again.`,
-					}),
+				onSuccess: () => setToast({ message: `${done} “${row.title}”` }),
+				onError: () => setToast({ tone: 'danger', message: `Couldn’t ${verb} “${row.title}”. Try again.` }),
 			}
 		);
 	}
 
-	// A save from the drawer outdates an Undo offer for the same entry; a failed save leaves it.
-	async function saveFromDrawer(entry, changes) {
-		const saved = await saveEntry.mutateAsync({ entry, changes });
-		setToast((current) => (current?.undo?.uid === entry.uid ? null : current));
-		return saved;
-	}
-
-	function undoLastChange() {
-		const row = results.find((item) => item.uid === toast.undo.uid);
-		if (row) setRowStatus(row, toast.undo.status, { isUndo: true });
-		else setToast(null);
+	function saveFromDrawer(entry, changes) {
+		return saveEntry.mutateAsync({ entry, changes });
 	}
 
 	const columns = [
@@ -163,7 +166,8 @@ function FilmImpactManager({ config }) {
 			label: 'Event date',
 			mobileLabel: true,
 			className: 'whitespace-nowrap text-text-muted',
-			render: (row) => formatDate(row.event_date),
+			// Newer entries keep the year; only older ones, and moderators, set an exact day.
+			render: (row) => (row.event_date ? formatDate(row.event_date) : (row.year ?? '—')),
 		},
 		{
 			key: 'status',
@@ -183,21 +187,26 @@ function FilmImpactManager({ config }) {
 							<RowStatusButton
 								label={`Approve ${row.title}`}
 								icon="check"
-								hoverClassName="hover:bg-bg-success-subtle hover:text-text-success"
+								toneClassName={APPROVE_FILL}
 								disabled={saveEntry.isPending}
-								onClick={() => setRowStatus(row, 'approved')}
+								onClick={() => setRowQuestion({ row, status: 'approved' })}
 							/>
 							<RowStatusButton
 								label={`Reject ${row.title}`}
 								icon="close"
-								hoverClassName="hover:bg-bg-danger-subtle hover:text-text-danger"
+								toneClassName={DANGER_FILL}
 								disabled={saveEntry.isPending}
-								onClick={() => setRowStatus(row, 'rejected')}
+								onClick={() => setRowQuestion({ row, status: 'rejected' })}
 							/>
 						</>
 					) : null}
-					<ManageButton variant="secondary-outline" size="sm" onClick={() => setOpenUid(row.uid)}>
-						Review
+					<ManageButton
+						variant="secondary"
+						size="sm"
+						icon={<Icon name="eye" size={20} decorative />}
+						onClick={() => setOpenUid(row.uid)}
+					>
+						REVIEW
 					</ManageButton>
 				</div>
 			),
@@ -268,24 +277,33 @@ function FilmImpactManager({ config }) {
 				onDelete={deleteOpenEntry}
 			/>
 
+			{rowQuestion ? (
+				<ReviewConfirmDialog
+					title={ROW_QUESTIONS[rowQuestion.status].title}
+					message={ROW_QUESTIONS[rowQuestion.status].message(rowQuestion.row.title)}
+					cancelLabel="CANCEL"
+					confirmLabel={ROW_QUESTIONS[rowQuestion.status].confirmLabel}
+					confirmClassName={ROW_QUESTIONS[rowQuestion.status].confirmClassName}
+					onCancel={() => setRowQuestion(null)}
+					onConfirm={() => {
+						setRowQuestion(null);
+						setRowStatus(rowQuestion.row, rowQuestion.status);
+					}}
+				/>
+			) : null}
+
 			{missingEntry ? (
 				<ManageToast tone="danger" message="That entry no longer exists." onDismiss={closeDrawer} />
 			) : entryLoadFailed ? (
 				<ManageToast
 					tone="danger"
 					message="That entry didn’t load."
-					actionLabel="Try again"
+					actionLabel="TRY AGAIN"
 					onAction={() => linkedEntry.refetch()}
 					onDismiss={closeDrawer}
 				/>
 			) : toast ? (
-				<ManageToast
-					message={toast.message}
-					tone={toast.tone}
-					actionLabel={toast.undo ? 'Undo' : undefined}
-					onAction={undoLastChange}
-					onDismiss={() => setToast(null)}
-				/>
+				<ManageToast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />
 			) : null}
 		</div>
 	);
