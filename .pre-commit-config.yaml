@@ -55,7 +55,10 @@ repos:
             frontend/build/|
             frontend/node_modules/|
             frontend/packages/media-player/dist/|
-            frontend/packages/ejs-compiled-loader/
+            frontend/packages/ejs-compiled-loader/|
+            # pnpm writes these files in its own format.
+            frontend/pnpm-lock\.yaml$|
+            frontend/pnpm-workspace\.yaml$
           )
 
   # ── Color tokens (tokens.json → tailwind.css) ──────────
