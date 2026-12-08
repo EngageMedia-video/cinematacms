@@ -25,19 +25,13 @@
 	],
 	"scripts": {
 		"build": "vite build",
-		"pack": "npm run build && npm pack"
+		"pack": "pnpm run build && pnpm pack"
 	},
 	"peerDependencies": {
 		"video.js": "^7.21.7"
 	},
 	"dependencies": {
-		"@mediacms/vjs-plugin": "file:../vjs-plugin"
-	},
-	"overrides": {
-		"@xmldom/xmldom": "0.8.15",
-		"browserslist": "4.29.5",
-		"picomatch": "4.0.7",
-		"postcss": "8.5.32"
+		"@mediacms/vjs-plugin": "workspace:*"
 	},
 	"devDependencies": {
 		"autoprefixer": "^10.6.2",
