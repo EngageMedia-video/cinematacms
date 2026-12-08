@@ -47,20 +47,11 @@ export default defineConfig({
 	plugins: [
 		...sourcePlugins(),
 		viteStaticCopy({
-			targets: [
-				{
-					src: 'src/static/images',
-					dest: '.',
-				},
-				{
-					src: 'src/static/lib/Inter',
-					dest: 'lib',
-				},
-				{
-					src: 'src/static/lib/BarlowSemiCondensed',
-					dest: 'lib',
-				},
-			],
+			targets: ['src/static/images', 'src/static/lib/Inter', 'src/static/lib/BarlowSemiCondensed'].map((src) => ({
+				src,
+				dest: '.',
+				rename: { stripBase: 2 }, // strips `src/static/`
+			})),
 		}),
 	],
 

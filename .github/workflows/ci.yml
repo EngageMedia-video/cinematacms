@@ -106,6 +106,15 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      # Database rows and templates use fixed URLs under /static/images/ and
+      # /static/lib/, so the build must place these files at those paths.
+      - name: Check paths of copied static files
+        working-directory: frontend
+        run: |
+          for dir in images lib/Inter lib/BarlowSemiCondensed; do
+            diff -rq "src/static/$dir" "build/production/static/$dir"
+          done
+
       # upload-artifact skips hidden paths by default, which would drop
       # .vite/manifest.json. The archive carries the whole build as one file.
       - name: Package frontend build
