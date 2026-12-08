@@ -144,7 +144,7 @@ const meta = {
 		docs: {
 			description: {
 				component:
-					'The notification settings panel. It draws every type the preferences API returns, grouped by category, with one checkbox per delivery channel. Unticking App turns the type off.',
+					'The notification settings panel. It draws every type the preferences API returns, grouped by category, with one checkbox per delivery channel. Each channel turns on and off on its own, and a type with every channel unticked is off.',
 			},
 		},
 	},

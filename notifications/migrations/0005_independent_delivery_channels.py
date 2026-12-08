@@ -20,24 +20,34 @@ def _with_in_app(channels):
     return None
 
 
+def _fixed_overrides(overrides):
+    """The overrides with in-app written into each list that needs it, or None when none does."""
+
+    fixed = {}
+    for notification_type, channels in (overrides or {}).items():
+        with_in_app = _with_in_app(channels) if isinstance(channels, list) else None
+        if with_in_app is not None:
+            fixed[notification_type] = with_in_app
+    return {**overrides, **fixed} if fixed else None
+
+
 def keep_in_app_with_email(apps, schema_editor):
     NotificationPreference = apps.get_model("notifications", "NotificationPreference")
-    batch = []
-    for preference in NotificationPreference.objects.order_by("pk").iterator(chunk_size=BATCH_SIZE):
-        overrides = dict(preference.channels_by_type or {})
-        changed = False
-        for notification_type, channels in overrides.items():
-            fixed = _with_in_app(channels) if isinstance(channels, list) else None
-            if fixed is not None:
-                overrides[notification_type] = fixed
-                changed = True
-        if changed:
+    candidates = [
+        pk
+        for pk, overrides in NotificationPreference.objects.order_by("pk")
+        .values_list("pk", "channels_by_type")
+        .iterator(chunk_size=BATCH_SIZE)
+        if _fixed_overrides(overrides) is not None
+    ]
+    # The previous release can save a preference while this runs. Each row is read again under its lock, which
+    # the migration's transaction holds until it commits, so a choice saved in between is rewritten, not lost.
+    for pk in candidates:
+        preference = NotificationPreference.objects.select_for_update().get(pk=pk)
+        overrides = _fixed_overrides(preference.channels_by_type)
+        if overrides is not None:
             preference.channels_by_type = overrides
-            batch.append(preference)
-        if len(batch) >= BATCH_SIZE:
-            NotificationPreference.objects.bulk_update(batch, ["channels_by_type"])
-            batch = []
-    NotificationPreference.objects.bulk_update(batch, ["channels_by_type"])
+            preference.save(update_fields=["channels_by_type"])
 
 
 class Migration(migrations.Migration):
