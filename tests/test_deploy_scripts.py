@@ -936,6 +936,13 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn("libncurses5-dev", packages)
         self.assertNotIn("libncursesw5-dev", packages)
 
+    def test_system_packages_include_fribidi_for_the_profile_share_card(self):
+        # Pillow's wheels load FriBiDi at runtime for Raqm, which shapes non-Latin names on the share card.
+        script = INSTALLER.read_text()
+        packages = re.search(r"apt-get install (python3-venv [^\n]*) -y\n", script).group(1).split()
+
+        self.assertIn("libfribidi0", packages)
+
     def test_application_role_owns_its_database(self):
         # PostgreSQL 15 and later let only the database owner create tables in the
         # public schema, and Ubuntu 24.04 ships PostgreSQL 16.

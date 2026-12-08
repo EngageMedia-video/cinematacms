@@ -16,6 +16,8 @@ repos:
       - id: check-merge-conflict
       - id: check-added-large-files
         args: [--maxkb=1000]
+        # The share card's CJK, Tibetan and Sinhala fonts are larger (users/share_card_assets/fonts/README.md).
+        exclude: ^users/share_card_assets/fonts/.+\.ttf$
       - id: debug-statements
       - id: detect-private-key
         exclude: ^deploy/mediacms\.io_privkey\.pem$

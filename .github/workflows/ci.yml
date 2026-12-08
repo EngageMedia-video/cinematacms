@@ -144,7 +144,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg imagemagick libmagic1
+          sudo apt-get install -y ffmpeg imagemagick libfribidi0 libmagic1
 
       - name: Install Python dependencies
         run: uv sync --all-extras
@@ -276,7 +276,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg imagemagick libmagic1
+          sudo apt-get install -y ffmpeg imagemagick libfribidi0 libmagic1
 
       - name: Install Python dependencies
         run: uv sync --all-extras

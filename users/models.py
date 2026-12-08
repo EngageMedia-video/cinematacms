@@ -1,5 +1,5 @@
 from django.contrib.auth.models import AbstractUser
-from django.db import models
+from django.db import models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.urls import reverse
@@ -16,6 +16,12 @@ from .validators import validate_social_media_links
 
 # The User fields that grant a role. A change to any of them records ``user.role_changed``.
 ROLE_FIELDS = ("advancedUser", "is_editor", "is_manager", "is_curator")
+
+
+class ShareCardGradient(models.TextChoices):
+    TEAL = "teal", "Teal"
+    BLUE = "blue", "Blue"
+    SUNSET = "sunset", "Sunset"
 
 
 class User(AbstractUser):
@@ -100,6 +106,13 @@ class User(AbstractUser):
         "Mentions",
         default=True,
         help_text="Let other members @mention you in comments",
+    )
+    share_card_gradient = models.CharField(
+        "Share card background",
+        max_length=10,
+        choices=ShareCardGradient,
+        default=ShareCardGradient.TEAL,
+        help_text="Background of the image shown when your profile link is shared",
     )
     last_published_video_datetime = models.DateTimeField(
         "datetime of the last video that was published",
@@ -271,6 +284,21 @@ class Notification(models.Model):
 def delete_content(sender, instance, **kwargs):
     Media.objects.filter(user=instance).delete()
     Tag.objects.filter(user=instance).delete()
+
+
+@receiver(post_delete, sender=User)
+def delete_share_cards(sender, instance, **kwargs):
+    from users.share_card import remove_cards
+
+    # Read now: Django clears the primary key once the deletion is done.
+    user_id = instance.pk
+
+    def remove_share_cards():
+        remove_cards(user_id)
+
+    # Once the deletion commits, so a deletion that rolls back keeps the cards. Django logs a failure by the
+    # callback's __qualname__, which a functools.partial lacks.
+    transaction.on_commit(remove_share_cards, robust=True)
 
 
 class BlackListedEmail(models.Model):

@@ -83,6 +83,34 @@ class EditProfilePageConfigTests(EditProfilePageTestCase):
 
         self.assertIsNone(config["logo"]["url"])
 
+    def test_the_page_offers_each_share_card_background_with_its_gradient(self):
+        User.objects.filter(pk=self.user.pk).update(share_card_gradient="blue")
+
+        share_card = self.page_config()["shareCard"]
+
+        self.assertEqual(share_card["value"], "blue")
+        # The gradients of the Figma "OG CARDS" frame and "Gradients and Values" section.
+        self.assertEqual(
+            share_card["options"],
+            [
+                {
+                    "value": "teal",
+                    "label": "Teal",
+                    "background": "linear-gradient(10.49deg, #28979b 2.35%, #1a3f61 99.71%)",
+                },
+                {
+                    "value": "blue",
+                    "label": "Blue",
+                    "background": "linear-gradient(10.49deg, #1a3f61 0.7%, #026690 100%)",
+                },
+                {
+                    "value": "sunset",
+                    "label": "Sunset",
+                    "background": "linear-gradient(10.49deg, #0f1a25 8.94%, #026690 48.83%, #ed7c30 96.7%)",
+                },
+            ],
+        )
+
     def test_each_saved_link_comes_with_the_rule_it_breaks(self):
         User.objects.filter(pk=self.user.pk).update(
             social_media_links="https://www.instagram.com/rivers.sample/, https://www.instagram.com/"
@@ -167,6 +195,21 @@ class EditProfileBackgroundSaveTests(EditProfilePageTestCase):
         self.assertEqual(response.status_code, 200)
         self.user.refresh_from_db()
         self.assertTrue(self.user.notification_on_comments)
+
+    def test_a_save_without_a_share_card_background_keeps_the_stored_one(self):
+        User.objects.filter(pk=self.user.pk).update(share_card_gradient="sunset")
+
+        response = self.save()
+
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.share_card_gradient, "sunset")
+
+    def test_a_save_refuses_a_share_card_background_that_is_not_offered(self):
+        response = self.save(share_card_gradient="neon")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("share_card_gradient", response.json()["errors"])
 
     def test_a_form_post_with_errors_shows_them_on_the_v1_form_while_the_flag_is_on(self):
         # A v1 form opened before the flag changed still posts without fetch.

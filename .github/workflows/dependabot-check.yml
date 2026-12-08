@@ -68,6 +68,7 @@ jobs:
           sudo apt-get install -y \
             ffmpeg \
             imagemagick \
+            libfribidi0 \
             libmagic1
 
       - name: Extract changed dependency information
