@@ -9,6 +9,7 @@ repos:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
       - id: end-of-file-fixer
+        exclude: ^static/lib/tinymce/\d+\.\d+\.\d+/  # Unmodified npm release files
       - id: check-yaml
       - id: check-json
         exclude: ^\.vscode/  # VS Code uses JSONC (JSON with Comments)
