@@ -3,7 +3,7 @@ from rest_framework.pagination import PageNumberPagination
 
 from .models import Notification
 from .preferences import settings_categories
-from .registry import DELIVERY_CHANNEL_LABELS, DELIVERY_CHANNELS, IN_APP, get_spec
+from .registry import DELIVERY_CHANNEL_LABELS, DELIVERY_CHANNELS, get_spec
 
 
 class NotificationActorSerializer(serializers.Serializer):
@@ -52,7 +52,7 @@ class NotificationPagination(PageNumberPagination):
 
 
 class ChannelsByTypeSerializer(serializers.Serializer):
-    """A change to some types' Delivery channels: ``{"channels_by_type": {"like": [], "comment": ["in_app"]}}``.
+    """A change to some types' Delivery channels: ``{"channels_by_type": {"like": [], "comment": ["email"]}}``.
 
     Types left out keep their current choice.
     """
@@ -75,8 +75,6 @@ class ChannelsByTypeSerializer(serializers.Serializer):
                 errors[key] = "This notification cannot be changed."
             elif len(set(channels)) != len(channels):
                 errors[key] = "Each delivery channel can appear once."
-            elif channels and IN_APP not in channels:
-                errors[key] = "Another delivery channel needs the in-app notification."
             else:
                 cleaned[key] = [channel for channel in DELIVERY_CHANNELS if channel in channels]
         if errors:

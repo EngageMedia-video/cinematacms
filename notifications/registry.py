@@ -59,16 +59,13 @@ class NotificationSpec:
     def resolve_channels(self, override) -> tuple[str, ...]:
         """The Delivery channels for this type, given the user's stored override or ``None``.
 
-        An empty result means off. Otherwise in-app always comes first: no email without the in-app record.
+        An empty result means off. Each channel is chosen on its own, so email can go out without in-app.
         A type the user cannot disable ignores the override and keeps its default channels.
         """
 
         if not self.user_can_disable:
             override = None
         chosen = self.default_channels if override is None else override
-        chosen = {channel for channel in chosen if channel in DELIVERY_CHANNELS}
-        if chosen or not self.user_can_disable:
-            chosen.add(IN_APP)
         return tuple(channel for channel in DELIVERY_CHANNELS if channel in chosen)
 
 
@@ -93,8 +90,6 @@ def define(spec: NotificationSpec) -> NotificationSpec:
     unknown = set(spec.default_channels) - set(DELIVERY_CHANNELS)
     if unknown:
         raise ImproperlyConfigured(f"Notification type {spec.key!r} names unknown channels {sorted(unknown)}")
-    if spec.default_channels and IN_APP not in spec.default_channels:
-        raise ImproperlyConfigured(f"Notification type {spec.key!r} must deliver in-app when it delivers at all")
     if not spec.user_can_disable and not spec.default_channels:
         raise ImproperlyConfigured(f"Notification type {spec.key!r} cannot be disabled, so it needs a default")
     _specs[spec.key] = spec

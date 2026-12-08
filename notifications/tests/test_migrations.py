@@ -4,7 +4,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
 
 from files.tests.helpers import create_test_user
-from notifications.models import NotificationPreference
+from notifications.models import Notification, NotificationPreference
 
 BEFORE = ("notifications", "0002_remove_dead_types_and_content_filters")
 AFTER = ("notifications", "0003_notification_registry_and_channel_preferences")
@@ -172,3 +172,53 @@ class ChannelPreferenceMigrationTest(TransactionTestCase):
             [getattr(rows[untouched.pk], column) for column in OLD_COLUMNS],
             ["email", "email", "in_app", "email", "email", "in_app", "in_app"],
         )
+
+
+BEFORE_INDEPENDENT = ("notifications", "0004_add_legacy_email_types")
+AFTER_INDEPENDENT = ("notifications", "0005_independent_delivery_channels")
+
+
+def _model_at(migration, name):
+    return MigrationExecutor(connection).loader.project_state(migration).apps.get_model("notifications", name)
+
+
+class IndependentDeliveryChannelsMigrationTest(TransactionTestCase):
+    """Issue #1150 follow-up: each Delivery channel is chosen on its own, and every user keeps what they got."""
+
+    def setUp(self):
+        call_command("migrate", "notifications", BEFORE_INDEPENDENT[1], verbosity=0)
+        self.addCleanup(call_command, "migrate", "notifications", verbosity=0)
+
+    def test_forward_keeps_the_in_app_notification_a_stored_choice_delivered(self):
+        OldPreference = _model_at(BEFORE_INDEPENDENT, "NotificationPreference")
+        user = create_test_user()
+        untouched = create_test_user()
+        cases = {
+            "comment": (["email"], ["in_app", "email"]),
+            "reply": (["email", "push"], ["in_app", "email"]),
+            "like": ([], []),
+            "follow": (["in_app"], ["in_app"]),
+            "mention": (["in_app", "email"], ["in_app", "email"]),
+            "new_media": (["push"], ["push"]),
+        }
+        OldPreference.objects.create(
+            user_id=user.pk, channels_by_type={key: before for key, (before, _) in cases.items()}
+        )
+        OldPreference.objects.create(user_id=untouched.pk, channels_by_type={})
+
+        call_command("migrate", "notifications", AFTER_INDEPENDENT[1], verbosity=0)
+
+        stored = dict(NotificationPreference.objects.values_list("user_id", "channels_by_type"))
+        for key, (before, after) in cases.items():
+            with self.subTest(key, before=before):
+                self.assertEqual(stored[user.pk][key], after)
+        self.assertEqual(stored[untouched.pk], {})
+
+    def test_the_previous_release_can_still_insert_notifications(self):
+        call_command("migrate", "notifications", AFTER_INDEPENDENT[1], verbosity=0)
+        OldNotification = _model_at(BEFORE_INDEPENDENT, "Notification")
+        user = create_test_user()
+
+        old = OldNotification.objects.create(recipient_id=user.pk, notification_type="like", message="hi")
+
+        self.assertTrue(Notification.objects.get(pk=old.pk).in_app)

@@ -3,7 +3,7 @@ from django.test import SimpleTestCase
 
 from notifications import registry
 from notifications.catalog import COMMENTS
-from notifications.registry import EMAIL, IN_APP, NotificationCategory, NotificationSpec, Rendered
+from notifications.registry import IN_APP, NotificationCategory, NotificationSpec, Rendered
 
 
 def _render(**kwargs):
@@ -16,7 +16,6 @@ class DefineTest(SimpleTestCase):
             ("an existing key", NotificationSpec("comment", "x", COMMENTS, (IN_APP,), _render)),
             ("a key too long for the column", NotificationSpec("x" * 21, "x", COMMENTS, (IN_APP,), _render)),
             ("an unknown channel", NotificationSpec("test_push", "x", COMMENTS, (IN_APP, "push"), _render)),
-            ("email without the in-app record", NotificationSpec("test_email", "x", COMMENTS, (EMAIL,), _render)),
             (
                 "a type that cannot be disabled but is off by default",
                 NotificationSpec("test_forced", "x", COMMENTS, (), _render, user_can_disable=False),

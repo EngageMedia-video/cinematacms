@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NotificationPreferencesForm } from './NotificationPreferencesForm';
 
-// The preferences API's answer for a user who turned mentions and subtitle notices off and likes by email on.
+// The preferences API's answer for a user who turned mentions and subtitle notices off, likes by email on, and
+// gets replies by email only.
 const PAGE = {
 	delivery_channels: [
 		{ key: 'in_app', label: 'App' },
@@ -18,7 +19,7 @@ const PAGE = {
 					user_can_disable: true,
 					channels: ['in_app', 'email'],
 				},
-				{ key: 'reply', label: 'Reply to your comment', user_can_disable: true, channels: ['in_app', 'email'] },
+				{ key: 'reply', label: 'Reply to your comment', user_can_disable: true, channels: ['email'] },
 				{ key: 'mention', label: 'You were mentioned in a comment', user_can_disable: true, channels: [] },
 			],
 		},
@@ -143,7 +144,7 @@ const meta = {
 		docs: {
 			description: {
 				component:
-					'The notification settings panel. It draws every type the preferences API returns, grouped by category, with one checkbox per delivery channel. Unticking App turns the type off.',
+					'The notification settings panel. It draws every type the preferences API returns, grouped by category, with one checkbox per delivery channel. Each channel turns on and off on its own, and a type with every channel unticked is off.',
 			},
 		},
 	},
