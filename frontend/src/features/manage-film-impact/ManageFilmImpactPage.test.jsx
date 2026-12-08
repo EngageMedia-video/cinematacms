@@ -399,6 +399,79 @@ describe('ManageFilmImpactPage', () => {
 		).toBeInTheDocument();
 	});
 
+	describe('a view chosen while a status change from a row is on its way', () => {
+		const VIENTIANE = 'Screened at a youth climate forum in Vientiane';
+		const ARTICLE = entry({
+			uid: 'b3f1c2d4-0000-4000-8000-000000000010',
+			title: 'Reviewed in a regional newsletter',
+			category: 'article',
+			category_label: 'Article or Review',
+		});
+
+		it('keeps the counts of the new view', async () => {
+			const user = userEvent.setup();
+			const held = heldPatch();
+			serve({
+				patch: held.patch,
+				list: (url) =>
+					url.searchParams.get('category') === 'article'
+						? page([ARTICLE], { waiting_approval: 1, approved: 2, rejected: 0, all: 3 })
+						: page([entry(), SEMINAR], { waiting_approval: 2, approved: 4, rejected: 1, all: 7 }),
+			});
+			renderPage();
+			await screen.findByRole('table', { name: 'Impact entries' });
+
+			await setStatusFromRow(user, 'Approve', VIENTIANE);
+			await user.selectOptions(screen.getByRole('combobox', { name: 'Category' }), 'article');
+			await screen.findByRole('button', { name: ARTICLE.title });
+			held.finish();
+
+			await screen.findByText(`Approved “${VIENTIANE}”`);
+			expect(tabCounts()).toEqual(['Waiting for approval1', 'Approved2', 'Rejected0', 'All3']);
+		});
+
+		it('loads the new view when the save lands before its first answer', async () => {
+			const user = userEvent.setup();
+			const held = heldPatch();
+			let articleLists = 0;
+			serve({
+				patch: held.patch,
+				list: (url) => {
+					if (url.searchParams.get('category') !== 'article') return page([entry(), SEMINAR]);
+					articleLists += 1;
+					// The first answer is still on its way when the approval lands, and is dropped.
+					return articleLists === 1 ? new Promise(() => {}) : page([ARTICLE]);
+				},
+			});
+			renderPage();
+			await screen.findByRole('table', { name: 'Impact entries' });
+
+			await setStatusFromRow(user, 'Approve', VIENTIANE);
+			await user.selectOptions(screen.getByRole('combobox', { name: 'Category' }), 'article');
+			await waitFor(() => expect(articleLists).toBe(1));
+			held.finish();
+
+			expect(await screen.findByRole('button', { name: ARTICLE.title })).toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: VIENTIANE })).toBeNull();
+		});
+	});
+
+	it('turns off approve and reject while the rows of the previous tab stay on screen', async () => {
+		const user = userEvent.setup();
+		const title = 'Screened at a youth climate forum in Vientiane';
+		serve({
+			list: (url) => (url.searchParams.get('status') === 'approved' ? new Promise(() => {}) : page([entry()])),
+		});
+		renderPage();
+		await screen.findByRole('table', { name: 'Impact entries' });
+		expect(screen.getByRole('button', { name: `Approve ${title}` })).toBeEnabled();
+
+		await user.click(screen.getByRole('tab', { name: /Approved/ }));
+
+		await waitFor(() => expect(screen.getByRole('button', { name: `Approve ${title}` })).toBeDisabled());
+		expect(screen.getByRole('button', { name: `Reject ${title}` })).toBeDisabled();
+	});
+
 	it('offers approve and reject only on entries that wait for approval', async () => {
 		serve({ list: () => page([entry({ status: 'approved', status_label: 'Approved' })]) });
 		renderPage();
@@ -659,6 +732,29 @@ describe('ManageFilmImpactPage', () => {
 			expect(screen.getByRole('dialog', { name: 'Review entry' })).toBeInTheDocument();
 		});
 
+		it('shows what the server saved when it stores a value differently', async () => {
+			const user = userEvent.setup();
+			// The server drops markup from text fields.
+			serve({
+				patch: (current, body) => [
+					200,
+					{ ...current, ...body, title: body.title.replace(/<[^>]+>/g, ''), ...SAVED_BY_MANAGER },
+				],
+			});
+			renderPage();
+			const drawer = await openReview(user);
+			await user.type(within(drawer).getByRole('textbox', { name: 'Event or Festival Name' }), ' <b>live</b>');
+
+			await submitWith(user, drawer, 'SAVE CHANGES');
+
+			expect(await within(drawer).findByText('Changes saved.')).toBeInTheDocument();
+			expect(within(drawer).getByRole('textbox', { name: 'Event or Festival Name' })).toHaveValue(
+				`${VIENTIANE} live`
+			);
+			await user.keyboard('{Escape}');
+			expect(screen.queryByRole('dialog', { name: 'Discard your changes?' })).toBeNull();
+		});
+
 		it('shows a server error next to its field', async () => {
 			const user = userEvent.setup();
 			serve({ patch: () => [400, { organiser: ['Name the group that organised it.'] }] });
@@ -668,10 +764,11 @@ describe('ManageFilmImpactPage', () => {
 			await submitWith(user, drawer, 'SAVE CHANGES');
 
 			expect(await within(drawer).findByText('Name the group that organised it.')).toBeInTheDocument();
-			expect(within(drawer).getByRole('textbox', { name: 'Who organised it?' })).toHaveAttribute(
-				'aria-invalid',
-				'true'
-			);
+			const organiser = within(drawer).getByRole('textbox', { name: 'Who organised it?' });
+			expect(organiser).toHaveAttribute('aria-invalid', 'true');
+			// Focus stays on the field the form marked, once the save has settled.
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(organiser).toHaveFocus();
 		});
 
 		it('approves from the drawer and saves the edits with it', async () => {
@@ -767,6 +864,49 @@ describe('ManageFilmImpactPage', () => {
 			expect(within(drawer).getByText('This field is required.')).toBeInTheDocument();
 			expect(screen.queryByRole('dialog', { name: /\?$/ })).toBeNull();
 			expect(requests.some((request) => request.method === 'PATCH')).toBe(false);
+		});
+
+		it('edits a screening added before the impact form with the fields it has', async () => {
+			const user = userEvent.setup();
+			const OLD_SCREENING = entry({ year: null, event_date: '2025-03-01', city: '', country: '', organiser: '' });
+			const requests = serve({ list: () => page([OLD_SCREENING]) });
+			renderPage();
+			const drawer = await openReview(user);
+
+			expect(
+				within(drawer).getByText(
+					'This entry was added before the current form, so it keeps the fields it was added with.'
+				)
+			).toBeInTheDocument();
+			await user.type(within(drawer).getByRole('textbox', { name: 'Title' }), ' (2025)');
+			await submitWith(user, drawer, 'SAVE CHANGES');
+
+			expect(await within(drawer).findByText('Changes saved.')).toBeInTheDocument();
+			expect(requests.at(-1).body).toEqual({
+				title: `${VIENTIANE} (2025)`,
+				event_date: '2025-03-01',
+				url: 'https://example.org/forum',
+				details: 'Shown to about forty students.',
+			});
+		});
+
+		it('saves an older entry that has a year and no event date without asking for a date', async () => {
+			const user = userEvent.setup();
+			const DATELESS = { ...SEMINAR, event_date: null, year: 2026 };
+			const requests = serve({ list: () => page([entry(), DATELESS]) });
+			renderPage();
+			const drawer = await openReview(user, 'Assigned in an environmental journalism seminar');
+			await user.type(within(drawer).getByRole('textbox', { name: 'Title' }), ' (2026)');
+
+			await submitWith(user, drawer, 'SAVE CHANGES');
+
+			expect(await within(drawer).findByText('Changes saved.')).toBeInTheDocument();
+			expect(requests.at(-1).body).toEqual({
+				title: 'Assigned in an environmental journalism seminar (2026)',
+				event_date: null,
+				url: '',
+				details: 'Shown to about forty students.',
+			});
 		});
 
 		it('deletes an entry after asking, then reloads the page so it refills and the counts match', async () => {
@@ -942,7 +1082,7 @@ describe('ManageFilmImpactPage', () => {
 			expect(await within(drawer).findByText('Changes saved.')).toBeInTheDocument();
 		});
 
-		it('keeps an edit typed while a save is on its way, and still asks before dropping it', async () => {
+		it('keeps an edit typed while a save is on its way, with focus in it, and still asks before dropping it', async () => {
 			const user = userEvent.setup();
 			const held = heldPatch();
 			serve({ patch: held.patch });
@@ -959,6 +1099,8 @@ describe('ManageFilmImpactPage', () => {
 			expect(await within(drawer).findByText('Changes saved.')).toBeInTheDocument();
 			expect(title).toHaveValue(`${VIENTIANE} and a river walk`);
 			expect(details).toHaveValue('Shown to about forty students. Then tea.');
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(details).toHaveFocus();
 			await user.keyboard('{Escape}');
 			expect(screen.getByRole('dialog', { name: 'Discard your changes?' })).toBeInTheDocument();
 		});
@@ -998,6 +1140,55 @@ describe('ManageFilmImpactPage', () => {
 			expect(window.location.pathname).toBe('/manage/film-impact');
 		});
 
+		it('keeps the drawer and its draft when a list reload drops the entry', async () => {
+			const user = userEvent.setup();
+			let answerSearch;
+			const requests = serve({
+				list: (url) =>
+					url.searchParams.get('search')
+						? new Promise((resolve) => {
+								answerSearch = () => resolve(page([SEMINAR]));
+							})
+						: page([entry(), SEMINAR]),
+				detail: (uid) => (uid === entry().uid ? [200, entry()] : [404, { detail: 'Not found.' }]),
+			});
+			renderPage();
+			await screen.findByRole('table', { name: 'Impact entries' });
+			await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'seminar');
+			const drawer = await openReview(user);
+			const title = within(drawer).getByRole('textbox', { name: 'Event or Festival Name' });
+			await user.type(title, ' and a river walk');
+
+			await waitFor(() => expect(answerSearch).toBeTypeOf('function'));
+			answerSearch();
+			await waitFor(() =>
+				expect(requests.some((request) => request.url.pathname === `${CONFIG.apiUrl}/${entry().uid}`)).toBe(
+					true
+				)
+			);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+
+			const stillOpen = screen.getByRole('dialog', { name: 'Review entry' });
+			expect(within(stillOpen).getByRole('textbox', { name: 'Event or Festival Name' })).toHaveValue(
+				`${VIENTIANE} and a river walk`
+			);
+		});
+
+		it('opens the entry of an old edit link when the list fails to load', async () => {
+			window.history.replaceState(null, '', `/manage/film-impact/${SEMINAR.uid}/edit`);
+			serve({
+				list: () => [500, { detail: 'Server error' }],
+				detail: (uid) => (uid === SEMINAR.uid ? [200, SEMINAR] : [404, { detail: 'Not found.' }]),
+			});
+
+			renderPage({ openUid: SEMINAR.uid });
+
+			const drawer = await screen.findByRole('dialog', { name: 'Review entry' });
+			expect(within(drawer).getByRole('textbox', { name: 'Title' })).toHaveValue(
+				'Assigned in an environmental journalism seminar'
+			);
+		});
+
 		it('offers to try again when an old edit link fails to load for another reason', async () => {
 			const user = userEvent.setup();
 			window.history.replaceState(null, '', `/manage/film-impact/${SEMINAR.uid}/edit`);
@@ -1033,6 +1224,32 @@ describe('ManageFilmImpactPage', () => {
 
 			expect(writeText).toHaveBeenCalledWith('https://example.org/forum');
 			expect(await within(drawer).findByText('Link copied')).toBeInTheDocument();
+		});
+
+		it('does nothing when a copy fails after the drawer has closed', async () => {
+			const user = userEvent.setup();
+			serve();
+			renderPage();
+			const drawer = await openReview(user);
+			let failCopy;
+			vi.spyOn(navigator.clipboard, 'writeText').mockReturnValue(
+				new Promise((_resolve, reject) => {
+					failCopy = () => reject(new Error('Not allowed'));
+				})
+			);
+			const failures = [];
+			const onRejection = (reason) => failures.push(reason);
+			process.on('unhandledRejection', onRejection);
+
+			await user.click(within(drawer).getByRole('button', { name: 'Copy link' }));
+			await user.click(within(drawer).getByRole('button', { name: 'Close review panel' }));
+			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+			failCopy();
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			process.off('unhandledRejection', onRejection);
+
+			expect(failures).toEqual([]);
+			expect(window.getSelection().toString()).toBe('');
 		});
 	});
 });

@@ -12,13 +12,15 @@ function valuesOf(entry) {
 }
 
 /**
- * The fields of an entry in a category the impact form no longer offers (featured,
- * saves, academic, curated). Like the impact form, it checks the fields on submit and
- * hands the page a payload and an intent.
+ * The fields of an entry the impact form can't edit: one in a category the form no longer
+ * offers (featured, saves, academic, curated), or one added before the form, with an event
+ * date and none of the newer fields. Like the impact form, it checks the fields on submit
+ * and hands the page a payload and an intent. An entry with a year can go without an exact
+ * day; one without a year needs it, as the API does.
  */
 export function LegacyEntryForm({
 	entry,
-	categoryLabel,
+	note,
 	limits,
 	actions,
 	onSubmit,
@@ -33,6 +35,7 @@ export function LegacyEntryForm({
 	const formRef = useRef(null);
 	const serverFieldError = submitError?.field && FIELDS.includes(submitError.field) ? submitError : null;
 	const formError = submitError && !serverFieldError ? submitError.message : '';
+	const dateRequired = entry.year == null;
 
 	function errorFor(field) {
 		return errors[field] || (serverFieldError?.field === field ? serverFieldError.message : '');
@@ -56,7 +59,7 @@ export function LegacyEntryForm({
 		const url = normalizeImpactLink(values.url);
 		const nextErrors = {};
 		if (!title) nextErrors.title = REQUIRED_MESSAGE;
-		if (!values.event_date) nextErrors.event_date = REQUIRED_MESSAGE;
+		if (dateRequired && !values.event_date) nextErrors.event_date = REQUIRED_MESSAGE;
 		if (url === null) nextErrors.url = INVALID_LINK_MESSAGE;
 		setErrors(nextErrors);
 		const firstInvalid = FIELDS.find((field) => nextErrors[field]);
@@ -64,14 +67,12 @@ export function LegacyEntryForm({
 			formRef.current?.querySelector(`[name="${firstInvalid}"]`)?.focus();
 			return;
 		}
-		onSubmit({ title, event_date: values.event_date, url, details: values.details.trim() }, intent);
+		onSubmit({ title, event_date: values.event_date || null, url, details: values.details.trim() }, intent);
 	}
 
 	return (
 		<form ref={formRef} noValidate onSubmit={(event) => submit(event)} className="flex flex-col gap-6">
-			<p className="body-body-14-regular m-0 text-text-muted">
-				{categoryLabel} is no longer offered for new entries, so the category can’t be changed.
-			</p>
+			<p className="body-body-14-regular m-0 text-text-muted">{note}</p>
 			<div className="flex flex-col gap-4">
 				<TextField
 					className="impact-add-field w-full"
@@ -89,7 +90,7 @@ export function LegacyEntryForm({
 					label="Event date"
 					name="event_date"
 					type="date"
-					required
+					required={dateRequired}
 					value={values.event_date}
 					onChange={change('event_date')}
 					helperText={errorFor('event_date')}

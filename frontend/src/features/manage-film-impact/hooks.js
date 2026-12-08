@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { deleteEntry, fetchEntries, fetchEntry, updateEntry } from './api';
 import { filtersToApiParams } from './filters';
 
@@ -18,12 +19,20 @@ export function useEntries(apiUrl, filters) {
 	});
 }
 
-/** One entry, for an old edit link to an entry that is not on the list's current page. */
-export function useEntry(apiUrl, uid, { enabled }) {
+/**
+ * One entry, for an old edit link to an entry that is not on the list's current page. While
+ * the entry is listed, its row is kept as the entry's data, so if a list reload drops the
+ * row, the drawer and the draft in it stay while the entry's own request runs.
+ */
+export function useEntry(apiUrl, uid, listedEntry, { enabled }) {
+	const queryClient = useQueryClient();
+	useEffect(() => {
+		if (listedEntry) queryClient.setQueryData(entryKey(listedEntry.uid), listedEntry);
+	}, [queryClient, listedEntry]);
 	return useQuery({
 		queryKey: entryKey(uid),
 		queryFn: ({ signal }) => fetchEntry(apiUrl, uid, signal),
-		enabled: Boolean(uid) && enabled,
+		enabled: Boolean(uid) && !listedEntry && enabled,
 	});
 }
 
@@ -38,17 +47,29 @@ function moveCount(counts, from, to) {
  * status changed stays in view until the tab, filters or page change. An edit to
  * another field while a search, category or date filter is on can move the entry
  * in or out of those filters, so then the list reloads for counts that match.
+ * The list updated is the one in view when the save started, even if the manager has
+ * changed the view since.
  */
 export function useSaveEntry(apiUrl, filters) {
 	const queryClient = useQueryClient();
-	const listKey = listKeyFor(filters);
-	const filtered = Boolean(filters.search || filters.category || filters.from || filters.to);
+	const view = {
+		listKey: listKeyFor(filters),
+		filtered: Boolean(filters.search || filters.category || filters.from || filters.to),
+	};
 	return useMutation({
 		mutationFn: ({ entry, changes }) => updateEntry(apiUrl, entry.uid, changes),
-		onSuccess: async (saved, { entry, changes }) => {
+		// The callbacks below run with the latest render's filters, so the view is kept here.
+		onMutate: () => view,
+		onSuccess: async (saved, { entry, changes }, { listKey, filtered }) => {
 			// A list reload that started before the save would answer with the old row.
 			await queryClient.cancelQueries({ queryKey: LIST_KEY });
-			queryClient.invalidateQueries({ queryKey: LIST_KEY, refetchType: 'none' });
+			queryClient.invalidateQueries({ queryKey: listKey, exact: true, refetchType: 'none' });
+			// Any other list loads again if it is on screen, such as one the manager moved to
+			// while the save was on its way, whose request was just dropped.
+			queryClient.invalidateQueries({
+				queryKey: LIST_KEY,
+				predicate: (query) => query.queryKey[2] !== listKey[2],
+			});
 			queryClient.setQueryData(entryKey(saved.uid), saved);
 			queryClient.setQueryData(listKey, (data) =>
 				data

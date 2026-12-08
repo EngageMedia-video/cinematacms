@@ -79,13 +79,16 @@ function FilmImpactManager({ config }) {
 	const [openUid, setOpenUid] = useState(config.openUid);
 	const results = entries.data?.results ?? [];
 	const listedEntry = results.find((row) => row.uid === openUid);
-	const linkedEntry = useEntry(config.apiUrl, openUid, { enabled: entries.isSuccess && !listedEntry });
+	// The entry's own request waits for the list, which usually holds it, but not for a list that failed.
+	const linkedEntry = useEntry(config.apiUrl, openUid, listedEntry, { enabled: !entries.isPending });
 	const openEntry = listedEntry ?? linkedEntry.data ?? null;
 	// Only a 404 means the entry is gone; any other failure can be tried again.
 	const linkError = openUid && linkedEntry.isError ? linkedEntry.error : null;
 	const missingEntry = linkError?.status === 404;
 	const entryLoadFailed = Boolean(linkError) && !missingEntry;
 	const counts = entries.data?.counts ?? {};
+	// The previous view's rows stay on screen while the next one loads; they can't change status then.
+	const rowActionsOff = saveEntry.isPending || entries.isPlaceholderData;
 	const total = entries.data?.count ?? 0;
 	const categoryLabels = Object.fromEntries(config.categories.map((category) => [category.value, category.label]));
 	const statusLabels = Object.fromEntries(config.statuses.map((status) => [status.value, status.label]));
@@ -188,14 +191,14 @@ function FilmImpactManager({ config }) {
 								label={`Approve ${row.title}`}
 								icon="check"
 								toneClassName={APPROVE_FILL}
-								disabled={saveEntry.isPending}
+								disabled={rowActionsOff}
 								onClick={() => setRowQuestion({ row, status: 'approved' })}
 							/>
 							<RowStatusButton
 								label={`Reject ${row.title}`}
 								icon="close"
 								toneClassName={DANGER_FILL}
-								disabled={saveEntry.isPending}
+								disabled={rowActionsOff}
 								onClick={() => setRowQuestion({ row, status: 'rejected' })}
 							/>
 						</>

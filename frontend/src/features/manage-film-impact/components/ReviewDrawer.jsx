@@ -112,6 +112,8 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 	const [question, setQuestion] = useState(null);
 	const [dirty, setDirty] = useState(false);
 	const [copyStatus, setCopyStatus] = useState('');
+	// What the form starts from; a new version starts it again from what the server stored.
+	const [formBase, setFormBase] = useState({ entry, version: 0 });
 	const edits = useRef(0);
 	const returnFocus = useRef(null);
 	const headingRef = useRef(null);
@@ -124,8 +126,14 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 		config.categories.find((category) => category.value === entry.category)?.label ?? entry.category_label;
 	const actions = ACTIONS_BY_STATUS[entry.status] ?? ACTIONS_BY_STATUS.waiting_approval;
 	const linkHref = safeLink(entry.url);
-	// The impact form edits the categories it offers; older categories keep their own fields.
-	const usesImpactForm = Boolean(IMPACT_FORM_FIELDS[entry.category]);
+	// The impact form edits the categories it offers. An older category keeps its own fields,
+	// and so does an entry added before the form: it has no year, and none of the fields the
+	// form requires, so a title fix doesn't make the manager invent them.
+	const categoryOffered = Boolean(IMPACT_FORM_FIELDS[entry.category]);
+	const usesImpactForm = categoryOffered && entry.year != null;
+	const legacyNote = categoryOffered
+		? 'This entry was added before the current form, so it keeps the fields it was added with.'
+		: `${categoryLabel} is no longer offered for new entries, so the category can’t be changed.`;
 
 	function noteEdit() {
 		edits.current += 1;
@@ -139,7 +147,12 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 	}
 
 	// Focus goes back to the control that asked, or to the heading when that control is gone.
+	// Focus already on a control in the drawer stays there: a field the manager went back to
+	// while the save was on its way, or one the form marked invalid.
 	function restoreFocus() {
+		const drawer = headingRef.current?.closest('[role="dialog"]');
+		const active = document.activeElement;
+		if (drawer && active !== drawer && drawer.contains(active)) return;
 		const target = returnFocus.current;
 		(target?.isConnected && !target.disabled ? target : headingRef.current)?.focus();
 	}
@@ -176,9 +189,16 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 		setSubmitError(null);
 		setNotice(null);
 		try {
-			await onSave(entry, status ? { ...payload, status } : payload);
-			// An edit typed while the save was on its way stays unsaved.
-			if (edits.current === editsAtSubmit) setDirty(false);
+			const saved = await onSave(entry, status ? { ...payload, status } : payload);
+			// An edit typed while the save was on its way stays unsaved, and stays on screen.
+			if (edits.current === editsAtSubmit) {
+				setDirty(false);
+				// The server can store a value differently, such as a title without markup, and
+				// the form then shows what it stored.
+				if (Object.keys(payload).some((field) => String(saved[field] ?? '') !== String(payload[field] ?? ''))) {
+					setFormBase(({ version }) => ({ entry: saved, version: version + 1 }));
+				}
+			}
 			setNotice(savedNotice);
 		} catch (error) {
 			const fieldError = toSubmitError(error.fieldErrors);
@@ -208,10 +228,13 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 		copyTimer.current = window.setTimeout(() => setCopyStatus(''), COPY_FEEDBACK_MS);
 	}
 
+	// A copy that settles after the drawer has closed does nothing.
 	function copyLink() {
+		const link = linkRef.current;
 		const selectLink = () => {
+			if (!link.isConnected) return;
 			const range = document.createRange();
-			range.selectNodeContents(linkRef.current);
+			range.selectNodeContents(link);
 			window.getSelection()?.removeAllRanges();
 			window.getSelection()?.addRange(range);
 			showCopyStatus('Couldn’t copy. The link is selected, so press Ctrl+C or ⌘C.');
@@ -220,7 +243,9 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 			selectLink();
 			return;
 		}
-		navigator.clipboard.writeText(linkHref).then(() => showCopyStatus('Link copied'), selectLink);
+		navigator.clipboard.writeText(linkHref).then(() => {
+			if (link.isConnected) showCopyStatus('Link copied');
+		}, selectLink);
 	}
 
 	const formProps = {
@@ -322,11 +347,12 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 
 			<div className="px-[26px] py-6 max-sm:px-5">
 				{usesImpactForm ? (
-					<ImpactForm intro={false} impact={entry} {...formProps} />
+					<ImpactForm key={formBase.version} intro={false} impact={formBase.entry} {...formProps} />
 				) : (
 					<LegacyEntryForm
-						entry={entry}
-						categoryLabel={categoryLabel}
+						key={formBase.version}
+						entry={formBase.entry}
+						note={legacyNote}
 						limits={config.limits}
 						{...formProps}
 					/>
