@@ -75,7 +75,7 @@ _OWNED_ROUTE_RULES = (
         url_name="notification-unread-count",
     ),
     _rule(
-        "api/v1/notifications/preferences/",
+        "api/v2/notifications/preferences/",
         "notifications_api",
         "notifications_preferences",
         url_name="notification-preferences",

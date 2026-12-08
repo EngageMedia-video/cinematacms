@@ -1408,7 +1408,7 @@
       },
       {
         "id": "notifications.preferences.read",
-        "route": "/api/v1/notifications/preferences/",
+        "route": "/api/v2/notifications/preferences/",
         "methods": [
           "GET"
         ],
@@ -1417,7 +1417,7 @@
       },
       {
         "id": "notifications.preferences.update",
-        "route": "/api/v1/notifications/preferences/",
+        "route": "/api/v2/notifications/preferences/",
         "methods": [
           "PATCH"
         ],

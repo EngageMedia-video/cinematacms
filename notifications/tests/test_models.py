@@ -207,11 +207,11 @@ class NotificationPreferenceModelTest(TestCase):
             ("media_uploaded", {}, ("in_app", "email")),
             ("like", {"like": ["in_app", "email"]}, ("in_app", "email")),
             ("comment", {"comment": []}, ()),
-            ("comment", {"comment": ["email"]}, ("in_app", "email")),
+            ("comment", {"comment": ["email"]}, ("email",)),
             ("comment", {"comment": ["push", "in_app"]}, ("in_app",)),
             ("comment", {"like": []}, ("in_app", "email")),
-            ("media_uploaded", {"media_uploaded": []}, ("in_app",)),
-            ("role_upgraded", {"role_upgraded": []}, ("in_app",)),
+            ("media_uploaded", {"media_uploaded": []}, ("in_app", "email")),
+            ("role_upgraded", {"role_upgraded": ["in_app"]}, ("in_app", "email")),
             ("media_reported", {"media_reported": ["in_app", "email"]}, ("in_app", "email")),
         ]
         for notification_type, stored, expected in cases:

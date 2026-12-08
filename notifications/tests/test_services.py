@@ -105,14 +105,14 @@ class NotifyRulesTest(TestCase):
         self.assertFalse(Notification.objects.exists())
         send_email.assert_not_called()
 
-    def test_email_is_delivered_only_when_the_recipient_chose_it(self, send_email):
+    def test_each_delivery_channel_is_delivered_only_when_the_recipient_chose_it(self, send_email):
         cases = [
-            ("default without email", None, False),
-            ("in-app only", [IN_APP], False),
-            ("in-app and email", [IN_APP, EMAIL], True),
-            ("email alone still keeps the in-app record", [EMAIL], True),
+            ("default without email", None, True, False),
+            ("in-app only", [IN_APP], True, False),
+            ("in-app and email", [IN_APP, EMAIL], True, True),
+            ("email only", [EMAIL], False, True),
         ]
-        for index, (name, stored, emailed) in enumerate(cases):
+        for index, (name, stored, in_app, emailed) in enumerate(cases):
             with self.subTest(name):
                 send_email.reset_mock()
                 Notification.objects.all().delete()
@@ -122,27 +122,32 @@ class NotifyRulesTest(TestCase):
                     "like", self.owner, actor=self.actor, target=self.media, source_key=f"media_action:{index}"
                 )
                 self.assertEqual(result.outcome, Outcome.CREATED)
+                self.assertEqual(result.notification.in_app, in_app)
                 self.assertEqual(send_email.called, emailed)
                 if emailed:
                     notification, rendered = send_email.call_args.args
                     self.assertEqual(notification, result.notification)
                     self.assertEqual(rendered.message, "actor liked 'Harvest'")
 
-    def test_a_type_that_cannot_be_disabled_keeps_its_in_app_notification(self, send_email):
-        """The stored preference says off; the staff notice still arrives, without the email."""
-        _prefer(self.owner, media_uploaded=[])
+    def test_a_type_that_cannot_be_disabled_ignores_the_stored_preference(self, send_email):
+        """Staff and account notices go out in-app and by email whatever the user stored."""
+        cases = [
+            ("turned off", []),
+            ("email turned off", [IN_APP]),
+            ("left on", [IN_APP, EMAIL]),
+        ]
+        for index, (name, stored) in enumerate(cases):
+            with self.subTest(name):
+                send_email.reset_mock()
+                Notification.objects.all().delete()  # so the throttle does not hold back the next case
+                _prefer(self.owner, media_uploaded=stored)
 
-        result = notify("media_uploaded", self.owner, actor=self.actor, target=self.media, source_key="media:1")
+                result = notify(
+                    "media_uploaded", self.owner, actor=self.actor, target=self.media, source_key=f"media:{index}"
+                )
 
-        self.assertEqual(result.outcome, Outcome.CREATED)
-        send_email.assert_not_called()
-
-    def test_email_stays_the_users_choice_for_a_type_that_cannot_be_disabled(self, send_email):
-        _prefer(self.owner, media_uploaded=[IN_APP, EMAIL])
-
-        notify("media_uploaded", self.owner, actor=self.actor, target=self.media, source_key="media:1")
-
-        send_email.assert_called_once()
+                self.assertEqual(result.outcome, Outcome.CREATED)
+                send_email.assert_called_once()
 
     def test_notification_on_comments_off_turns_comment_notifications_off(self, send_email):
         """The account form's switch is the starting preference for users who never saved one."""
@@ -234,12 +239,10 @@ class NotifyManyTest(TestCase):
 
         created = notify_many("media_uploaded", recipients, actor=self.actor, target=self.media, source_key="media:1")
 
-        # staff1 turned it off, but the type cannot be disabled; staff2 chose in-app only; the Actor is skipped;
-        # staff0 appears once.
+        # staff1 turned it off and staff2 turned its email off, but the type cannot be changed, so every Staff
+        # member gets both; the Actor is skipped; staff0 appears once.
         self.assertCountEqual([n.recipient for n in created], self.staff)
-        self.assertCountEqual(
-            [call.args[0].recipient for call in send_email.call_args_list], [self.staff[0], self.staff[3]]
-        )
+        self.assertCountEqual([call.args[0].recipient for call in send_email.call_args_list], self.staff)
         self.assertEqual(
             {n.message for n in created},
             {"uploader uploaded 'Delta'"},
@@ -310,6 +313,28 @@ class EmailChannelTest(TestCase):
 
         self.assertIsNotNone(notification)
         enqueue.assert_not_called()
+
+    def test_email_only_for_a_recipient_without_an_address_produces_nothing(self):
+        """No email can go out, so a row nobody would see is not stored either."""
+        self.owner.email = ""
+        self.owner.save(update_fields=["email"])
+        _prefer(self.owner, like=[EMAIL])
+
+        with patch("email_delivery.service.enqueue") as enqueue:
+            result = notify("like", self.owner, actor=self.actor, target=self.media, source_key="media_action:1")
+
+        self.assertEqual(result.outcome, Outcome.OFF)
+        self.assertFalse(Notification.objects.exists())
+        enqueue.assert_not_called()
+
+    def test_an_email_only_notification_is_emailed_and_kept_out_of_the_in_app_list(self):
+        _prefer(self.owner, like=[EMAIL])
+
+        notification, enqueue = self._like()
+
+        enqueue.assert_called_once()
+        self.assertFalse(notification.in_app)
+        self.assertEqual(enqueue.call_args.args[0].preference, {"kind": "notification", "id": notification.id})
 
     def test_an_invalid_address_keeps_the_in_app_notification(self):
         self.owner.email = "not-an-address"

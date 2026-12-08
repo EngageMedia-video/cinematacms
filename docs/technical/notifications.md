@@ -5,8 +5,8 @@ A Notification is a message to one Recipient about one Domain event. The
 [Domain event](domain-events.md): domain code emits the event inside its
 transaction, apart from the upload and signup exceptions below, and the
 notification handler turns it into notification types and Recipients after the commit. Issue
-#1019 holds the design, #1148 the registry and #1149 the types that replaced
-the legacy emails. Terms follow [`GLOSSARY.md`](../../GLOSSARY.md).
+#1019 holds the design, #1148 the registry, #1149 the types that replaced
+the legacy emails and #1150 the settings page. Terms follow [`GLOSSARY.md`](../../GLOSSARY.md).
 
 ```mermaid
 flowchart LR
@@ -28,10 +28,10 @@ the handler, instead of during the request.
 |---|---|
 | `key` | Stable value stored in `Notification.notification_type`, at most 20 characters. Never rename it. |
 | `label` | Name shown on the settings page. |
-| `category` | Settings page group, such as `comments` or `staff`. |
+| `category` | Settings page group, such as `comments` or `staff`. It must be defined with `define_category()`. |
 | `default_channels` | Delivery channels for a user who has not chosen: `(IN_APP,)` or `(IN_APP, EMAIL)`. |
 | `render` | `render(*, recipient, actor, target, context)` returns a `Rendered` with the in-app message, `action_url`, `metadata`, email subject and email body. |
-| `user_can_disable` | `False` keeps the in-app notification whatever the user chose. Email stays the user's choice. |
+| `user_can_disable` | `False` sends every default channel whatever the user chose, so the user cannot change the type. |
 | `throttle_window` | Defaults to 5 minutes. `None` turns the throttle off. |
 | `is_confirmation` | A Confirmation is the one notification an Actor gets about their own change. |
 
@@ -127,41 +127,25 @@ harmless. Rows created before #1148 have no `source_key`.
 `Notification` row is the in-app notification. The email channel hands the
 rendered email to the `email_delivery` outbox in the handler's transaction, and
 `deliver_email` skips the send with `preference_changed` when the Recipient
-turned email off before it went out. A recipient without an email address, or
-with one the outbox rejects, still gets the in-app notification. Push is a
-follow-up (#1151).
+turned email off before it went out. Push is a follow-up (#1151).
+
+Each channel is delivered on its own. A Recipient who chose email only still
+gets a row, with `in_app` set to false: it backs the duplicate check, the
+throttle and the email's send-time check, and the in-app list, the unread count
+and both mark-read endpoints leave it out. A Recipient without an email address
+gets no email; when email was their only channel, `notify()` stores nothing and
+reports the type as off. An address the outbox rejects is found only when the
+email is built, so an email-only notification to it reaches no channel.
 
 ## Preferences
 
 `NotificationPreference.channels_by_type` stores only the user's overrides, for
 example `{"comment": ["in_app", "email"], "like": []}`. An empty list means off.
-A missing type follows its `default_channels`. Email without in-app is stored
-as in-app plus email. A user who has never saved a preference and turned off
-"Notify me about comments on my content" on the account form starts with
-`{"comment": []}`.
-
-The v1 API at `/api/v1/notifications/preferences/` keeps its shape until the
-settings page moves to the registry in #1150. It maps each field onto
-`channels_by_type`. The types #1149 added have no v1 field, so no page can turn
-them off until the settings page from #1150 lists every type in the registry.
-Release #1149 together with #1150, so recipients can turn off the notices
-that allow it, such as `user_registered`, from the day they start:
-
-| v1 field | Type |
-|---|---|
-| `on_comment` | `comment` |
-| `on_reply` | `reply` |
-| `on_like` | `like` |
-| `on_follow` | `follow` |
-| `on_mention` | `mention` |
-| `on_new_media_from_following` | `new_media` |
-| `on_added_to_playlist` | `added_to_playlist` |
-
-| v1 value | Channels |
-|---|---|
-| `none` | `[]` |
-| `in_app` | `["in_app"]` |
-| `email` | `["in_app", "email"]` |
+A missing type follows its `default_channels`. Each Delivery channel is chosen
+on its own, so `["email"]` means email only. A stored choice for a type that
+cannot be disabled is ignored. A user who has never saved a
+preference and turned off "Notify me about comments on my content" on the
+account form starts with `{"comment": []}`.
 
 Migration `notifications.0003` copies every stored per-type column that differs
 from its default into `channels_by_type`. It also drops the `filter_topics` and
@@ -179,6 +163,69 @@ those stale values. A later release drops the columns, the trigger and its
 function. The reverse of `0003` restores
 the columns from `channels_by_type`.
 
+Before migration `notifications.0005`, a stored list with email but no in-app
+also delivered in-app. `0005` writes in-app into each such list, so every user
+keeps what they got. It also adds `Notification.in_app` with a database
+default, so the previous release can keep inserting rows. After a rollback of
+the code, the previous release shows email-only notifications in the in-app
+list and reads a stored `["email"]` as in-app plus email.
+
+## Settings page
+
+`GET /api/v2/notifications/preferences/` returns the settings page for the
+signed-in user, built from the registry. A type added to `catalog.py` appears
+on the page with no frontend change. It replaces the v1 API at
+`/api/v1/notifications/preferences/`, which returned one field per type, such
+as `on_comment`, and was removed in #1150.
+
+```json
+{
+  "delivery_channels": [{"key": "in_app", "label": "App"}, {"key": "email", "label": "Email"}],
+  "categories": [
+    {
+      "key": "comments",
+      "label": "Comments",
+      "types": [
+        {"key": "comment", "label": "New comment on your media", "user_can_disable": true, "channels": ["in_app", "email"]}
+      ]
+    }
+  ]
+}
+```
+
+Categories appear in the order `catalog.py` defines them, and types in the
+order of their `define()` calls.
+
+`PATCH` takes the types to change and returns the page:
+`{"channels_by_type": {"like": [], "comment": ["email"]}}`. Types left out
+keep their choice. The request fails with 400, and saves nothing, when it names
+an unknown type, an unknown or repeated Delivery channel, or any change to a
+type that cannot be disabled.
+
+The page shows one checkbox per Delivery channel, and each turns on and off on
+its own. A type with no channel ticked is off. A type that cannot be disabled
+shows every channel ticked and locked, with "App and Email are always on".
+
+## Behaviour changes in the #1150 follow-up
+
+Copy these into the same release notes:
+
+- App and Email are separate choices. A user can get a notification by email
+  only; it does not appear in their in-app notifications.
+- Unticking every channel of a type turns it off.
+- Choices saved before keep what they delivered.
+
+## Behaviour changes in #1150
+
+Copy these into the same release notes:
+
+- The notification settings page lists every notification type by group, with
+  an App and an Email checkbox for each.
+- Staff upload and report notices, and the role change notice, are always sent
+  in-app and by email. Choices users saved for them earlier no longer count.
+- The v1 preferences API at `/api/v1/notifications/preferences/` is removed.
+  Use `/api/v2/notifications/preferences/`.
+
 ## Behaviour changes in #1149
 
 Copy these into the release notes of the release that ships #1149. That
@@ -189,7 +236,7 @@ notes describe.
   notification settings page, for the notices that used to be email only.
 - Upload, report and signup notices go to managers and editors instead of
   `ADMIN_EMAIL_LIST`. Signup notices can be turned off; upload and report
-  notices always keep their in-app notification.
+  notices cannot.
 - Owners no longer get the "published" notice for their own publish. A
   scheduled publish sends one.
 - Owners now hear when the schedule, reports or Staff change a film's
@@ -209,8 +256,8 @@ notes describe.
    [Domain events](domain-events.md#add-an-event-type) describes, and emit it
    where the change is made.
 2. Add a `NotificationSpec` with its `render` function to
-   `notifications/catalog.py`. Never put data in the message that the
-   Recipient may not see.
+   `notifications/catalog.py`. Its `category` places it on the settings page.
+   Never put data in the message that the Recipient may not see.
 3. Call `notify()` or `notify_many()` from a `@handles` function in
    `notifications/event_handlers.py`, with a `source_key` built from the domain
    fact.

@@ -9,8 +9,9 @@ emits a Domain event instead. Every notification passes the same rules, in this 
 4. The throttle: nothing when the Recipient got this type from this Actor about the same target inside the
    type's window. The target is identified by the notification's ``action_url``.
 
-A notification that passes is stored, which is the in-app notification, and handed to every other Delivery
-channel the Recipient chose.
+A notification that passes is stored and handed to every Delivery channel the Recipient chose. The stored row is
+the in-app notification. When the Recipient chose email only, the row is kept out of the in-app list but still
+backs the duplicate check, the throttle and the email's send-time check.
 """
 
 import enum
@@ -22,7 +23,7 @@ from django.utils import timezone
 from .channels import CHANNELS
 from .models import Notification
 from .preferences import channels_by_user
-from .registry import NotificationSpec, get_spec
+from .registry import EMAIL, IN_APP, NotificationSpec, get_spec
 
 # Recipients handled per round of queries in notify_many(). Fan-out to followers will move batches to tasks.
 NOTIFY_BATCH_SIZE = 500
@@ -79,6 +80,9 @@ def _notify_batch(spec: NotificationSpec, recipients, *, actor, target, source_k
 
     channels = channels_by_user(candidates, spec.key)
     for recipient in candidates:
+        # Email cannot reach a Recipient without an address, so it does not count as a chosen channel.
+        if not recipient.email:
+            channels[recipient.pk] = tuple(channel for channel in channels[recipient.pk] if channel != EMAIL)
         if not channels[recipient.pk]:
             results[recipient.pk] = NotifyResult(Outcome.OFF)
     candidates = [recipient for recipient in candidates if channels[recipient.pk]]
@@ -124,6 +128,7 @@ def _notify_batch(spec: NotificationSpec, recipients, *, actor, target, source_k
                 action_url=rendered[recipient.pk].action_url,
                 metadata=rendered[recipient.pk].metadata,
                 source_key=source_key,
+                in_app=IN_APP in channels[recipient.pk],
             )
             for recipient in candidates
         ],

@@ -1,14 +1,16 @@
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Notification, NotificationType
+from .models import Notification, NotificationPreference, NotificationType
 from .preferences import get_or_create_preferences
 from .serializers import (
+    ChannelsByTypeSerializer,
     NotificationPagination,
-    NotificationPreferenceSerializer,
     NotificationSerializer,
+    preferences_page,
 )
 
 
@@ -16,7 +18,7 @@ class NotificationList(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        queryset = Notification.objects.filter(recipient=request.user).select_related("actor")
+        queryset = Notification.objects.filter(recipient=request.user, in_app=True).select_related("actor")
 
         notification_type = request.query_params.get("type")
         if notification_type:
@@ -46,7 +48,7 @@ class UnreadCount(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        count = Notification.objects.filter(recipient=request.user, is_read=False).count()
+        count = Notification.objects.filter(recipient=request.user, in_app=True, is_read=False).count()
         return Response({"unread_count": count})
 
 
@@ -55,7 +57,7 @@ class MarkAsRead(APIView):
 
     def patch(self, request, notification_id):
         try:
-            notification = Notification.objects.get(id=notification_id, recipient=request.user)
+            notification = Notification.objects.get(id=notification_id, recipient=request.user, in_app=True)
         except Notification.DoesNotExist:
             return Response(status=status.HTTP_404_NOT_FOUND)
 
@@ -73,24 +75,30 @@ class MarkAllAsRead(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def patch(self, request):
-        count = Notification.objects.filter(recipient=request.user, is_read=False).update(
+        count = Notification.objects.filter(recipient=request.user, in_app=True, is_read=False).update(
             is_read=True, read_at=timezone.now()
         )
         return Response({"marked_count": count})
 
 
 class NotificationPreferenceDetail(APIView):
+    """The notification settings page, built from the registry."""
+
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
         prefs = get_or_create_preferences(request.user)
-        serializer = NotificationPreferenceSerializer(prefs)
-        return Response(serializer.data)
+        return Response(preferences_page(prefs))
 
     def patch(self, request):
-        prefs = get_or_create_preferences(request.user)
-        serializer = NotificationPreferenceSerializer(prefs, data=request.data, partial=True)
+        serializer = ChannelsByTypeSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        serializer.save()
-        return Response(serializer.data)
+        get_or_create_preferences(request.user)
+        with transaction.atomic():
+            # Lock the row so two saves of different types cannot overwrite each other's change.
+            prefs = NotificationPreference.objects.select_for_update().get(user=request.user)
+            for notification_type, channels in serializer.validated_data["channels_by_type"].items():
+                prefs.set_channels(notification_type, channels)
+            prefs.save(update_fields=["channels_by_type", "updated_at"])
+        return Response(preferences_page(prefs))
