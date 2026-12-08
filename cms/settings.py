@@ -756,7 +756,10 @@ EMAIL_PORT = env_int("EMAIL_PORT", 587)
 # go to managers and editors through the notifications app instead.
 ADMIN_EMAIL_LIST = env_csv("ADMIN_EMAIL_LIST", ["info@mediacms.io"])
 
+# django-tinymce bundles TinyMCE 7.8.0, which has known XSS advisories. See docs/features/tinymce.md.
+TINYMCE_JS_URL = f"{STATIC_URL}lib/tinymce/8.11.1/tinymce.min.js"
 TINYMCE_DEFAULT_CONFIG = {
+    "license_key": "gpl",
     "theme": "silver",
     "height": 500,
     "resize": "both",
