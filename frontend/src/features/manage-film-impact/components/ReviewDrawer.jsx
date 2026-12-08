@@ -4,7 +4,10 @@ import { ManageDrawer, StatusPill } from '../../manage';
 import { cn } from '../../shared/utils/classNames';
 import { ImpactForm } from '../../video-viewer/components/community-impact/AddImpactDialog';
 import '../../video-viewer/components/community-impact/AddImpactDialog.css';
-import { IMPACT_FORM_FIELDS } from '../../video-viewer/components/community-impact/impactFormFields';
+import {
+	IMPACT_FORM_FIELDS,
+	getVisibleImpactFields,
+} from '../../video-viewer/components/community-impact/impactFormFields';
 import { formatDate } from '../formatDate';
 import { CategoryIcon } from './CategoryEmblem';
 import { LegacyEntryForm } from './LegacyEntryForm';
@@ -88,6 +91,13 @@ function safeLink(text) {
 	}
 }
 
+// The impact form can save an entry only when every field it requires is filled in.
+function hasRequiredFields(entry) {
+	return getVisibleImpactFields(entry.category, entry)
+		.filter((field) => field.required)
+		.every((field) => String(entry[field.name] ?? '').trim() !== '');
+}
+
 function firstMessage(value) {
 	if (Array.isArray(value)) return value.length ? firstMessage(value[0]) : '';
 	if (value && typeof value === 'object') {
@@ -127,12 +137,13 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 	const actions = ACTIONS_BY_STATUS[entry.status] ?? ACTIONS_BY_STATUS.waiting_approval;
 	const linkHref = safeLink(entry.url);
 	// The impact form edits the categories it offers. An older category keeps its own fields,
-	// and so does an entry added before the form: it has no year, and none of the fields the
-	// form requires, so a title fix doesn't make the manager invent them.
+	// and so does an entry missing a field the form requires, such as one added before the
+	// form or given only a year in Django admin, so a title fix doesn't make the manager
+	// invent the rest.
 	const categoryOffered = Boolean(IMPACT_FORM_FIELDS[entry.category]);
-	const usesImpactForm = categoryOffered && entry.year != null;
+	const usesImpactForm = categoryOffered && hasRequiredFields(entry);
 	const legacyNote = categoryOffered
-		? 'This entry was added before the current form, so it keeps the fields it was added with.'
+		? 'This entry is missing details the current form requires, so it keeps the fields it has.'
 		: `${categoryLabel} is no longer offered for new entries, so the category can’t be changed.`;
 
 	function noteEdit() {

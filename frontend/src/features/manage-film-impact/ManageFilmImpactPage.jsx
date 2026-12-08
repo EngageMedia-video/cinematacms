@@ -92,6 +92,8 @@ function FilmImpactManager({ config }) {
 	const counts = entries.data?.counts ?? {};
 	// The previous view's rows stay on screen while the next one loads; they can't change status then.
 	const rowActionsOff = saveEntry.isPending || entries.isPlaceholderData;
+	// Until a row's status change is in, its drawer would open the entry as it was before.
+	const reviewOff = (row) => saveEntry.isPending && saveEntry.variables?.entry.uid === row.uid;
 	const total = entries.data?.count ?? 0;
 	const categoryLabels = Object.fromEntries(config.categories.map((category) => [category.value, category.label]));
 	const statusLabels = Object.fromEntries(config.statuses.map((status) => [status.value, status.label]));
@@ -106,14 +108,15 @@ function FilmImpactManager({ config }) {
 		window.history.replaceState(window.history.state, '', `${config.pageUrl}${filtersToSearch(next)}`);
 	}
 
-	// A page past the end, from an old URL or after deletes, starts again from page 1.
+	// A page past the end, from an old URL or after deletes, starts again from page 1. An old
+	// edit link keeps its path, so a reload still opens its entry; closing the drawer leaves it.
 	const pageGone = entries.isError && entries.error?.status === 404 && filters.page > 1;
 	useEffect(() => {
 		if (!pageGone) return;
 		const next = { ...filters, page: 1 };
 		setFilters(next);
-		window.history.replaceState(window.history.state, '', `${config.pageUrl}${filtersToSearch(next)}`);
-	}, [pageGone, filters, config.pageUrl]);
+		window.history.replaceState(window.history.state, '', `${window.location.pathname}${filtersToSearch(next)}`);
+	}, [pageGone, filters]);
 
 	function openReview(row) {
 		setOpenedRow(row);
@@ -166,8 +169,9 @@ function FilmImpactManager({ config }) {
 			render: (row) => (
 				<button
 					type="button"
+					disabled={reviewOff(row)}
 					onClick={() => openReview(row)}
-					className="body-body-14-bold line-clamp-2 cursor-pointer rounded-[2px] border-0 bg-transparent p-0 text-left text-text-strong hover:underline"
+					className="body-body-14-bold line-clamp-2 rounded-[2px] border-0 bg-transparent p-0 text-left text-text-strong enabled:cursor-pointer enabled:hover:underline"
 				>
 					{row.title}
 				</button>
@@ -216,6 +220,7 @@ function FilmImpactManager({ config }) {
 						variant="secondary"
 						size="sm"
 						icon={<Icon name="eye" size={20} decorative />}
+						disabled={reviewOff(row)}
 						onClick={() => openReview(row)}
 					>
 						REVIEW
