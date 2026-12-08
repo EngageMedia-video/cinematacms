@@ -1,9 +1,10 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { deleteEntry, fetchEntries, fetchEntry, updateEntry } from './api';
 import { filtersToApiParams } from './filters';
 
 export const LIST_KEY = ['film-impact', 'list'];
 const entryKey = (uid) => ['film-impact', 'entry', uid];
+const SAVE_KEY = ['film-impact', 'save'];
 
 export function listKeyFor(filters) {
 	return [...LIST_KEY, filtersToApiParams(filters).toString()];
@@ -49,6 +50,7 @@ export function useSaveEntry(apiUrl, filters) {
 		filtered: Boolean(filters.search || filters.category || filters.from || filters.to),
 	};
 	return useMutation({
+		mutationKey: SAVE_KEY,
 		mutationFn: ({ entry, changes }) => updateEntry(apiUrl, entry.uid, changes),
 		// The callbacks below run with the latest render's filters, so the view is kept here.
 		onMutate: () => view,
@@ -86,6 +88,17 @@ export function useSaveEntry(apiUrl, filters) {
 				queryClient.invalidateQueries({ queryKey: listKey, exact: true });
 			}
 		},
+	});
+}
+
+/**
+ * The uids of the entries whose save is on its way. A mutation's own state follows only its
+ * latest save, so a second save would hide the first one.
+ */
+export function useSavingUids() {
+	return useMutationState({
+		filters: { mutationKey: SAVE_KEY, status: 'pending' },
+		select: (mutation) => mutation.state.variables.entry.uid,
 	});
 }
 

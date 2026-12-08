@@ -23,7 +23,7 @@ import {
 } from './components/reviewActions';
 import { DEFAULT_FILTERS, readFilters, filtersToSearch } from './filters';
 import { formatDate } from './formatDate';
-import { listKeyFor, useDeleteEntry, useEntries, useEntry, useSaveEntry } from './hooks';
+import { listKeyFor, useDeleteEntry, useEntries, useEntry, useSaveEntry, useSavingUids } from './hooks';
 import { readManageFilmImpactConfig } from './pageConfig';
 import { createFilmImpactQueryClient } from './queryClient';
 
@@ -69,10 +69,17 @@ function readPageFilters(config) {
 	return known ? filters : { ...filters, status: DEFAULT_FILTERS.status };
 }
 
+// The view lives in the query string. An old edit link keeps its path until its drawer closes,
+// so a reload still opens its entry.
+function replaceSearch(filters) {
+	window.history.replaceState(window.history.state, '', `${window.location.pathname}${filtersToSearch(filters)}`);
+}
+
 function FilmImpactManager({ config }) {
 	const [filters, setFilters] = useState(() => readPageFilters(config));
 	const entries = useEntries(config.apiUrl, filters);
 	const saveEntry = useSaveEntry(config.apiUrl, filters);
+	const savingUids = useSavingUids();
 	const removeEntry = useDeleteEntry(config.apiUrl, listKeyFor(filters));
 	const [toast, setToast] = useState(null);
 	const [rowQuestion, setRowQuestion] = useState(null);
@@ -90,10 +97,11 @@ function FilmImpactManager({ config }) {
 	const missingEntry = linkError?.status === 404;
 	const entryLoadFailed = Boolean(linkError) && !missingEntry;
 	const counts = entries.data?.counts ?? {};
-	// The previous view's rows stay on screen while the next one loads; they can't change status then.
-	const rowActionsOff = saveEntry.isPending || entries.isPlaceholderData;
-	// Until a row's status change is in, its drawer would open the entry as it was before.
-	const reviewOff = (row) => saveEntry.isPending && saveEntry.variables?.entry.uid === row.uid;
+	// Rows can't change status while a save is on its way, or while the previous view's rows stay
+	// on screen as the next one loads.
+	const rowActionsOff = savingUids.length > 0 || entries.isPlaceholderData;
+	// Until a row's save is in, its drawer would open the entry as it was before.
+	const reviewOff = (row) => savingUids.includes(row.uid);
 	const total = entries.data?.count ?? 0;
 	const categoryLabels = Object.fromEntries(config.categories.map((category) => [category.value, category.label]));
 	const statusLabels = Object.fromEntries(config.statuses.map((status) => [status.value, status.label]));
@@ -105,17 +113,16 @@ function FilmImpactManager({ config }) {
 	function changeFilters(patch) {
 		const next = { ...filters, page: 1, ...patch };
 		setFilters(next);
-		window.history.replaceState(window.history.state, '', `${config.pageUrl}${filtersToSearch(next)}`);
+		replaceSearch(next);
 	}
 
-	// A page past the end, from an old URL or after deletes, starts again from page 1. An old
-	// edit link keeps its path, so a reload still opens its entry; closing the drawer leaves it.
+	// A page past the end, from an old URL or after deletes, starts again from page 1.
 	const pageGone = entries.isError && entries.error?.status === 404 && filters.page > 1;
 	useEffect(() => {
 		if (!pageGone) return;
 		const next = { ...filters, page: 1 };
 		setFilters(next);
-		window.history.replaceState(window.history.state, '', `${window.location.pathname}${filtersToSearch(next)}`);
+		replaceSearch(next);
 	}, [pageGone, filters]);
 
 	function openReview(row) {
@@ -140,15 +147,13 @@ function FilmImpactManager({ config }) {
 		window.setTimeout(() => document.getElementById(`film-impact-tab-${filters.status}`)?.focus(), 0);
 	}
 
-	// A row asks before it calls this, so the message that follows offers no undo.
+	// A row asks before it calls this, so the message that follows offers no undo. The message
+	// follows this save's own promise: callbacks given to mutate follow only the latest save.
 	function setRowStatus(row, status) {
 		const [done, verb] = STATUS_VERBS[status];
-		saveEntry.mutate(
-			{ entry: row, changes: { status } },
-			{
-				onSuccess: () => setToast({ message: `${done} “${row.title}”` }),
-				onError: () => setToast({ tone: 'danger', message: `Couldn’t ${verb} “${row.title}”. Try again.` }),
-			}
+		saveEntry.mutateAsync({ entry: row, changes: { status } }).then(
+			() => setToast({ message: `${done} “${row.title}”` }),
+			() => setToast({ tone: 'danger', message: `Couldn’t ${verb} “${row.title}”. Try again.` })
 		);
 	}
 

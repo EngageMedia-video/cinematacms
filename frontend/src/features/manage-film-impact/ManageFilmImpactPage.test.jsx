@@ -1103,6 +1103,35 @@ describe('ManageFilmImpactPage', () => {
 			expect(screen.getByText('Showing 2 of 2 entries')).toBeInTheDocument();
 		});
 
+		it('holds off a row whose status change is on its way while another entry saves', async () => {
+			const user = userEvent.setup();
+			const held = heldPatch();
+			serve({
+				// The approval below waits; the other entry's save answers at once.
+				patch: (current, body) =>
+					current.uid === entry().uid
+						? held.patch(current, body)
+						: [200, { ...current, ...body, ...SAVED_BY_MANAGER }],
+			});
+			renderPage();
+			await screen.findByRole('table', { name: 'Impact entries' });
+			await setStatusFromRow(user, 'Approve', VIENTIANE);
+
+			const drawer = await openReview(user, SEMINAR.title);
+			await user.type(within(drawer).getByRole('textbox', { name: 'Title' }), ' (2026)');
+			await submitWith(user, drawer, 'SAVE CHANGES');
+			expect(await within(drawer).findByText('Changes saved.')).toBeInTheDocument();
+			await user.click(within(drawer).getByRole('button', { name: 'Close review panel' }));
+			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+			expect(within(rowFor(VIENTIANE)).getByRole('button', { name: 'REVIEW' })).toBeDisabled();
+			expect(screen.getByRole('button', { name: VIENTIANE })).toBeDisabled();
+			expect(screen.getByRole('button', { name: `Reject ${VIENTIANE}` })).toBeDisabled();
+			held.finish();
+			expect(await screen.findByText(`Approved “${VIENTIANE}”`)).toBeInTheDocument();
+			expect(within(rowFor(VIENTIANE)).getByRole('button', { name: 'REVIEW' })).toBeEnabled();
+		});
+
 		it('keeps a status change and refills the page when a list reload that started before it answers after it', async () => {
 			const user = userEvent.setup();
 			const FILLER = entry({
@@ -1279,6 +1308,32 @@ describe('ManageFilmImpactPage', () => {
 
 			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 			expect(window.location.pathname).toBe('/manage/film-impact');
+		});
+
+		it('keeps an old edit link in the URL when a search starts while its entry loads', async () => {
+			const user = userEvent.setup();
+			const editPath = `/manage/film-impact/${SEMINAR.uid}/edit`;
+			window.history.replaceState(null, '', editPath);
+			let answerDetail;
+			const requests = serve({
+				list: () => page([entry()]),
+				detail: () =>
+					new Promise((resolve) => {
+						answerDetail = () => resolve([200, SEMINAR]);
+					}),
+			});
+			renderPage({ openUid: SEMINAR.uid });
+			await screen.findByRole('table', { name: 'Impact entries' });
+			await waitFor(() => expect(answerDetail).toBeTypeOf('function'));
+
+			// The search waits a moment after typing, so it lands while the entry still loads.
+			await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'forum');
+			await waitFor(() => expect(requests.at(-1).url.searchParams.get('search')).toBe('forum'));
+			answerDetail();
+
+			await screen.findByRole('dialog', { name: 'Review entry' });
+			expect(window.location.pathname).toBe(editPath);
+			expect(new URLSearchParams(window.location.search).get('search')).toBe('forum');
 		});
 
 		it('says so when an old edit link names an entry that no longer exists', async () => {
