@@ -139,7 +139,7 @@ Dependabot and `npm audit` do not check the files in `static/lib/tinymce/`. Chec
 4. Run `make test TEST_ARGS=files.tests.test_page_admin_editor`.
 5. In the admin, edit and save a page that has an image, a media embed, and an accordion. Check the published page.
 
-To check that the committed files match the npm release, run step 1 for the current version. `git status` must show no changes.
+To check that the committed files match the npm release, delete the version directory and run step 1 for the current version. `git status` must show no changes.
 
 The npm package has no translations. The admin runs in English only. If you enable another admin language, add its TinyMCE language file to `langs/` in the version directory.
 
