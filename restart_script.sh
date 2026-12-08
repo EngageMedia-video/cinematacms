@@ -76,7 +76,7 @@ require_pnpm() {
   command -v pnpm >/dev/null 2>&1 && return 0
   echo "Error: pnpm is not on the PATH, and the frontend build needs it." >&2
   echo "Run install-nodejs.sh from the commit you are deploying. See \"Move an existing server to pnpm\" in deploy/README.md." >&2
-  echo "Nothing was changed." >&2
+  echo "This script changed nothing." >&2
   return 1
 }
 

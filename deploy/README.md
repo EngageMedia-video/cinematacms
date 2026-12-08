@@ -285,6 +285,9 @@ old install. Remove that install before you deploy.
 The frontend is one pnpm workspace with one lockfile, `frontend/pnpm-lock.yaml`.
 A server that was installed for an npm release needs two steps for its first
 deploy of a pnpm release.
+A server on a release older than v3.5.0 first upgrades to v3.5.0, because the
+new `restart_script.sh` runs `deploy/migrate-python-runtime.sh` from the
+checkout, and older checkouts do not have it.
 
 1. Install pnpm with the commands of
    [Upgrade Node.js on an existing server](#upgrade-nodejs-on-an-existing-server).
