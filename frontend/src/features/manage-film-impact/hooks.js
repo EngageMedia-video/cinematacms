@@ -1,5 +1,4 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
 import { deleteEntry, fetchEntries, fetchEntry, updateEntry } from './api';
 import { filtersToApiParams } from './filters';
 
@@ -19,20 +18,12 @@ export function useEntries(apiUrl, filters) {
 	});
 }
 
-/**
- * One entry, for an old edit link to an entry that is not on the list's current page. While
- * the entry is listed, its row is kept as the entry's data, so if a list reload drops the
- * row, the drawer and the draft in it stay while the entry's own request runs.
- */
-export function useEntry(apiUrl, uid, listedEntry, { enabled }) {
-	const queryClient = useQueryClient();
-	useEffect(() => {
-		if (listedEntry) queryClient.setQueryData(entryKey(listedEntry.uid), listedEntry);
-	}, [queryClient, listedEntry]);
+/** One entry, for an old edit link to an entry that is not on the list's current page. */
+export function useEntry(apiUrl, uid, { enabled }) {
 	return useQuery({
 		queryKey: entryKey(uid),
 		queryFn: ({ signal }) => fetchEntry(apiUrl, uid, signal),
-		enabled: Boolean(uid) && !listedEntry && enabled,
+		enabled: Boolean(uid) && enabled,
 	});
 }
 

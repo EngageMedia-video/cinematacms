@@ -77,11 +77,14 @@ function FilmImpactManager({ config }) {
 	const [toast, setToast] = useState(null);
 	const [rowQuestion, setRowQuestion] = useState(null);
 	const [openUid, setOpenUid] = useState(config.openUid);
+	// The row a manager opened, so the drawer keeps its entry, and the draft in it, if a list
+	// reload drops the row before the entry's own request answers.
+	const [openedRow, setOpenedRow] = useState(null);
 	const results = entries.data?.results ?? [];
 	const listedEntry = results.find((row) => row.uid === openUid);
 	// The entry's own request waits for the list, which usually holds it, but not for a list that failed.
-	const linkedEntry = useEntry(config.apiUrl, openUid, listedEntry, { enabled: !entries.isPending });
-	const openEntry = listedEntry ?? linkedEntry.data ?? null;
+	const linkedEntry = useEntry(config.apiUrl, openUid, { enabled: !entries.isPending && !listedEntry });
+	const openEntry = listedEntry ?? linkedEntry.data ?? (openedRow?.uid === openUid ? openedRow : null);
 	// Only a 404 means the entry is gone; any other failure can be tried again.
 	const linkError = openUid && linkedEntry.isError ? linkedEntry.error : null;
 	const missingEntry = linkError?.status === 404;
@@ -112,9 +115,15 @@ function FilmImpactManager({ config }) {
 		window.history.replaceState(window.history.state, '', `${config.pageUrl}${filtersToSearch(next)}`);
 	}, [pageGone, filters, config.pageUrl]);
 
+	function openReview(row) {
+		setOpenedRow(row);
+		setOpenUid(row.uid);
+	}
+
 	// An old edit link leaves its URL when its drawer closes, so a reload shows the list.
 	function closeDrawer() {
 		setOpenUid(null);
+		setOpenedRow(null);
 		if (window.location.pathname !== config.pageUrl) {
 			window.history.replaceState(window.history.state, '', `${config.pageUrl}${filtersToSearch(filters)}`);
 		}
@@ -157,7 +166,7 @@ function FilmImpactManager({ config }) {
 			render: (row) => (
 				<button
 					type="button"
-					onClick={() => setOpenUid(row.uid)}
+					onClick={() => openReview(row)}
 					className="body-body-14-bold line-clamp-2 cursor-pointer rounded-[2px] border-0 bg-transparent p-0 text-left text-text-strong hover:underline"
 				>
 					{row.title}
@@ -207,7 +216,7 @@ function FilmImpactManager({ config }) {
 						variant="secondary"
 						size="sm"
 						icon={<Icon name="eye" size={20} decorative />}
-						onClick={() => setOpenUid(row.uid)}
+						onClick={() => openReview(row)}
 					>
 						REVIEW
 					</ManageButton>
