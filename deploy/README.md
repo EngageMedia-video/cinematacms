@@ -254,30 +254,62 @@ mTLS for that connection.
 ### Upgrade Node.js on an existing server
 
 `install.sh` runs `install-nodejs.sh`, which installs the Node.js LTS release
-line that the frontend requires, makes it the nvm default for root, and points
-`/usr/local/bin/node`, `npm` and `npx` at it. `restart_script.sh` finds Node.js
-through those links, because `sudo` does not load nvm. When a
-release raises that line, run the release's `install-nodejs.sh` on each
-existing server before you deploy the release. Otherwise the server builds the
-frontend with the old Node.js. The script also installs `libatomic1` with
-`apt-get`, because Node.js 26 does not start without `libatomic.so.1`.
+line that the frontend requires, makes it the nvm default for root, installs the
+pnpm that `packageManager` declares in `frontend/package.json`, and points
+`/usr/local/bin/node`, `npm`, `npx` and `pnpm` at them. `restart_script.sh` finds
+these tools through those links, because `sudo` does not load nvm. When a
+release raises the Node.js line or the pnpm version, run the release's
+`install-nodejs.sh` on each existing server before you deploy the release.
+Otherwise the server builds the frontend with the old tools. The script also
+installs `libatomic1` with `apt-get`, because Node.js 26 does not start without
+`libatomic.so.1`.
 
 ```bash
 cd /home/cinemata/cinematacms
 git fetch origin
 git show <commit-sha>:install-nodejs.sh > /tmp/install-nodejs.sh
-sudo bash /tmp/install-nodejs.sh
-sudo sh -c 'command -v node; node --version; npm --version'
+git show <commit-sha>:frontend/package.json > /tmp/frontend-package.json
+sudo bash /tmp/install-nodejs.sh /tmp/frontend-package.json
+sudo sh -c 'command -v node; command -v pnpm; node --version; pnpm --version'
 ```
 
 Use the commit that you are about to deploy as `<commit-sha>`. The last
-command shows the `node` that `restart_script.sh` finds on the `PATH` that
-`sudo` sets. It must be `/usr/local/bin/node` and report the major version in
-`frontend/.nvmrc`. If `command -v node` shows another path, an earlier entry on
-the `sudo` `PATH` holds an old Node.js. Remove that install before you deploy.
+command shows the `node` and `pnpm` that `restart_script.sh` finds on the `PATH`
+that `sudo` sets. They must be in `/usr/local/bin`, `node` must report the major
+version in `frontend/.nvmrc`, and `pnpm` the version in `packageManager`. If
+`command -v` shows another path, an earlier entry on the `sudo` `PATH` holds an
+old install. Remove that install before you deploy.
 
-The deploy runs `npm ci`, which installs from the lockfile and does not rewrite
-it, so the npm that the new Node.js bundles is enough.
+### Move an existing server to pnpm
+
+The frontend is one pnpm workspace with one lockfile, `frontend/pnpm-lock.yaml`.
+A server that was installed for an npm release needs two steps for its first
+deploy of a pnpm release.
+
+1. Install pnpm with the commands of
+   [Upgrade Node.js on an existing server](#upgrade-nodejs-on-an-existing-server).
+2. Deploy with the `restart_script.sh` of the new release, not the one that the
+   server has:
+
+   ```bash
+   cd /home/cinemata/cinematacms
+   git show <commit-sha>:restart_script.sh > /tmp/restart_script.sh
+   sudo bash /tmp/restart_script.sh --revision <commit-sha>
+   ```
+
+The server's old script runs `npm ci` after it has moved the checkout, and
+`npm ci` fails without `package-lock.json`. It stops there with the new code and
+Python packages in place, the application services restarted, the old frontend
+served and no database migration applied. If you ran the old script, finish the
+deploy with the checkout's script, which is now the new one:
+`sudo ./restart_script.sh --revision <commit-sha>`. A deploy with
+`--frontend-artifact` installs no frontend dependencies, so it needs neither
+step.
+
+`rollback.sh` still works for a rollback to an npm release, because it builds
+with `npm run build` and the `frontend/node_modules` that the server has. Keep
+`npm` linked in `/usr/local/bin`. To deploy a pnpm release again after such a
+rollback, follow step 2 again, because the checkout holds the old script.
 
 ### Keep the Celery queues across a Redis restart
 
@@ -1182,8 +1214,8 @@ rollback, drop the old cluster, for example `pg_dropcluster 14 main`.
 
 ## Deploy a prebuilt frontend
 
-By default, `restart_script.sh` builds the frontend on the server with `npm ci`
-and `npm run build`. On a server with little free memory, give the script a
+By default, `restart_script.sh` builds the frontend on the server with
+`pnpm install --frozen-lockfile` and `npm run build`. On a server with little free memory, give the script a
 frontend that CI already built:
 
 ```bash
@@ -1235,7 +1267,7 @@ manifest from `frontend/build/production/static`. Both paths are links into
 `static_releases/current`, so they change together when `current` changes. The
 nginx configuration and the settings of the running services stay as they are.
 
-With `--frontend-artifact`, the script runs neither `npm` nor Vite. It does
+With `--frontend-artifact`, the script runs neither `pnpm` nor Vite. It does
 these steps instead:
 
 1. Before it moves the checkout, it deletes every release that neither
@@ -1290,8 +1322,8 @@ any frontend, so protect that account as you protect the deploy key.
 ### Build from source
 
 Without `--frontend-artifact`, the script skips the artifact in step 1. After
-step 2, it runs `npm ci` and then `npm run build` with `--outDir` set to the
-`build` directory of a new release. Steps 3 to 7 then run as they do for an
+step 2, it runs `pnpm install --frozen-lockfile` and then `npm run build` with
+`--outDir` set to the `build` directory of a new release. Steps 3 to 7 then run as they do for an
 artifact. The build still needs the memory that Vite needs, but the served
 frontend stays whole while it runs. If Vite or `collectstatic` fails, the
 script stops and the served frontend is the complete old one.
@@ -1427,6 +1459,11 @@ time.
 one before it. A release therefore grows with every deploy that changes a
 bundle, as `static_collected/` did before. Check the use on the server with
 `du -sh /home/cinemata/cinematacms/static_releases/*`.
+
+A build from source also needs the pnpm store, under `/root/.local/share/pnpm`,
+beside `frontend/node_modules`. A deploy copies each package out of the store, so
+the two together take about 1.2 GB. `pnpm store prune`, run as root, deletes the
+store versions that no install uses any more.
 
 ## Placeholder certificates
 

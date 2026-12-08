@@ -18,7 +18,7 @@ The frontend consists of:
 
 CinemataCMS requires Node.js v26 LTS for building frontend assets.
 
-- **Verification**: Run `node -v` and `npm -v` to confirm installation
+- **Verification**: Run `node -v` and `pnpm --version` to confirm installation
 - See [Developer Onboarding](../setup/Developer-Onboarding.md) for installation instructions
 
 ## Quick Start for Developers
@@ -91,7 +91,7 @@ The main frontend workspace now supports component tests with Vitest.
 
 ```bash
 cd frontend
-npm run test:run
+pnpm run test:run
 ```
 
 Use this for shared modern-track components such as the SVG icon system. Legacy package subprojects still keep their own build/test setups.
@@ -184,7 +184,7 @@ Django templates use `django-vite` template tags to load Vite assets:
    - `vjs-plugin-font-icons`
    - `vjs-plugin`
    - `media-player`
-2. Build main frontend application (`npm run build` → `vite build`)
+2. Build main frontend application (`pnpm run build` → `vite build`)
 3. Django `collectstatic` collects everything to `static_collected/`
 
 CI packs the output of step 2 as a deployable artifact, so a server can skip
@@ -198,7 +198,7 @@ and `frontend/build/production/static` are links into a release directory. See
 sequenceDiagram
     participant User
     participant BuildScript as build_frontend.sh
-    participant NPM
+    participant PNPM as pnpm
     participant Vite
     participant Django
     participant FS as File System
@@ -207,24 +207,15 @@ sequenceDiagram
 
     Note over BuildScript: Set error handling & colors
 
-    loop For each package
-        BuildScript->>FS: Check package exists
-        alt Package exists
-            BuildScript->>NPM: npm install (dependencies)
-            NPM-->>BuildScript: Dependencies installed
-            BuildScript->>NPM: npm run build
-            NPM->>FS: Write to package/dist/
-            NPM-->>BuildScript: Build complete
-        else Package missing
-            BuildScript->>User: Warning: Package not found
-        end
-    end
+    BuildScript->>PNPM: pnpm install --frozen-lockfile
+    PNPM-->>BuildScript: Dependencies installed
 
-    BuildScript->>NPM: npm install (frontend)
-    NPM-->>BuildScript: Dependencies installed
+    BuildScript->>PNPM: pnpm run build:packages
+    PNPM->>FS: Write to packages/*/dist/
+    PNPM-->>BuildScript: Packages built
 
-    BuildScript->>NPM: npm run build
-    NPM->>Vite: vite build
+    BuildScript->>PNPM: pnpm run build
+    PNPM->>Vite: vite build
     Vite->>FS: Write to frontend/build/production/static/assets/
     Vite->>FS: Write .vite/manifest.json
     Vite-->>BuildScript: Main build complete
@@ -370,10 +361,10 @@ location /static/ {
 ### Problem: Build fails
 
 1. Check Node.js installation: `node --version` (should be v26.x)
-2. Clear npm cache: `npm cache clean --force`
+2. Clear unused packages from the pnpm store: `pnpm store prune`
 3. Remove node_modules and reinstall:
    ```bash
-   cd frontend && rm -rf node_modules && npm install
+   cd frontend && rm -rf node_modules packages/*/node_modules && pnpm install --frozen-lockfile
    ```
 
 ### Problem: HMR not working
