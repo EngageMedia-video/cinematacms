@@ -627,35 +627,6 @@ class InstallScriptTests(unittest.TestCase):
         )
         return env, command_log, install_dir
 
-    def npm_env(self, installed_version="11.20.0", package_manager="npm@11.20.0"):
-        fake_bin = self.test_root / "npm-bin"
-        fake_bin.mkdir(exist_ok=True)
-        command_log = self.test_root / "npm-commands.log"
-        node = fake_bin / "node"
-        node.write_text(f"#!/bin/sh\nprintf '%s\\n' '{package_manager}'\n")
-        npm = fake_bin / "npm"
-        npm.write_text(
-            textwrap.dedent(
-                f"""\
-                #!/bin/sh
-                printf '%s\\n' "npm $*" >> "$FAKE_COMMAND_LOG"
-                if [ "$1" = "-v" ]; then
-                    printf '%s\\n' "{installed_version}"
-                fi
-                """
-            )
-        )
-        for command in (node, npm):
-            command.chmod(command.stat().st_mode | stat.S_IXUSR)
-        env = os.environ.copy()
-        env.update(
-            {
-                "FAKE_COMMAND_LOG": str(command_log),
-                "PATH": f"{fake_bin}:{env['PATH']}",
-            }
-        )
-        return env, command_log
-
     def test_service_readiness_starts_and_checks_postgres_and_redis(self):
         env, command_log = self.service_env()
 
@@ -795,40 +766,6 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("failed its smoke test", result.stderr)
         self.assertFalse(install_dir.exists())
-
-    def test_project_npm_version_comes_from_frontend_package(self):
-        env, command_log = self.npm_env()
-
-        result = self.run_installer_function(
-            f"install_project_npm {PROJECT_ROOT / 'frontend' / 'package.json'}",
-            env=env,
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("npm install --global npm@11.20.0", command_log.read_text())
-
-    def test_project_npm_version_mismatch_fails_installation(self):
-        env, _ = self.npm_env(installed_version="10.9.8")
-
-        result = self.run_installer_function(
-            f"install_project_npm {PROJECT_ROOT / 'frontend' / 'package.json'}",
-            env=env,
-        )
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("expected npm 11.20.0", result.stderr)
-
-    def test_project_npm_ignores_corepack_integrity_suffix_for_version_check(self):
-        package_manager = "npm@11.20.0+sha512.deadbeef"
-        env, command_log = self.npm_env(package_manager=package_manager)
-
-        result = self.run_installer_function(
-            f"install_project_npm {PROJECT_ROOT / 'frontend' / 'package.json'}",
-            env=env,
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"npm install --global {package_manager}", command_log.read_text())
 
     def test_non_interactive_install_disables_package_prompts(self):
         result = self.run_installer_function(
@@ -1499,10 +1436,22 @@ nvm() {
         install)
             bin="$NVM_DIR/versions/node/v$2.1.0/bin"
             mkdir -p "$bin"
-            for tool in node npm npx; do
-                printf '#!/bin/sh\\necho v%s.1.0\\n' "$2" > "$bin/$tool"
-                chmod +x "$bin/$tool"
-            done ;;
+            cat > "$bin/node" <<'NODE'
+#!/bin/sh
+[ "$1" = -p ] || { echo v26.1.0; exit; }
+exec "$FAKE_PYTHON" -c 'import json, sys; print(json.load(open(sys.argv[1]))["packageManager"])' "$3"
+NODE
+            cat > "$bin/npm" <<'NPM'
+#!/bin/sh
+[ "$1 $2" = "install --global" ] || { echo v26.1.0; exit; }
+printf '%s\\n' "npm $*" >> "$FAKE_COMMAND_LOG"
+version=${3#pnpm@}
+printf '#!/bin/sh\\necho %s\\n' "${FAKE_PNPM_VERSION:-${version%%+*}}" > "$(dirname "$0")/pnpm"
+chmod +x "$(dirname "$0")/pnpm"
+NPM
+            cp "$bin/node" "$bin/npx"
+            chmod +x "$bin/node" "$bin/npm" "$bin/npx" ;;
+        use) PATH="$NVM_DIR/versions/node/v$2.1.0/bin:$PATH" ;;
         which) echo "$NVM_DIR/versions/node/v$2.1.0/bin/node" ;;
     esac
 }
@@ -1738,12 +1687,13 @@ class NodeInstallerTests(unittest.TestCase):
         self.nvm_installer = self.root / "nvm-installer.sh"
         self.nvm_installer.write_text(FAKE_NVM_INSTALLER)
         self.new_bin = self.home / ".nvm" / "versions" / "node" / "v26.1.0" / "bin"
+        self.command_log = self.root / "commands.log"
 
     def write_executable(self, path, content):
         path.write_text(content)
         path.chmod(0o755)
 
-    def run_node_installer(self):
+    def run_node_installer(self, *arguments, **changes):
         env = os.environ.copy()
         env.update(
             {
@@ -1752,29 +1702,76 @@ class NodeInstallerTests(unittest.TestCase):
                 "NODE_LINK_DIR": str(self.link_dir),
                 "NVM_INSTALL_TMP": str(self.root / "nvm-install.sh"),
                 "FAKE_NVM_INSTALLER": str(self.nvm_installer),
+                "FAKE_COMMAND_LOG": str(self.command_log),
+                "FAKE_PYTHON": sys.executable,
+                **changes,
             }
         )
         return subprocess.run(
-            ["bash", str(NODE_INSTALLER)],
+            ["bash", str(NODE_INSTALLER), *arguments],
             env=env,
             capture_output=True,
             text=True,
             check=False,
         )
 
+    def package_file(self, package_manager):
+        path = self.root / "package.json"
+        path.write_text(json.dumps({"packageManager": package_manager}))
+        return str(path)
+
     def test_rerun_moves_existing_links_to_the_new_release_line(self):
         old_bin = self.root / "old-node" / "bin"
         old_bin.mkdir(parents=True)
-        for tool in ("node", "npm", "npx"):
+        for tool in ("node", "npm", "npx", "pnpm"):
             self.write_executable(old_bin / tool, "#!/bin/sh\necho v22.0.0\n")
             (self.link_dir / tool).symlink_to(old_bin / tool)
 
         result = self.run_node_installer()
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for tool in ("node", "npm", "npx"):
+        for tool in ("node", "npm", "npx", "pnpm"):
             self.assertEqual((self.link_dir / tool).resolve(), (self.new_bin / tool).resolve())
         self.assertIn("Node.js version: v26.1.0", result.stdout)
+
+    def test_the_pnpm_version_comes_from_the_frontend_package(self):
+        pinned = json.loads((PROJECT_ROOT / "frontend" / "package.json").read_text())["packageManager"]
+
+        result = self.run_node_installer()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.command_log.read_text().splitlines(), [f"npm install --global {pinned}"])
+        self.assertIn(f"pnpm version: {pinned.removeprefix('pnpm@')}", result.stdout)
+
+    def test_another_pnpm_version_than_the_pinned_one_fails_the_installation(self):
+        result = self.run_node_installer(self.package_file("pnpm@12.1.0"), FAKE_PNPM_VERSION="11.0.0")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is 11.0.0, expected 12.1.0", result.stdout)
+
+    def test_the_version_check_ignores_the_integrity_suffix(self):
+        result = self.run_node_installer(self.package_file("pnpm@12.1.0+sha512.deadbeef"))
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.command_log.read_text().splitlines(), ["npm install --global pnpm@12.1.0+sha512.deadbeef"]
+        )
+
+    def test_a_package_file_of_an_npm_release_is_rejected(self):
+        result = self.run_node_installer(self.package_file("npm@11.20.0"))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("expected pnpm as packageManager", result.stdout)
+        self.assertFalse((self.link_dir / "node").exists())
+
+    def test_a_missing_package_file_stops_before_any_installation(self):
+        self.write_executable(self.fake_bin / "apt-get", '#!/bin/sh\necho apt-get >> "$FAKE_COMMAND_LOG"\n')
+
+        result = self.run_node_installer(str(self.root / "missing.json"))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing.json not found", result.stdout)
+        self.assertFalse(self.command_log.exists())
 
     def test_second_run_keeps_the_links_on_the_new_release_line(self):
         first = self.run_node_installer()
@@ -3965,9 +3962,9 @@ class RestartScriptTests(unittest.TestCase):
         fake_bin = self.test_root / "bin"
         fake_bin.mkdir(exist_ok=True)
         command_log = self.test_root / "commands.log"
-        npm = fake_bin / "npm"
-        npm.write_text('#!/bin/sh\nprintf \'%s\\n\' "npm $*" >> "$FAKE_COMMAND_LOG"\n')
-        npm.chmod(npm.stat().st_mode | stat.S_IXUSR)
+        pnpm = fake_bin / "pnpm"
+        pnpm.write_text('#!/bin/sh\nprintf \'%s\\n\' "pnpm $*" >> "$FAKE_COMMAND_LOG"\n')
+        pnpm.chmod(pnpm.stat().st_mode | stat.S_IXUSR)
         env = os.environ.copy()
         env.update(
             {
@@ -3986,7 +3983,10 @@ class RestartScriptTests(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(command_log.read_text().splitlines(), ["npm ci --no-fund --no-audit"])
+        self.assertEqual(
+            command_log.read_text().splitlines(),
+            ["pnpm install --frozen-lockfile --package-import-method=clone-or-copy"],
+        )
 
     def test_restart_installs_and_starts_every_application_unit(self):
         script = RESTART_SCRIPT.read_text()
@@ -4682,7 +4682,7 @@ class StaticReleaseTests(unittest.TestCase):
         commands = {
             "git": '[ "$*" != "rev-parse HEAD" ] || echo "$FAKE_HEAD"',
             "id": "echo 0",
-            **dict.fromkeys(("make", "pip", "chown", "sync", "install", "systemctl"), "exit 0"),
+            **dict.fromkeys(("make", "pip", "pnpm", "chown", "sync", "install", "systemctl"), "exit 0"),
             **other_commands,
         }
         for name, body in commands.items():
@@ -4952,6 +4952,43 @@ class StaticReleaseTests(unittest.TestCase):
         for entered in (releases, releases / "current", releases / "previous"):
             self.assertEqual(stat.S_IMODE(entered.stat().st_mode), 0o755, entered)
 
+    def run_restart_main_on_a_host_without_pnpm(self, *arguments):
+        (self.test_root / "bin" / "pnpm").unlink()
+        without_pnpm = [
+            directory for directory in os.environ["PATH"].split(os.pathsep) if not (Path(directory) / "pnpm").exists()
+        ]
+        return self.run_bash(
+            self.RUN_MAIN_OFF_THE_SERVER,
+            arguments,
+            cwd=self.test_root,
+            FAKE_HEAD=self.NEW_REVISION,
+            PATH=os.pathsep.join([str(self.test_root / "bin"), *without_pnpm]),
+        )
+
+    def test_restart_on_a_host_without_pnpm_stops_before_it_changes_anything(self):
+        checkout = self.host_checkout()
+        old_frontend = self.serve_from_a_release(checkout)
+
+        result, commands = self.run_restart_main_on_a_host_without_pnpm("--revision", self.NEW_REVISION)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Run install-nodejs.sh from the commit you are deploying.", result.stderr)
+        self.assertEqual(commands, ["id -u"])
+        self.assertEqual(self.served(checkout), old_frontend)
+
+    @only_linux_swaps_a_directory_for_a_link
+    def test_restart_with_a_prebuilt_frontend_needs_no_pnpm(self):
+        checkout = self.host_checkout()
+        self.serve_from_a_release(checkout)
+        artifact, new_build = self.pack_frontend()
+
+        result, _ = self.run_restart_main_on_a_host_without_pnpm(
+            "--revision", self.NEW_REVISION, "--frontend-artifact", str(artifact)
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.served(checkout), self.served_after_a_deploy_of(new_build))
+
     def test_rejected_artifact_leaves_the_served_frontend_unchanged(self):
         checkout = self.host_checkout()
         old_frontend = self.serve_from_a_release(checkout)
@@ -5174,7 +5211,7 @@ class StaticReleaseTests(unittest.TestCase):
             source_build_steps,
             [
                 *before_the_frontend,
-                "npm ci --no-fund --no-audit",
+                "pnpm install --frozen-lockfile --package-import-method=clone-or-copy",
                 f"npm run build -- --outDir {checkout / source_release / 'build'} --emptyOutDir",
                 "python manage.py collectstatic --noinput",
                 f"chown -R www-data: {source_release}",
@@ -5315,7 +5352,9 @@ class StaticReleaseTests(unittest.TestCase):
                 self.assertIn(f"Error: {COLLECTED_STATIC} is still a directory.", result.stderr)
                 self.assertIn("deploy/README.md", result.stderr)
                 self.assertEqual(git_commands, [])
-                self.assertEqual([step for step in steps if step.startswith(("pip ", "npm ", "systemctl "))], [])
+                self.assertEqual(
+                    [step for step in steps if step.startswith(("pip ", "npm ", "pnpm ", "systemctl "))], []
+                )
                 self.assertEqual(self.served(checkout), old_frontend)
                 self.assertFalse((checkout / COLLECTED_STATIC).is_symlink())
                 self.assertFalse((checkout / FRONTEND_BUILD).is_symlink())

@@ -72,11 +72,21 @@ select_release() {
   fi
 }
 
+require_pnpm() {
+  command -v pnpm >/dev/null 2>&1 && return 0
+  echo "Error: pnpm is not on the PATH, and the frontend build needs it." >&2
+  echo "Run install-nodejs.sh from the commit you are deploying. See \"Move an existing server to pnpm\" in deploy/README.md." >&2
+  echo "Nothing was changed." >&2
+  return 1
+}
+
+# pnpm hardlinks from its store by default. reset_app_ownership would then give
+# root's store files to www-data, and a later deploy would build from them.
 install_frontend_dependencies() {
   echo "Installing frontend dependencies..."
   (
     cd frontend
-    npm ci --no-fund --no-audit
+    pnpm install --frozen-lockfile --package-import-method=clone-or-copy
   )
 }
 
@@ -126,6 +136,8 @@ unpack_frontend_artifact() {
 }
 
 # The command names the directory, because vite.config.js names the one that is served.
+# It uses npm, not pnpm: rollback.sh runs this function against the commit that it
+# checked out, which can be an npm release, and `npm run` works in both.
 build_frontend_from_source() {
   local build=$PWD/$NEW_STATIC_RELEASE/build
   (
@@ -338,6 +350,10 @@ parse_restart_args "$@"
 if [ `id -u` -ne 0 ]
   then echo "Please run as root"
   exit 1
+fi
+
+if [ -z "$FRONTEND_ARTIFACT_DIR" ]; then
+  require_pnpm
 fi
 
 echo "Starting Cinemata restart process..."
