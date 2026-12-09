@@ -4,7 +4,6 @@ from unittest.mock import patch
 
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
-from django.utils.deprecation import RemovedInDjango60Warning
 
 from actions.models import MediaAction, recount_reported_times
 from events.models import DomainEvent
@@ -290,13 +289,13 @@ class MediaReportActionsTests(TestCase):
         self.assertEqual((self.media.reported_times, other_media.reported_times), (1, 0))
         self.assertTrue(self._reports(self.owner).exists())
 
-    def _retitle_media_loaded_before_a_report(self, media_rows, save=Media.save):
+    def _retitle_media_loaded_before_a_report(self, media_rows):
         loaded_before_report = media_rows.get(pk=self.media.pk)
         self.client.force_login(self.viewer)
         self.assertEqual(self._report().status_code, 201)
 
         loaded_before_report.title = "Retitled after the report"
-        save(loaded_before_report)
+        loaded_before_report.save()
 
         self.media.refresh_from_db()
         return self.media.title, self.media.reported_times
@@ -311,22 +310,12 @@ class MediaReportActionsTests(TestCase):
 
         self.assertEqual(saved, ("Retitled after the report", 1))
 
-    def test_a_positional_full_save_of_a_media_loaded_before_a_report_keeps_the_count(self):
-        def save_positionally(media):
-            with self.assertWarns(RemovedInDjango60Warning):
-                media.save(False)
-
-        saved = self._retitle_media_loaded_before_a_report(Media.objects.all(), save=save_positionally)
-
-        self.assertEqual(saved, ("Retitled after the report", 1))
-
-    def test_a_positional_update_fields_save_writes_only_the_named_columns(self):
+    def test_an_update_fields_save_writes_only_the_named_columns(self):
         loaded = Media.objects.get(pk=self.media.pk)
         loaded.title = "Retitled"
         loaded.description = "Never saved"
 
-        with self.assertWarns(RemovedInDjango60Warning):
-            loaded.save(False, False, None, ["title"])
+        loaded.save(update_fields=["title"])
 
         stored = Media.objects.get(pk=self.media.pk)
         self.assertEqual((stored.title, stored.description), ("Retitled", self.media.description))

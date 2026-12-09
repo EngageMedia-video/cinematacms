@@ -1,9 +1,10 @@
 from django.apps import apps
 from django.contrib import admin
 from django.contrib.admin.sites import NotRegistered
-from django.db import transaction
+from django.db import models, transaction
 from django.db.models import OuterRef, Subquery
 
+from cms.form_fields import HttpURLField
 from events.service import emit
 
 from .models import ROLE_FIELDS, BlackListedEmail, User
@@ -21,6 +22,7 @@ class BlackListedEmailAdmin(admin.ModelAdmin):
 
 @admin.register(User)
 class UserAdmin(admin.ModelAdmin):
+    formfield_overrides = {models.URLField: {"form_class": HttpURLField}}
     search_fields = ["email", "username", "name"]
     exclude = (
         "user_permissions",

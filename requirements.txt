@@ -37,7 +37,7 @@ crispy-forms-bootstrap2==2024.1
     # via cinemata
 cryptography==50.0.2
     # via fido2
-django==5.2.18
+django==6.0.11
     # via
     #   cinemata
     #   django-allauth

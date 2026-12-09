@@ -15,7 +15,7 @@ __Implemented by [Jay Cruz](https://github.com/jmcruz14)__ (Philippines)
 As part of Cinemata 2.0's roadmap, security and privacy improvements and open-source integration are included as vital targets towards its completion. In order to achieve this, a request to incorporate Multi-Factor Authentication into Cinemata's system is included.
 
 > [!WARNING]
-> This guide assumes that the developer has some background about Django fundamentals. If you find yourself unsure about certain steps/logic, you may refer to the documentation [here](https://docs.djangoproject.com/en/5.2/)
+> This guide assumes that the developer has some background about Django fundamentals. If you find yourself unsure about certain steps/logic, you may refer to the documentation [here](https://docs.djangoproject.com/en/6.0/)
 
 ### Features
 

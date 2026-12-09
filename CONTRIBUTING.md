@@ -83,6 +83,10 @@ disposable PostgreSQL service on port 5433. Tests must create their own data
 with test helpers or explicitly declared fixtures. Do not depend on records
 from the development database or load production fixtures globally.
 
+`cms.test_settings` turns Django's deprecation warnings into errors. Replace the
+deprecated call. If an installed package raises the warning, add the narrowest
+filter in `cms/test_settings.py` and name the package and the reason.
+
 `make agent-check` is the shared baseline for human and agent-authored changes.
 It checks staged and unstaged diffs. It runs pre-commit hooks on untracked files
 and runs every hook against tracked files. It does not replace the tests for the
