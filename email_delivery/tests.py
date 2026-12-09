@@ -107,6 +107,17 @@ class EnqueueTests(TestCase):
             {EmailKind.CONTACT_FORM},
         )
 
+    @override_settings(
+        EMAIL_BACKEND="email_delivery.backend.EmailBackend",
+        EMAIL_TRANSPORT_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    )
+    def test_a_unicode_line_separator_in_a_subject_is_delivered_as_a_space(self):
+        subject = "Screening" + chr(0x2028) + "in Manila"
+        with self.captureOnCommitCallbacks(execute=True):
+            EmailMultiAlternatives(subject, "Text", None, ["one@example.test"]).send()
+
+        self.assertEqual([message.subject for message in mail.outbox], ["Screening in Manila"])
+
     @override_settings(EMAIL_BACKEND="email_delivery.backend.EmailBackend")
     def test_django_backend_preserves_custom_sender(self):
         message = EmailMultiAlternatives("Notice", "Text", "custom@example.test", ["one@example.test"])
