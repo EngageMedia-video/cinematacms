@@ -101,3 +101,101 @@ code is deleted from them.
   account.
 - Cost (USD), turns and wall time are reported for every run. They do not enter
   the prune rule.
+
+## Results
+
+Measured on 2026-12-09. The runs started from `a1fa1bb7`. The
+pre-registration is `c1642f57`.
+
+### Scorecard
+
+Score = probes (0 to 12) + judge (0 to 8, mean of two passes in reversed
+order). The largest order flip for any run was 1 point.
+
+| Task | Condition | Run totals | Median | Hidden tests passed | Mean cost (USD) | Turns |
+|---|---|---|---|---|---|---|
+| T1 frontend | A full | 12.95, 14.68, 17.00 | **14.68** | 25, 29, 31 of 31 | 0.077 | 4–6 |
+| T1 frontend | B domain | 17.34, 17.84, 17.84 | **17.84** | 30, 30, 30 of 31 | 0.073 | 5–7 |
+| T1 frontend | C minimal | 15.34, 16.84, 17.84 | **16.84** | 30, 30, 30 of 31 | 0.071 | 5–7 |
+| T2 Django | A full | 16.74, 16.74, 17.24 | **16.74** | 19, 19, 19 of 21 | 0.190 | 13–16 |
+| T2 Django | B domain | 15.24, 17.12, 17.24 | **17.12** | 19, 19, 20 of 21 | 0.205 | 13–21 |
+| T2 Django | C minimal | 17.24, 17.24, 17.24 | **17.24** | 19, 19, 19 of 21 | 0.175 | 12–16 |
+
+### Prune decisions
+
+- **A against B (Skills, Process).** T1: −3.16. T2: −0.38. A never beats B,
+  so Skills and Process are deleted: `.agents/skills/` (28 skills, about
+  270 KB), `.claude/skills`, `docs/technical/agentic-workflow.md` and
+  `docs/agents/`.
+- **B against C (Domain, current `AGENTS.md`).** T1: +1.00. T2: −0.12. B never
+  beats C by 2, so C's `AGENTS.md` becomes the root. `AGENTS.md` no longer
+  routes to `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `FRONTEND_WORKFLOW.md`,
+  the color system doc or `GLOSSARY.md`. Those stay as contributor documents.
+  Prose in them that a check now enforces, or that restates configuration,
+  is deleted.
+
+With three replicates per cell, a 1-point gap is inside the run-to-run spread.
+The rule removes text that does not show a benefit. It does not show that the
+text causes harm.
+
+### What the agents opened
+
+Opened files come from the tool calls in each transcript. No run read a path
+outside its sandbox, and no run read git history beyond its single commit.
+
+- `implement` was the only skill used: in all three T2 runs under A, and in
+  none of the T1 runs. The other 27 skills, all 14 animation and UI skills
+  included, were never opened. T1 is a reduced-motion task.
+- `CODING_STANDARDS.md`, `FRONTEND_WORKFLOW.md`,
+  `docs/modern-track-color-system.md`, `GLOSSARY.md`, `agentic-workflow.md` and
+  `docs/agents/*` were never opened by any run.
+- `CONTRIBUTING.md` was opened once (T2, A). `AGENTS.md` and `CLAUDE.md` were
+  re-read three times, although both are always in context.
+
+Any effect of the larger sets therefore came from always-loaded text: the old
+`AGENTS.md` and the 28 skill descriptions, about 10 KB.
+
+### Where extra text helped or hurt
+
+- **T1 under A.** Two of three runs regressed.
+  - One narrowed the blocking media query to reduced motion only, which
+    dropped `hover: none`.
+  - One added a listener on every tile at mount.
+  - Neither run opened any instruction file. Whether the always-loaded skill
+    descriptions caused this is a guess.
+- **T2 under A.** The `implement` skill ran every time. Two of three runs wrote
+  an "only ended rows" test with no invalid row, so the test passes without
+  the fix (judge: tests 1.5 of 2). Under C, all three runs scored 2 for tests.
+- **T2 under B.** Two of three runs left ruff failures in the changed files.
+  `CODING_STANDARDS.md` was present but never opened. All C runs passed lint.
+- No cell shows a measurable benefit from the extra text.
+
+### Recurring failures turned into checks
+
+- **8 of 9 T2 runs** missed the same-start-date tie, so `.first()` on
+  `FeaturedVideo` can return either row. `files/tests/test_model_ordering.py`
+  now fails for a new model whose `Meta.ordering` has no unique tiebreaker.
+  The 15 existing models are listed there until a migration adds one.
+- **7 of 9 T1 runs** missed a preference change that lands before the
+  listener subscribes. The merged `MovieItem` tests already cover it, so no
+  new check is needed.
+- **2 of 9 T2 runs** failed ruff. `make agent-check` and the `Pre-commit` CI
+  job already reject this, so no new prose is needed.
+- **3 of 9 T1 runs** added no regression test. Only review can catch this; the
+  rule stays in `AGENTS.md` as a completion criterion.
+
+### Deviations from the pre-registration
+
+- The T2 test file has 21 tests, not 24. The count before launch included log
+  lines. Nine of the 21 fail on the base, as registered.
+- One T2/B sandbox failed to build on a transient `git archive` error before its
+  agent started. It was rebuilt and run once. No run was dropped.
+- The first judge passes failed to log in because `USER` was missing from the
+  environment. They were rerun with the same prompts and labels.
+
+### Reproduce
+
+The harness (sandbox builder, runner, probes, audit and judge) is not
+committed. The setup above, the `claude -p` flags, and the probe tests at
+`a1fa1bb7` (`MovieItem.test.jsx` and `tests/test_index_page_featured.py`) are
+enough to rebuild it.

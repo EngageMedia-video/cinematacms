@@ -97,7 +97,7 @@ rules. The wiki helps contributors find those sources.
 - [📐 Coding Standards](../CODING_STANDARDS.md)
 - [🤝 Contributing Guide](../CONTRIBUTING.md)
 - [🤖 Agent Instructions](../AGENTS.md)
-- [🔁 Shared Agentic Workflow](technical/agentic-workflow.md)
+- [🧪 Agent Instruction Ablation](technical/agent-instructions-ablation.md)
 - [📋 Engineering Standards](technical/engineering-standards-proposal.md)
 
 ## 🌐 Platform Features

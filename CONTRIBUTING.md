@@ -50,10 +50,6 @@ For a new visitor-facing feature, follow
 [Track new visitor features](CODING_STANDARDS.md#track-new-visitor-features)
 and record the event decision in the pull request.
 
-If you use a coding agent, follow the
-[shared agentic workflow](docs/technical/agentic-workflow.md). It defines the
-task paths, shared skills, verification sequence, and human decision points.
-
 ## Verify the change
 
 Run the smallest relevant test while you work. Before you open the pull request,

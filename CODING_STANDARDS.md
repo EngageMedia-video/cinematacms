@@ -16,13 +16,8 @@ contribution workflow. This file defines the rules for the change itself.
 
 ## Follow the Python and Django configuration
 
-Treat `pyproject.toml` and `.pre-commit-config.yaml` as the sources for Python
-formatting, lint, import ordering, and Django upgrade rules. Run
-`make agent-check` instead of reproducing those rules by hand.
-
-Apply these project rules:
-
-- Put a new `files/urls.py` route above the catch-all slug pattern.
+`pyproject.toml` and `.pre-commit-config.yaml` define Python formatting, lint,
+import ordering and Django upgrade rules. `make agent-check` runs them.
 
 ## Protect Django request boundaries
 
@@ -81,11 +76,8 @@ defines the ORM behavior behind these rules.
 
 ## Write safe Django migrations
 
-- Commit a migration for every model change.
 - Do not edit a migration that has run in a shared environment. Add a new
   migration.
-- In a data migration, load historical models with `apps.get_model()`. Do not
-  import the current model class.
 - Add a reverse operation when the data transformation has a safe inverse.
 - For a large table, assess locks, transaction duration, and deployment order.
   Process data in bounded batches when one transaction would be unsafe.
@@ -103,8 +95,6 @@ for data migrations, non-atomic migrations, and migration ordering.
 - Keep a focused test deterministic. Fix or isolate a flaky dependency before
   treating the result as evidence.
 - Do not weaken, skip, or delete a valid test to make a change pass.
-
-Use the `tdd` repository skill when the work requires a test-first cycle.
 
 ## Track new visitor features
 
@@ -193,18 +183,12 @@ modern frontend. The directory determines which rules apply.
 `frontend/src/static/js/components/-NEW-/` belongs to the legacy track despite
 its directory name.
 
-`frontend/eslint.config.mjs` enforces the track boundary. Modern code cannot
-import Flux or a legacy store. A legacy file that imports Zustand or TanStack
-Query produces a warning.
-
 ## Write predictable React components
 
 The modern track follows the [Rules of React](https://react.dev/reference/rules).
 
 - Keep rendering pure and idempotent. Run side effects outside render.
 - Treat props, state, context values, and Hook arguments as immutable snapshots.
-- Call Hooks at the top level of a React component or a custom Hook. Do not call
-  Hooks after a conditional return, inside a loop, or from a regular function.
 - Let React call component functions. Render a component with JSX instead of
   calling it as a regular function.
 - Use a stable identifier from the data as a list key. Use an array index only
@@ -223,9 +207,6 @@ Keep each piece of client state with its closest owner:
 Do not store redundant, duplicated, contradictory, or deeply nested state. Read
 [Choosing the State Structure](https://react.dev/learn/choosing-the-state-structure)
 when a component needs multiple related state values.
-
-`eslint-plugin-react-hooks` enforces Hook call order in the modern track and
-reports incomplete Effect dependency lists.
 
 ## Use Effects only for external synchronization
 
@@ -251,14 +232,14 @@ For a new page:
 2. Choose the state owner with the React state rules in this document.
 3. Use TanStack Query for remote state. Put `QueryClientProvider` at the page or
    feature root, not inside a reusable leaf component.
-4. Add `frontend/src/entries/<feature-name>.js`.
-5. Add the entry to `rollupOptions.input` in `frontend/vite.config.js`.
-6. Add the Django template, view, and URL pattern.
-7. Use `PageLayout` from `frontend/src/static/js/pages/page.js` when the page
+4. Add `frontend/src/entries/<feature-name>.js` and its `rollupOptions.input`
+   key in `frontend/vite.config.js`. A test fails when either is missing or not
+   kebab case.
+5. Add the Django template, view, and URL pattern.
+6. Use `PageLayout` from `frontend/src/static/js/pages/page.js` when the page
    uses the existing application shell.
 
-Use `kebab-case` for feature directories and entry files. Name a Zustand store
-`useFooStore.js`. Use `snake_case` for Django templates.
+Name a Zustand store `useFooStore.js`. Use `snake_case` for Django templates.
 
 Read `docs/technical/FRONTEND_WORKFLOW.md` before choosing an application shell
 or changing a frontend entry point.
@@ -277,17 +258,10 @@ Choose the first layer that covers the case:
 3. A legacy alias, such as `bg-brand-primary` or `text-content-body`, when the
    component must match a legacy SCSS rule.
 
-- Do not write a raw CSS custom property into a modern component, either as an
-  arbitrary utility such as `bg-[var(--body-bg-color)]` or as an inline
-  `style` value. `docs/modern-track-color-system.md` lists the few bridges that
-  keep one on purpose; extend that list in the same change if you add one.
-- Do not write a hex, `rgb()`, or `hsl()` literal for a themed color.
+- `docs/modern-track-color-system.md` lists the few bridges that keep a raw CSS
+  variable on purpose; extend that list in the same change if you add one.
 - Add a semantic token instead of reaching for the same raw palette step a
   second time for the same role.
-
-`frontend/eslint.config.mjs` fails a modern file that puts a raw CSS variable
-or a color literal in a utility class or an inline `style` color. Test files
-and the sidebar bridge are the configured exceptions.
 
 `frontend/src/static/css/tokens.json` holds the canonical token list. Edit it,
 then run `uv run python scripts/generate_color_tokens.py` to regenerate the
@@ -302,8 +276,6 @@ token format, the palette, the token layers, and the deliberate exceptions. When
 
 - Do not add an SCSS file for a modern feature.
 - Write complete Tailwind class strings. Do not build class names at runtime.
-- Do not import `tailwind.css` into a legacy component.
-- Do not use `transition-all`.
 
 For a UI change, verify semantic controls, accessible names, keyboard
 operation, visible focus, image dimensions, alternative text, and
@@ -336,6 +308,5 @@ reduced-motion behavior. Check each affected viewport and theme.
 
 ## Verify the applicable standards
 
-Run the commands in `CONTRIBUTING.md` that cover every changed area. Use the
-`verify-change` repository skill to map a mixed diff to the relevant checks.
+Run the commands in `CONTRIBUTING.md` that cover every changed area.
 Record passed, failed, blocked, and unrun checks accurately in the pull request.
