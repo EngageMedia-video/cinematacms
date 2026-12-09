@@ -82,11 +82,14 @@ require_pnpm() {
 
 # pnpm hardlinks from its store by default. reset_app_ownership would then give
 # root's store files to www-data, and a later deploy would build from them.
-install_frontend_dependencies() {
+# The app imports the packages' dist/, which git does not track.
+prepare_frontend_workspace() {
   echo "Installing frontend dependencies..."
   (
     cd frontend
     pnpm install --frozen-lockfile --package-import-method=clone-or-copy
+    echo "Building frontend packages..."
+    pnpm run build:packages
   )
 }
 
@@ -407,7 +410,7 @@ source /etc/cinematacms/app.env
 set +a
 
 if [ -z "$FRONTEND_ARTIFACT_DIR" ]; then
-  install_frontend_dependencies
+  prepare_frontend_workspace
   echo "Building frontend..."
   new_static_release
   if ! build_frontend_from_source; then

@@ -4014,7 +4014,7 @@ class RestartScriptTests(unittest.TestCase):
             check=False,
         )
 
-    def test_restart_installs_frontend_dependencies_from_lockfile(self):
+    def test_restart_installs_frontend_dependencies_and_builds_workspace_packages(self):
         fake_bin = self.test_root / "bin"
         fake_bin.mkdir(exist_ok=True)
         command_log = self.test_root / "commands.log"
@@ -4030,7 +4030,7 @@ class RestartScriptTests(unittest.TestCase):
         )
 
         result = subprocess.run(
-            ["bash", "-c", 'source "$1"; install_frontend_dependencies', "restart-test", str(RESTART_SCRIPT)],
+            ["bash", "-c", 'source "$1"; prepare_frontend_workspace', "restart-test", str(RESTART_SCRIPT)],
             cwd=PROJECT_ROOT,
             env=env,
             capture_output=True,
@@ -4041,7 +4041,10 @@ class RestartScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             command_log.read_text().splitlines(),
-            ["pnpm install --frozen-lockfile --package-import-method=clone-or-copy"],
+            [
+                "pnpm install --frozen-lockfile --package-import-method=clone-or-copy",
+                "pnpm run build:packages",
+            ],
         )
 
     def test_restart_installs_and_starts_every_application_unit(self):
@@ -5268,6 +5271,7 @@ class StaticReleaseTests(unittest.TestCase):
             [
                 *before_the_frontend,
                 "pnpm install --frozen-lockfile --package-import-method=clone-or-copy",
+                "pnpm run build:packages",
                 f"npm run build -- --outDir {checkout / source_release / 'build'} --emptyOutDir",
                 "python manage.py collectstatic --noinput",
                 f"chown -R www-data: {source_release}",
