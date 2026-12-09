@@ -213,7 +213,7 @@ export function EditorField({
 					textareaRef.current?.focus();
 				}}
 				className={cn(
-					'field-shell group w-full border-b-2 px-0 py-3 transition-all duration-200',
+					'field-shell group w-full border-b-2 px-0 py-3 transition-colors duration-200',
 					SHELL_VARIANT_CLASSES[variant],
 					borderClasses,
 					disabled ? 'cursor-not-allowed' : ''

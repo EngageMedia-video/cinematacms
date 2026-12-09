@@ -71,3 +71,13 @@ repos:
         language: python
         pass_filenames: false
         files: ^((frontend/src|templates)/.*\.(js|jsx|ts|tsx|mdx|html|css|scss)|scripts/check_color_token_references\.py)$
+
+  # ── Agent instructions ─────────────────────────────────
+  - repo: local
+    hooks:
+      - id: agent-instructions
+        name: agent instructions keep their structural contract
+        entry: python scripts/check_agent_instructions.py
+        language: python
+        pass_filenames: false
+        always_run: true

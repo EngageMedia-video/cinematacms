@@ -23,6 +23,20 @@ const rawColorSelectors = [
 	{ selector: inlineColorProperty, message: semanticTokenMessage },
 ];
 
+// transition-all also animates layout properties and any property added later.
+const transitionAllMessage =
+	'Name the transitioned properties, such as transition-colors or transition-opacity, instead of transition-all.';
+const transitionAllSelectors = [
+	{ selector: 'Literal[value=/\\btransition-all\\b/]', message: transitionAllMessage },
+	{ selector: 'TemplateElement[value.raw=/\\btransition-all\\b/]', message: transitionAllMessage },
+];
+
+// tailwind.css carries a preflight reset that restyles the legacy SCSS around a legacy component.
+const legacyTailwindImport = {
+	selector: 'ImportDeclaration[source.value=/tailwind\\.css$/]',
+	message: 'A legacy component must not import tailwind.css. Build the component under features/ instead.',
+};
+
 // templates/config/index.html defines MediaCMS; templates/root.html loads the video.js UMD build.
 const pageGlobals = {
 	MediaCMS: 'readonly',
@@ -88,7 +102,7 @@ export default [
 					],
 				},
 			],
-			'no-restricted-syntax': ['error', legacyContextAccess, ...rawColorSelectors],
+			'no-restricted-syntax': ['error', legacyContextAccess, ...rawColorSelectors, ...transitionAllSelectors],
 		},
 	},
 
@@ -131,6 +145,7 @@ export default [
 					],
 				},
 			],
+			'no-restricted-syntax': ['error', legacyTailwindImport],
 			'no-undef': 'error',
 			'no-unused-vars': [
 				'warn',
