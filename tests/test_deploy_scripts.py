@@ -748,6 +748,13 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn("checkout --quiet -b cinematacms-build", commands)
         self.assertIn("Bento4 installed", result.stdout)
 
+    def test_default_mp4hls_command_is_the_one_the_installer_installs(self):
+        install_dir = re.search(r"CINEMATA_BENTO4_INSTALL_DIR:-([^}]+)}", INSTALLER.read_text()).group(1)
+        settings = (PROJECT_ROOT / "cms" / "settings.py").read_text()
+        default_command = re.search(r'os\.getenv\(\s*"MP4HLS_COMMAND",\s*"([^"]+)"', settings).group(1)
+
+        self.assertEqual(default_command, f"{install_dir}/bin/mp4hls")
+
     def test_bento4_download_failure_stops_installation(self):
         env, _, install_dir = self.bento4_env(git_clone_exit="23")
 
@@ -3149,6 +3156,55 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertIn("CLIENT_ONLY_SETTING", result.stderr)
         self.assertNotIn("private-value", result.stderr)
         self.assertFalse(output.exists())
+
+    def render_mp4hls_command(self, *, legacy_sdk, configured=""):
+        """Render app.env from a checkout and return its MP4HLS_COMMAND and the command of the checkout's old SDK."""
+        checkout = Path(self.temp_dir.name).resolve() / "mp4hls-checkout"
+        renderer = checkout / "deploy" / "render-app-env.py"
+        renderer.parent.mkdir(parents=True)
+        shutil.copy(APP_ENV_RENDERER, renderer)
+        legacy_command = checkout / "Bento4-SDK-1-6-0-632.x86_64-unknown-linux" / "bin" / "mp4hls"
+        if legacy_sdk:
+            legacy_command.parent.mkdir(parents=True)
+            legacy_command.touch()
+        output = checkout / "app.env"
+        output.write_text(configured)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(renderer),
+                "--output",
+                str(output),
+                "--domain",
+                "video.example.org",
+                "--otel-enabled",
+                "false",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        return rendered.get("MP4HLS_COMMAND"), str(legacy_command)
+
+    def test_server_with_the_old_bento4_sdk_keeps_using_it(self):
+        command, legacy_command = self.render_mp4hls_command(legacy_sdk=True)
+
+        self.assertEqual(command, legacy_command)
+
+    def test_server_without_the_old_bento4_sdk_uses_the_default_mp4hls_command(self):
+        command, _ = self.render_mp4hls_command(legacy_sdk=False)
+
+        self.assertIsNone(command)
+
+    def test_configured_mp4hls_command_wins_over_the_old_bento4_sdk(self):
+        command, _ = self.render_mp4hls_command(legacy_sdk=True, configured="MP4HLS_COMMAND=/usr/bin/mp4hls\n")
+
+        self.assertEqual(command, "/usr/bin/mp4hls")
 
     def test_failed_nginx_validation_restores_existing_site(self):
         site_path = self.deploy_root / "etc/nginx/sites-available/mediacms.io"

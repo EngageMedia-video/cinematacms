@@ -344,6 +344,31 @@ hold their uploader's encode slots. Follow
 in a maintenance window after every deliberate purge, and after Redis stops
 uncleanly. Then encode the listed media again.
 
+### Create missing HLS streams
+
+`MP4HLS_COMMAND` names the Bento4 command that creates HLS streams. It defaults
+to `/opt/bento4/bin/mp4hls`, where `install.sh` installs Bento4. A server that
+still has the older `Bento4-SDK-1-6-0-632.x86_64-unknown-linux` directory in its
+checkout keeps using that one: the release updater writes its path to
+`/etc/cinematacms/app.env`.
+
+In releases up to v3.5.0, the default named the older directory only, so a
+server without it created no HLS streams unless `MP4HLS_COMMAND` was set. After
+such a server is upgraded, queue the missing streams once:
+
+```bash
+sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
+cd /home/cinemata/cinematacms
+runuser -u www-data -- /home/cinemata/venv/bin/python manage.py shell' <<'PY'
+from files.models import Media
+from files.tasks import create_hls
+missing = Media.objects.filter(hls_file="", encodings__status="success", encodings__chunk=False, encodings__profile__codec="h264")
+tokens = list(missing.order_by().values_list("friendly_token", flat=True).distinct())
+_ = [create_hls.delay(token) for token in tokens]
+print(f"Queued {len(tokens)} media")
+PY
+```
+
 ## Upgrade a server from Ubuntu 22.04 to 24.04
 
 This procedure moves an existing server to Ubuntu 24.04 with
