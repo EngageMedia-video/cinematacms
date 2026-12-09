@@ -177,6 +177,13 @@ class EditProfileBackgroundSaveTests(EditProfilePageTestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.name, "Rivers Collective Film")
 
+    def test_a_home_page_typed_without_a_scheme_is_saved_as_http(self):
+        response = self.save(home_page="example.org")
+
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.home_page, "http://example.org")
+
     def test_a_background_save_returns_each_field_error(self):
         response = self.save(social_media_links="https://www.instagram.com/")
 

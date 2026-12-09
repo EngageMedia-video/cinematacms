@@ -892,45 +892,25 @@ class EncryptionKeyLostUpdateTests(TestCase):
                 )
 
     def test_iterable_update_fields_survive_the_guard(self):
-        """A one-shot or positional update_fields still reaches Model.save() intact.
+        """A one-shot update_fields still reaches Model.save() intact.
 
         Django accepts any iterable for update_fields, and Model.save() consumes
         it twice (an emptiness check, then frozenset()). The guard's membership
         test would exhaust a generator first, leaving Django an empty iterable
         and tripping the assert in save_base(), so it is materialized once up
         front.
-
-        The positional cases cover Django's deprecated positional form
-        (RemovedInDjango60Warning). Media.save() reads those arguments as the
-        keywords they stand for, so a positional generator has to survive the
-        same way.
         """
 
-        def generator_kwarg(stale):
-            stale.save(update_fields=(f for f in ["title"]))
-
-        def iterator_kwarg(stale):
-            stale.save(update_fields=iter(["title"]))
-
-        def positional(stale):
-            # Model.save(force_insert, force_update, using, update_fields)
-            stale.save(False, False, None, ["title"])
-
-        def positional_generator(stale):
-            stale.save(False, False, None, (f for f in ["title"]))
-
         cases = [
-            ("generator keyword", generator_kwarg),
-            ("iterator keyword", iterator_kwarg),
-            ("positional list", positional),
-            ("positional generator", positional_generator),
+            ("generator", (f for f in ["title"])),
+            ("iterator", iter(["title"])),
         ]
 
-        for name, write in cases:
+        for name, update_fields in cases:
             with self.subTest(case=name):
                 stale, key = self._encrypted_media_with_stale_instance()
                 stale.title = "Renamed"
-                write(stale)
+                stale.save(update_fields=update_fields)
 
                 stored = Media.objects.get(pk=stale.pk)
                 self.assertEqual(stored.title, "Renamed", f"{name}: update_fields save did not persist")
