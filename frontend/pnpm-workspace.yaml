@@ -1,0 +1,28 @@
+packages:
+  - packages/*
+
+# GitHub's dependency graph cannot read the two-document pnpm-lock.yaml that
+# pnpm 12 writes when it manages its own version, so Dependabot alerts would stop.
+pmOnFail: ignore
+
+overrides:
+  '@xmldom/xmldom': 0.8.15
+  browserslist: 4.29.5
+  flux>react:peer: ^19.2.4
+  follow-redirects: 1.16.2
+  glob: 14.0.7
+  handlebars: 4.7.10
+  ip-address: 10.7.5
+  lodash: 4.18.1
+  minimatch: 11.0.10
+  # anymatch and vite-plugin-static-copy need picomatch 2.
+  picomatch@^4: 4.0.7
+  postcss: 8.5.32
+  tar: 8.1.3
+
+allowBuilds:
+  '@parcel/watcher': true
+  es5-ext: true
+  esbuild: true
+  fsevents: true
+  ttf2woff2: true

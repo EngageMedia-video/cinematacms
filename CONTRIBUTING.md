@@ -28,13 +28,17 @@ Install the Python and frontend dependencies before you edit the code:
 uv sync --all-extras
 cd frontend
 npm i -g "$(node -p "require('./package.json').packageManager")"
-npm ci --no-fund --no-audit
+pnpm install --frozen-lockfile
+pnpm run build:packages
 cd ..
 ```
 
-The frontend requires Node.js 26 and the npm version that `packageManager`
+The frontend requires Node.js 26 and the pnpm version that `packageManager`
 declares in `frontend/package.json`. The `npm i -g` command above installs that
-version. Regenerate `frontend/package-lock.json` only with that npm version.
+version. pnpm does not switch to it by itself, so run the command again after the
+field changes. `frontend/` is one workspace with one lockfile,
+`frontend/pnpm-lock.yaml`. Change it only with that pnpm version. A package can
+import only the dependencies that its own `package.json` declares.
 
 ## Follow the coding standards
 
@@ -98,8 +102,8 @@ CI runs the lint and the Django tests on Python 3.14, the version in
 
 ```bash
 cd frontend
-npm run lint:modern
-npm run test:run
+pnpm run lint:modern
+pnpm run test:run
 cd ..
 make frontend-build
 ```
@@ -107,13 +111,13 @@ make frontend-build
 If you changed legacy frontend code, also run:
 
 ```bash
-npm --prefix frontend run lint:legacy
+pnpm --dir frontend run lint:legacy
 ```
 
 To inspect the informational coverage report, run:
 
 ```bash
-npm --prefix frontend run test:coverage
+pnpm --dir frontend run test:coverage
 ```
 
 Record the commands and manual checks in the pull request. For a UI change, add
