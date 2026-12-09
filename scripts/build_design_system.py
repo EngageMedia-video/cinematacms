@@ -3,7 +3,7 @@
 
 Usage:
     make design-system                              # build the bundle, then run this script
-    uv run python -m scripts.build_design_system    # after: npm --prefix frontend run build:design-system
+    uv run python -m scripts.build_design_system    # after: pnpm --dir frontend run build:design-system
 
 The export is the file set of the team's Cinemata design-system artifact. It is
 written to frontend/build/design-system/project/ and replaced on every run.
@@ -475,7 +475,7 @@ def main():
         bundle_code = (BUNDLE_DIR / "bundle.js").read_text()
         bundle_css = (BUNDLE_DIR / "bundle.css").read_text()
     except FileNotFoundError as error:
-        print(f"{error.filename} is missing. Run: npm --prefix frontend run build:design-system", file=sys.stderr)
+        print(f"{error.filename} is missing. Run: pnpm --dir frontend run build:design-system", file=sys.stderr)
         return 1
     snapshots = {
         slug: path.read_text() for slug in TEMPLATES.values() if (path := SNAPSHOT_DIR / f"{slug}.html").exists()

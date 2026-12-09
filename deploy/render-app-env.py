@@ -120,6 +120,10 @@ PROCESS_COUNT_SETTINGS = (
     "CINEMATA_CELERY_WHISPER_CONCURRENCY",
 )
 POSITIVE_INTEGER = re.compile(r"[1-9][0-9]*")
+# Installers before /opt/bento4 unpacked the Bento4 SDK into the checkout.
+LEGACY_MP4HLS_COMMAND = (
+    Path(__file__).resolve().parents[1] / "Bento4-SDK-1-6-0-632.x86_64-unknown-linux" / "bin" / "mp4hls"
+)
 
 
 def parse_env(path):
@@ -257,6 +261,8 @@ def main():
     values.setdefault("OBSERVABILITY_REFERENCE_RATE_LIMIT", "30")
     values.setdefault("OBSERVABILITY_REFERENCE_RATE_WINDOW_SECONDS", "60")
     values.setdefault("OBSERVABILITY_REFERENCE_MAX_BODY_BYTES", "1024")
+    if LEGACY_MP4HLS_COMMAND.is_file():
+        values.setdefault("MP4HLS_COMMAND", serialize(LEGACY_MP4HLS_COMMAND))
     values["OTEL_ENABLED"] = args.otel_enabled
     values.setdefault("OTEL_SERVICE_NAME", "cinematacms")
     values.setdefault("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318/v1/traces")

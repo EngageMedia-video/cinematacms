@@ -801,10 +801,10 @@ def contact_user(request, username):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    # The subject is interpolated into an email Subject header. A newline would
-    # make Django raise BadHeaderError from EmailMessage.message() — which is
-    # NOT swallowed by fail_silently (that only covers SMTP send errors) — so an
-    # unvalidated newline turns into a 500. Reject it here as a 400 instead.
+    # The subject is interpolated into an email Subject header. The mail backend
+    # raises on a newline, which fail_silently does not swallow (it only covers
+    # SMTP send errors), so an unvalidated newline turns into a 500. Reject it
+    # here as a 400 instead.
     if "\n" in form_subject or "\r" in form_subject:
         return Response(
             {"detail": "Subject may not contain line breaks"},

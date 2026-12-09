@@ -54,7 +54,7 @@ CinemataCMS is a Django-based video content management system built on MediaCMS,
 - **Frontend:** React 19, Vite, SCSS
 - **Task Processing:** Celery (beat, long, short, whisper queues)
 - **Media Processing:** FFmpeg, WhisperCPP (ASR/transcription)
-- **Package Management:** uv (Python), npm (JavaScript)
+- **Package Management:** uv (Python), pnpm (JavaScript)
 - **Infrastructure:** Docker & Docker Compose
 
 **Core Features:**
@@ -159,21 +159,21 @@ These versions are tested and confirmed working:
 | **FriBiDi** | 1.0+ | For the text layout of non-Latin names on profile share cards, see note below |
 | **Docker** | 20.10+ | Docker Compose included |
 | **uv** | Latest | Python package manager |
-| **npm** | 11.20.0 | Pinned by `packageManager` in `frontend/package.json`, see note below |
+| **pnpm** | 12.26.0 | Pinned by `packageManager` in `frontend/package.json`, see note below |
 
 > **⚠️ Important:** Node.js v26.x is required for the frontend build.
 
-> **⚠️ Use the pinned npm.** The `packageManager` field in `frontend/package.json` pins
-> the npm version. A Node 26 release can bundle a different npm, so install the pinned
-> version after installing Node:
+> **⚠️ Use the pinned pnpm.** The `packageManager` field in `frontend/package.json` pins
+> the pnpm version. pnpm does not switch to that version by itself, so install it after
+> installing Node, and again after the field changes:
 >
 > ```bash
 > cd frontend
 > npm i -g "$(node -p "require('./package.json').packageManager")"
-> npm --version   # must match packageManager
+> pnpm --version   # must match packageManager
 > ```
 >
-> Regenerate `package-lock.json` only with that npm version.
+> Change `pnpm-lock.yaml` only with that pnpm version.
 
 > **FriBiDi for share cards.** Pillow loads FriBiDi at runtime for its Raqm text layout.
 > The profile share card needs Raqm to draw Thai, Indic, Arabic and other names that
@@ -630,7 +630,7 @@ VITE_DEV_MODE=True make dev-server
 make frontend-dev
 
 # Or directly:
-# cd frontend && npm run dev
+# cd frontend && pnpm run dev
 ```
 
 Browse the app at **http://127.0.0.1:8000** as usual. Vite's HMR server runs on port 5173 in the background -- Django automatically injects the HMR client when `VITE_DEV_MODE=True` is set. CSS and JS changes reflect instantly without a full page reload.
@@ -819,7 +819,7 @@ uv run manage.py shell
 VITE_DEV_MODE=True make frontend-dev
 
 # Or directly:
-cd frontend && npm run dev
+cd frontend && pnpm run dev
 
 # Browse at http://127.0.0.1:8000 (Django injects HMR client automatically)
 ```
@@ -831,7 +831,7 @@ cd frontend && npm run dev
 make frontend-build
 
 # Or step-by-step:
-cd frontend && npm run build
+cd frontend && pnpm run build
 uv run manage.py collectstatic --noinput
 
 # Quick build (main app only, skips packages)
@@ -846,25 +846,23 @@ make frontend-clean
 If working on packages (`media-player`, `vjs-plugin`, etc.):
 
 ```bash
-# Navigate to package
-cd frontend/packages/media-player
+cd frontend
 
-# Install dependencies
-npm install
+# One install covers every package
+pnpm install --frozen-lockfile
 
-# Build package
-npm run build
+# Build one package
+pnpm --filter ./packages/media-player run build
 
-# Return to main frontend and rebuild
-cd ../..
-npm run build
+# Rebuild the main frontend
+pnpm run build
 ```
 
-**Available NPM Scripts:**
+**Available Scripts:**
 
-- `npm run dev` - Vite development server with HMR
-- `npm run build` - Vite production build
-- `npm run preview` - Preview production build locally
+- `pnpm run dev` - Vite development server with HMR
+- `pnpm run build` - Vite production build
+- `pnpm run preview` - Preview production build locally
 
 **Creating New Components:**
 
@@ -1345,7 +1343,7 @@ Import in main stylesheet or component.
 make frontend-build
 
 # Or manually:
-cd frontend && npm run build
+cd frontend && pnpm run build
 cd .. && uv run manage.py collectstatic --noinput
 ```
 
@@ -1354,13 +1352,12 @@ cd .. && uv run manage.py collectstatic --noinput
 If modifying `media-player` or `vjs-plugin`:
 
 ```bash
-# Build package first
-cd frontend/packages/media-player
-npm install && npm run build
+# Build the packages first
+cd frontend
+pnpm install --frozen-lockfile && pnpm run build:packages
 
 # Then build main app
-cd ../..
-npm run build
+pnpm run build
 ```
 
 ### Using React Contexts
@@ -1852,7 +1849,7 @@ make docker-restart
 ```bash
 # Clean and rebuild
 make frontend-clean
-cd frontend && npm install
+cd frontend && pnpm install --frozen-lockfile
 make frontend-build
 
 # Check Node version
@@ -1955,8 +1952,8 @@ node --version  # Should output v26.x
 
 # Reinstall frontend dependencies
 cd frontend
-rm -rf node_modules package-lock.json
-npm install
+rm -rf node_modules packages/*/node_modules
+pnpm install --frozen-lockfile
 ```
 
 ### Database Migration Errors

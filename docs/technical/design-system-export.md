@@ -26,7 +26,7 @@ make design-system
 
 This runs two steps:
 
-1. `npm --prefix frontend run build:design-system` bundles the shared components, their stories, React and the compiled site CSS into `frontend/build/design-system/bundle/`, and records each component's stories and props in `catalog.json` there.
+1. `pnpm --dir frontend run build:design-system` bundles the shared components, their stories, React and the compiled site CSS into `frontend/build/design-system/bundle/`, and records each component's stories and props in `catalog.json` there.
 2. `uv run python -m scripts.build_design_system` writes the export to `frontend/build/design-system/project/`, replacing what was there.
 
 The output is build output. It is ignored by Git and is not committed.

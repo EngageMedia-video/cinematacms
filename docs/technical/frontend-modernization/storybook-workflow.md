@@ -32,7 +32,7 @@ Run all Storybook commands from `frontend/`.
 ### Start Storybook
 
 ```bash
-npm run storybook
+pnpm run storybook
 ```
 
 This starts the local Storybook dev server on port `6006`.
@@ -40,7 +40,7 @@ This starts the local Storybook dev server on port `6006`.
 ### Build Static Storybook
 
 ```bash
-npm run build-storybook
+pnpm run build-storybook
 ```
 
 This creates a production-ready static build in:
@@ -52,19 +52,19 @@ frontend/storybook-static/
 ### Run Component Tests
 
 ```bash
-npm run test:components
+pnpm run test:components
 ```
 
 or a focused run:
 
 ```bash
-npm run test:run -- src/features/shared/components/TabView/TabView.test.jsx
+pnpm run test:run -- src/features/shared/components/TabView/TabView.test.jsx
 ```
 
 ### Lint Modern Storybook and Component Files
 
 ```bash
-npm run lint:modern
+pnpm run lint:modern
 ```
 
 ## How Storybook Is Organized
@@ -163,7 +163,7 @@ Storybook can already be built as a static site, but there is currently no dedic
 
 That means the current deploy model is:
 
-1. Build Storybook locally or in CI with `npm run build-storybook`.
+1. Build Storybook locally or in CI with `pnpm run build-storybook`.
 2. Publish the generated `frontend/storybook-static/` directory to any static host.
 
 Examples of valid hosting targets:
@@ -179,7 +179,7 @@ Examples of valid hosting targets:
 From `frontend/`:
 
 ```bash
-npm run build-storybook
+pnpm run build-storybook
 ```
 
 Then publish the contents of:
@@ -199,7 +199,7 @@ Important notes:
 If you want to automate Storybook publishing later, the usual CI flow is:
 
 1. install frontend dependencies
-2. run `npm run build-storybook` from `frontend/`
+2. run `pnpm run build-storybook` from `frontend/`
 3. upload `frontend/storybook-static/` as a build artifact
 4. deploy that artifact to your static host
 

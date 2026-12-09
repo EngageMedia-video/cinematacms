@@ -32,7 +32,7 @@ Apply these project rules:
 
 ## Protect Django request boundaries
 
-Follow the [Django 5.2 security guidance](https://docs.djangoproject.com/en/5.2/topics/security/).
+Follow the [Django 6.0 security guidance](https://docs.djangoproject.com/en/6.0/topics/security/).
 
 - Enforce authentication, authorization, and object access on the server. A
   hidden frontend control is not an access check.
@@ -65,7 +65,7 @@ as a field option, `UniqueConstraint`, or `CheckConstraint`.
 - Test both the successful commit and the rollback path for a transactional
   operation.
 
-Read the [Django transaction documentation](https://docs.djangoproject.com/en/5.2/topics/db/transactions/)
+Read the [Django transaction documentation](https://docs.djangoproject.com/en/6.0/topics/db/transactions/)
 before changing a transaction boundary.
 
 ## Keep Django queries deliberate
@@ -82,7 +82,7 @@ before changing a transaction boundary.
 - Add `assertNumQueries()` coverage when a query count is part of a regression or
   a performance-sensitive contract.
 
-The [Django database optimization guide](https://docs.djangoproject.com/en/5.2/topics/db/optimization/)
+The [Django database optimization guide](https://docs.djangoproject.com/en/6.0/topics/db/optimization/)
 defines the ORM behavior behind these rules.
 
 ## Write safe Django migrations
@@ -112,7 +112,7 @@ defines the ORM behavior behind these rules.
   unpopulated.
 - Test the forward migration. Test the reverse migration when it is supported.
 
-Use the [Django migration guidance](https://docs.djangoproject.com/en/5.2/howto/writing-migrations/)
+Use the [Django migration guidance](https://docs.djangoproject.com/en/6.0/howto/writing-migrations/)
 for data migrations, non-atomic migrations, and migration ordering.
 
 ## Test observable behavior
@@ -334,7 +334,7 @@ reduced-motion behavior. Check each affected viewport and theme.
 
 - Change a dependency declaration and its lockfile in the same change.
 - Use the package manager and version declared by the repository.
-- Regenerate `frontend/package-lock.json` only with the npm version that
+- Change `frontend/pnpm-lock.yaml` only with the pnpm version that
   `packageManager` declares in `frontend/package.json`.
 - Explain why a new production dependency is necessary.
 - Keep dependency-only updates separate from feature work unless the feature

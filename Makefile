@@ -279,23 +279,23 @@ frontend-build:
 
 frontend-dev:
 	@echo "Starting frontend development server..."
-	cd frontend && npm run dev
+	cd frontend && pnpm run dev
 
 storybook:
 	@echo "Starting Storybook..."
-	cd frontend && npm run storybook
+	cd frontend && pnpm run storybook
 
 storybook-build:
 	@echo "Building Storybook..."
-	cd frontend && npm run build-storybook
+	cd frontend && pnpm run build-storybook
 
 storybook-test:
 	@echo "Running shared component tests..."
-	cd frontend && npm run test:components
+	cd frontend && pnpm run test:components
 
 design-system:
 	@echo "Building the design-system export..."
-	npm --prefix frontend run build:design-system
+	cd frontend && pnpm run build:design-system
 	uv run python -m scripts.build_design_system
 
 frontend-clean:
@@ -312,7 +312,7 @@ frontend-clean:
 # Quick development build command
 quick-build:
 	@echo "Quick frontend build (main app only)..."
-	cd frontend && npm run build
+	cd frontend && pnpm run build
 	python manage.py collectstatic --noinput
 	@echo "Quick build complete!"
 

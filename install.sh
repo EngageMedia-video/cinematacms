@@ -296,28 +296,6 @@ install_bento4() {
     echo "Bento4 installed to $install_dir"
 }
 
-install_project_npm() {
-    local package_file="$1"
-    local package_manager
-    local expected_version
-    local installed_version
-
-    [ -f "$package_file" ] || fail "frontend package file not found at $package_file"
-    package_manager=$(node -e 'console.log(require(process.argv[1]).packageManager)' "$package_file") || \
-        fail "could not read packageManager from $package_file"
-    case "$package_manager" in
-        npm@*)
-            expected_version="${package_manager#npm@}"
-            expected_version="${expected_version%%+*}"
-            ;;
-        *) fail "unsupported frontend package manager $package_manager" ;;
-    esac
-    npm install --global "$package_manager" || fail "could not install $package_manager"
-    installed_version=$(npm -v) || fail "could not read the installed npm version"
-    [ "$installed_version" = "$expected_version" ] || \
-        fail "expected npm $expected_version after installation; found $installed_version"
-}
-
 configure_package_manager() {
     if [ "${NON_INTERACTIVE:-false}" = true ]; then
         export DEBIAN_FRONTEND=noninteractive
@@ -515,7 +493,7 @@ CURRENT_STEP="database initialization"
 su -c "psql -c \"CREATE USER mediacms WITH ENCRYPTED PASSWORD 'mediacms'\"" postgres
 su -c "psql -c \"CREATE DATABASE mediacms OWNER mediacms\"" postgres
 
-CURRENT_STEP="Node.js and npm installation"
+CURRENT_STEP="Node.js and pnpm installation"
 echo 'Installing Node.js v26 LTS...'
 # Resolve install-nodejs.sh relative to this script's own location, so the
 # installer works regardless of where the repository was cloned or the current
@@ -533,12 +511,10 @@ if [ -f "$NODEJS_SCRIPT" ]; then
         [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
         # Ensure Node is on PATH in this shell
         nvm use --silent default >/dev/null 2>&1 || nvm use --silent 26 >/dev/null 2>&1
-        if ! node -v || ! npm -v; then
-            echo "Error: node/npm not on PATH after install"
+        if ! node -v || ! pnpm --version; then
+            echo "Error: node/pnpm not on PATH after install"
             exit 1
         fi
-        install_project_npm "$SCRIPT_DIR/frontend/package.json"
-        hash -r
     else
         echo "Error: Node.js installation script failed"; exit 1
     fi
@@ -572,13 +548,13 @@ create_runtime_environment /etc/cinematacms/app.env
 
 # Build frontend if Node.js is available
 CURRENT_STEP="frontend build"
-if command -v node &> /dev/null && command -v npm &> /dev/null; then
+if command -v node &> /dev/null && command -v pnpm &> /dev/null; then
     echo "Building frontend assets..."
     if ! ./scripts/build_frontend.sh; then
         echo "Error: Frontend build failed. Aborting installation."; exit 1
     fi
 else
-    echo "Warning: Node.js/npm not found, skipping frontend build"
+    echo "Warning: Node.js/pnpm not found, skipping frontend build"
     echo "Running collectstatic only..."
     python manage.py collectstatic --noinput --verbosity=2
 fi

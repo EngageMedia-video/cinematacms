@@ -19,10 +19,10 @@ Inspect the changed paths and select every applicable group:
   `uv run python manage.py makemigrations --check` for model or migration work.
 - For broad backend changes, run
   `make test TEST_ARGS="--noinput --exclude-tag=requires-whisper"`.
-- For modern frontend code, run `npm run lint:modern` and `npm run test:run`
+- For modern frontend code, run `pnpm run lint:modern` and `pnpm run test:run`
   from `frontend/`. Run `make frontend-build` when entries, packages, assets,
   templates, or build configuration change.
-- For legacy frontend code, also run `npm run lint:legacy` from `frontend/`.
+- For legacy frontend code, also run `pnpm run lint:legacy` from `frontend/`.
 - For `.github/scripts/`, run its Node test files. For workflow changes, inspect
   event permissions, untrusted checkout behavior, and exact status-check names.
 - For documentation-only changes, verify referenced paths, commands, links, and
