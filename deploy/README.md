@@ -354,7 +354,9 @@ checkout keeps using that one: the release updater writes its path to
 
 In releases up to v3.5.0, the default named the older directory only, so a
 server without it created no HLS streams unless `MP4HLS_COMMAND` was set. After
-such a server is upgraded, queue the missing streams once:
+such a server is upgraded, check that the command exists
+(`ls /opt/bento4/bin/mp4hls`, or the path in `app.env`), because the tasks
+create nothing without it. Then queue the missing streams once:
 
 ```bash
 sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
