@@ -831,3 +831,160 @@ class ManageCommunityImpactTests(TestCase):
         response = self.client.get(f"/manage/film-impact/{self.impact.uid}/edit")
 
         self.assertEqual(response.status_code, 302)
+
+
+class ManageCommunityImpactCountsTests(TestCase):
+    """The status tabs show how many entries each status holds under the current filters."""
+
+    def setUp(self):
+        self.manager = create_test_user(username="impactcounts", password="testpass123", is_manager=True)
+        submitter = create_test_user(username="lintangdocs", password="testpass123")
+        rivers = create_test_media(submitter)
+        delta = create_test_media(submitter)
+        type(rivers).objects.filter(pk=rivers.pk).update(title="Rivers Remember")
+        type(delta).objects.filter(pk=delta.pk).update(title="Voices from the Delta")
+        rivers.refresh_from_db()
+        delta.refresh_from_db()
+        entries = [
+            (
+                rivers,
+                CommunityImpact.SCREENING,
+                CommunityImpact.WAITING_APPROVAL,
+                "Youth climate forum",
+                date(2026, 11, 20),
+            ),
+            (
+                delta,
+                CommunityImpact.ACADEMIC,
+                CommunityImpact.WAITING_APPROVAL,
+                "Journalism seminar",
+                date(2026, 11, 10),
+            ),
+            (
+                rivers,
+                CommunityImpact.SCREENING,
+                CommunityImpact.WAITING_APPROVAL,
+                "Fishing cooperative",
+                date(2026, 11, 24),
+            ),
+            (delta, CommunityImpact.FEATURED, CommunityImpact.APPROVED, "Documentary newsletter", date(2026, 10, 30)),
+            (rivers, CommunityImpact.ACADEMIC, CommunityImpact.APPROVED, "University reading list", date(2026, 9, 1)),
+            (rivers, CommunityImpact.SCREENING, CommunityImpact.REJECTED, "Duplicate screening", date(2026, 11, 19)),
+        ]
+        for media, category, impact_status, title, event_date in entries:
+            CommunityImpact.objects.create(
+                media=media,
+                user=submitter,
+                category=category,
+                status=impact_status,
+                title=title,
+                event_date=event_date,
+            )
+        self.client.force_login(self.manager)
+
+    def counts(self, query=""):
+        response = self.client.get(f"/api/v1/manage_film_impact{query}")
+        self.assertEqual(response.status_code, 200)
+        return response.json()["counts"]
+
+    def test_counts_every_status_without_filters(self):
+        self.assertEqual(self.counts(), {"waiting_approval": 3, "approved": 2, "rejected": 1, "all": 6})
+
+    def test_counts_ignore_the_selected_status_tab(self):
+        response = self.client.get(f"/api/v1/manage_film_impact?status={CommunityImpact.APPROVED}")
+
+        self.assertEqual(response.json()["count"], 2)
+        self.assertEqual(response.json()["counts"], {"waiting_approval": 3, "approved": 2, "rejected": 1, "all": 6})
+
+    def test_counts_follow_each_filter(self):
+        cases = {
+            "?search=rivers": {"waiting_approval": 2, "approved": 1, "rejected": 1, "all": 4},
+            "?search=lintang": {"waiting_approval": 3, "approved": 2, "rejected": 1, "all": 6},
+            "?search=seminar": {"waiting_approval": 1, "approved": 0, "rejected": 0, "all": 1},
+            "?category=screening": {"waiting_approval": 2, "approved": 0, "rejected": 1, "all": 3},
+            "?category=academic": {"waiting_approval": 1, "approved": 1, "rejected": 0, "all": 2},
+            "?event_date_from=2026-11-01": {"waiting_approval": 3, "approved": 0, "rejected": 1, "all": 4},
+            "?event_date_to=2026-10-31": {"waiting_approval": 0, "approved": 2, "rejected": 0, "all": 2},
+            "?event_date_from=2026-11-15&event_date_to=2026-11-22": {
+                "waiting_approval": 1,
+                "approved": 0,
+                "rejected": 1,
+                "all": 2,
+            },
+            "?category=screening&search=forum&status=rejected": {
+                "waiting_approval": 1,
+                "approved": 0,
+                "rejected": 0,
+                "all": 1,
+            },
+        }
+        for query, expected in cases.items():
+            with self.subTest(query=query):
+                self.assertEqual(self.counts(query), expected)
+
+
+class ManageCommunityImpactLastEditorTests(TestCase):
+    """The review drawer names whoever last edited an entry from the manage page."""
+
+    def setUp(self):
+        self.manager = create_test_user(username="maimanager", password="testpass123", is_manager=True, name="Mai N")
+        submitter = create_test_user(username="talastudio", password="testpass123")
+        self.impact = CommunityImpact.objects.create(
+            media=create_test_media(submitter),
+            user=submitter,
+            category=CommunityImpact.SCREENING,
+            title="Open-air screening",
+            event_date=date(2026, 11, 24),
+        )
+        self.client.force_login(self.manager)
+
+    def entry_from_list(self):
+        results = self.client.get("/api/v1/manage_film_impact").json()["results"]
+        return next(result for result in results if result["uid"] == str(self.impact.uid))
+
+    def test_a_new_entry_has_no_last_editor(self):
+        self.assertIsNone(self.entry_from_list()["edited_by"])
+
+    def test_saving_from_the_manage_page_records_the_editor(self):
+        response = self.client.patch(
+            f"/api/v1/manage_film_impact/{self.impact.uid}",
+            data=json.dumps({"title": "Open-air screening at the harbour"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["edited_by"], {"username": "maimanager", "name": "Mai N"})
+        self.assertEqual(self.entry_from_list()["edited_by"], {"username": "maimanager", "name": "Mai N"})
+
+    def test_changing_the_status_records_the_editor(self):
+        self.client.patch(
+            f"/api/v1/manage_film_impact/{self.impact.uid}",
+            data=json.dumps({"status": CommunityImpact.APPROVED}),
+            content_type="application/json",
+        )
+
+        self.impact.refresh_from_db()
+        self.assertEqual(self.impact.edited_by, self.manager)
+
+    def test_a_rejected_edit_does_not_record_the_editor(self):
+        response = self.client.patch(
+            f"/api/v1/manage_film_impact/{self.impact.uid}",
+            data=json.dumps({"title": ""}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.impact.refresh_from_db()
+        self.assertIsNone(self.impact.edited_by)
+
+    def test_deleting_the_editor_keeps_the_entry(self):
+        self.client.patch(
+            f"/api/v1/manage_film_impact/{self.impact.uid}",
+            data=json.dumps({"status": CommunityImpact.APPROVED}),
+            content_type="application/json",
+        )
+
+        self.manager.delete()
+
+        self.impact.refresh_from_db()
+        self.assertIsNone(self.impact.edited_by)

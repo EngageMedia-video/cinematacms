@@ -20,6 +20,9 @@ class PageRollout:
 PAGES_IN_ROLLOUT: dict[str, PageRollout] = {
     "edit_profile": PageRollout(old_template="cms/user_edit.html", new_template="cms/user_edit_revamp.html"),
     "contact": PageRollout(old_template="cms/contact.html", new_template="cms/contact_revamp.html"),
+    "manage_film_impact": PageRollout(
+        old_template="cms/manage_film_impact.html", new_template="cms/manage_film_impact_revamp.html"
+    ),
 }
 
 

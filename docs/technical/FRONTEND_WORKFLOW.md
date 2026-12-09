@@ -137,9 +137,10 @@ Home, Media, Upload, Edit Media, and Profile always use `templates/base_modern.h
 Shell selection:
 
 - The migrated pages use their `*_revamp.html` templates.
-- Edit Profile and Contact are in rollout. Each keeps its v1 template and uses
-  its `*_revamp.html` template when its waffle flag is on: `ui_v2_edit_profile`
-  and `ui_v2_contact` (see `PAGES_IN_ROLLOUT` in `cms/ui_variant.py`).
+- Edit Profile, Contact and Manage Film Impact are in rollout. Each keeps its
+  v1 template and uses its `*_revamp.html` template when its waffle flag is on:
+  `ui_v2_edit_profile`, `ui_v2_contact` and `ui_v2_manage_film_impact` (see
+  `PAGES_IN_ROLLOUT` in `cms/ui_variant.py`).
 - Channel, History, Liked, and other unmigrated pages retain the legacy shell.
 - The base template declares the shell in its `ui_variant` block:
   `root.html` renders `<body data-ui-variant="v1">`, and

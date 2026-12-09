@@ -482,6 +482,23 @@ def manage_comments(request):
     return render(request, "cms/manage_comments.html", context)
 
 
+def _manage_film_impact_context(open_uid=None):
+    """What the v2 Film Impact page needs; an old edit link opens the list with that entry's drawer."""
+    config = {
+        "apiUrl": "/api/v1/manage_film_impact",
+        "pageUrl": reverse("manage_film_impact"),
+        "openUid": str(open_uid) if open_uid else None,
+        "pageSize": api_settings.PAGE_SIZE,
+        "categories": [{"value": value, "label": label} for value, label in CommunityImpact.CATEGORY_CHOICES],
+        "statuses": [{"value": value, "label": label} for value, label in CommunityImpact.STATUS_CHOICES],
+        "limits": {
+            "titleMaxLength": CommunityImpact._meta.get_field("title").max_length,
+            "detailsMaxWords": CommunityImpact.DETAILS_MAX_WORDS,
+        },
+    }
+    return {"manage_film_impact_page_config": config}
+
+
 @ensure_csrf_cookie
 def manage_film_impact(request):
     if request.user.is_anonymous:
@@ -496,8 +513,7 @@ def manage_film_impact(request):
     from cms.analytics import allow_workflow_analytics
 
     allow_workflow_analytics(request, "film_impact")
-    context = {}
-    return render(request, "cms/manage_film_impact.html", context)
+    return render(request, resolve_template(request, "manage_film_impact"), _manage_film_impact_context())
 
 
 @ensure_csrf_cookie
@@ -514,8 +530,7 @@ def manage_film_impact_edit(request, uid):
     from cms.analytics import allow_workflow_analytics
 
     allow_workflow_analytics(request, "film_impact_edit")
-    context = {}
-    return render(request, "cms/manage_film_impact.html", context)
+    return render(request, resolve_template(request, "manage_film_impact"), _manage_film_impact_context(uid))
 
 
 @ensure_csrf_cookie

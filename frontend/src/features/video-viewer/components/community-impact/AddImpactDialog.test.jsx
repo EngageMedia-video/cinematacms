@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AddImpactDialog, normalizeImpactLink } from './AddImpactDialog';
+import { AddImpactDialog, ImpactForm, normalizeImpactLink } from './AddImpactDialog';
 
 function fieldsPanel() {
 	return within(screen.getByTestId('impact-category-fields'));
@@ -470,6 +470,102 @@ describe('AddImpactDialog error reveal', () => {
 
 		expect(screen.getByLabelText('Title')).toHaveFocus();
 		expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: 'auto', block: 'center' });
+	});
+});
+
+describe('ImpactForm on a page with its own actions', () => {
+	const AWARD = {
+		uid: 'b3f1c2d4-0000-4000-8000-0000000000aa',
+		category: 'award',
+		title: 'Best Documentary',
+		organiser: 'Luang Prabang Film Festival',
+		year: 2026,
+		details: '',
+		url: '',
+	};
+
+	it('draws each action in the style the page gives it', () => {
+		render(
+			<ImpactForm
+				intro={false}
+				impact={AWARD}
+				actions={[
+					{
+						intent: 'save',
+						label: 'SAVE CHANGES',
+						busyLabel: 'SAVING...',
+						variant: 'secondary-outline',
+						className: 'border-current text-text-info',
+					},
+					{
+						intent: 'approve',
+						label: 'APPROVE',
+						busyLabel: 'APPROVING...',
+						className: 'bg-bg-success-strong',
+					},
+				]}
+			/>
+		);
+
+		expect(screen.getByRole('button', { name: 'SAVE CHANGES' })).toHaveClass('border-current', 'text-text-info');
+		expect(screen.getByRole('button', { name: 'APPROVE' })).toHaveClass('bg-bg-success-strong');
+		expect(screen.getByRole('button', { name: 'APPROVE' })).toHaveAttribute('type', 'submit');
+	});
+
+	it('keeps a year the entry already has, even one past this year', async () => {
+		const user = userEvent.setup();
+		const onSubmit = vi.fn();
+		// The server takes next year too, for a submitter whose new year has already begun.
+		const nextYear = new Date().getFullYear() + 1;
+		render(
+			<ImpactForm
+				intro={false}
+				impact={{ ...AWARD, year: nextYear }}
+				actions={[{ intent: 'save', label: 'SAVE CHANGES', busyLabel: 'SAVING...' }]}
+				onSubmit={onSubmit}
+			/>
+		);
+
+		await user.type(screen.getByLabelText('Recognition'), '!');
+		await user.click(screen.getByRole('button', { name: 'SAVE CHANGES' }));
+
+		expect(onSubmit).toHaveBeenCalledWith(
+			expect.objectContaining({ title: 'Best Documentary!', year: nextYear }),
+			'save'
+		);
+	});
+
+	it('still checks a year the manager changes', async () => {
+		const user = userEvent.setup();
+		const onSubmit = vi.fn();
+		const nextYear = new Date().getFullYear() + 1;
+		render(
+			<ImpactForm
+				intro={false}
+				impact={AWARD}
+				actions={[{ intent: 'save', label: 'SAVE CHANGES', busyLabel: 'SAVING...' }]}
+				onSubmit={onSubmit}
+			/>
+		);
+
+		await user.clear(screen.getByLabelText('Year'));
+		await user.type(screen.getByLabelText('Year'), String(nextYear));
+		await user.click(screen.getByRole('button', { name: 'SAVE CHANGES' }));
+
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(screen.getByText(`Enter a year between 1900 and ${nextYear - 1}.`)).toBeVisible();
+	});
+
+	it('tells the page when a value changes', async () => {
+		const user = userEvent.setup();
+		const onValuesChange = vi.fn();
+		render(<ImpactForm intro={false} impact={AWARD} onValuesChange={onValuesChange} />);
+
+		await user.type(screen.getByRole('textbox', { name: /Given by/ }), '!');
+
+		expect(onValuesChange).toHaveBeenLastCalledWith(
+			expect.objectContaining({ organiser: 'Luang Prabang Film Festival!' })
+		);
 	});
 });
 
