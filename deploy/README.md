@@ -502,8 +502,8 @@ Do these once, while the server still runs its old release.
 2. Re-enable each third-party source that you recorded.
 
    - PGDG: write the source again with the suite of the new release. The
-     upgrader may have renamed the file to `pgdg.list.distUpgrade` or commented
-     out its line:
+     upgrader renames the file, such as to `pgdg.list.distUpgrade` or
+     `pgdg.list.disabled`:
 
      ```bash
      echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" \
@@ -512,7 +512,13 @@ Do these once, while the server still runs its old release.
 
      If your recorded source used another key path in `signed-by`, keep that
      path.
-   - Grafana: its suite is `stable` on every release. Only re-enable the entry.
+   - Grafana: its suite is `stable` on every release. Write the entry that you
+     recorded again. For a Grafana that CinemataCMS installed:
+
+     ```bash
+     echo "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" \
+       | sudo tee /etc/apt/sources.list.d/grafana.list
+     ```
 
    Then update the packages from those sources:
 
@@ -546,7 +552,8 @@ Do these once, while the server still runs its old release.
    sudo ./deploy/apply-release-config.sh
    ```
 
-5. Check that no unit failed:
+5. Check that no unit failed. After a hop, `celery-exporter` from the
+   observability stack stays failed until step 7 rebuilds it:
 
    ```bash
    systemctl --failed
