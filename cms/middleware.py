@@ -190,7 +190,7 @@ class SessionRefreshMiddleware:
             return response
         age = session.get_expiry_age()
         remaining = session_cache.ttl(session.cache_key)
-        if not remaining or remaining > age * 7 / 8 or not session_cache.expire(session.cache_key, age):
+        if remaining is None or remaining > age * 7 / 8 or not session_cache.expire(session.cache_key, age):
             return response
         if not session.get_expire_at_browser_close():
             response.set_cookie(

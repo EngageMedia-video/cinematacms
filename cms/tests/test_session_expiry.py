@@ -24,7 +24,7 @@ urlpatterns = [path("concurrent/", save_from_a_concurrent_request), path("", inc
 
 @override_settings(SESSION_COOKIE_AGE=SESSION_AGE, ROOT_URLCONF=__name__)
 class SessionExpiryTests(TestCase):
-    """A session ends after SESSION_COOKIE_AGE seconds without a request, not that long after login."""
+    """A signed-in request restarts the session age, so a session ends after a stretch without requests, not after login."""
 
     def setUp(self):
         get_user_model().objects.create_user(username="viewer", email="viewer@example.org", password="viewer-password")
