@@ -81,17 +81,32 @@ jobs:
           echo "Using base branch: $BASE_BRANCH"
           git fetch origin "$BASE_BRANCH" || git fetch origin
 
-          # Extract changed dependencies from pyproject.toml
-          if git diff "origin/$BASE_BRANCH" -- pyproject.toml | grep -E "^\+.*=" > /tmp/changed_deps.txt; then
-            echo "Changed dependencies:"
-            cat /tmp/changed_deps.txt
+          # Compare the parsed dependency lists, so a tool setting such as a
+          # Ruff per-file ignore is not read as a dependency.
+          git show "origin/$BASE_BRANCH:pyproject.toml" > /tmp/base_pyproject.toml
+          CHANGED_DEP=$(uv run --no-project --python "$PYTHON_VERSION" python - <<'PY'
+          import re
+          import tomllib
 
-            # Extract the first changed dependency name and version
-            CHANGED_DEP=$(cat /tmp/changed_deps.txt | head -1 | sed 's/^+[[:space:]]*//' | sed 's/"//g' | sed 's/[><=~!].*//' | tr -d ',' | xargs)
-            echo "changed_dep=${CHANGED_DEP}" >> $GITHUB_OUTPUT
+          def specs(path):
+              with open(path, "rb") as file:
+                  data = tomllib.load(file)
+              project = data.get("project", {})
+              found = set(project.get("dependencies", []))
+              for group in project.get("optional-dependencies", {}).values():
+                  found.update(group)
+              for group in data.get("dependency-groups", {}).values():
+                  found.update(spec for spec in group if isinstance(spec, str))
+              return found
+
+          changed = sorted(specs("pyproject.toml") - specs("/tmp/base_pyproject.toml"))
+          print(re.split(r"[\s\[<>=~!;]", changed[0], maxsplit=1)[0] if changed else "")
+          PY
+          )
+          echo "changed_dep=${CHANGED_DEP}" >> $GITHUB_OUTPUT
+          if [ -n "$CHANGED_DEP" ]; then
             echo "Primary changed dependency: ${CHANGED_DEP}"
           else
-            echo "changed_dep=" >> $GITHUB_OUTPUT
             echo "No direct dependency changes found in pyproject.toml"
           fi
 
