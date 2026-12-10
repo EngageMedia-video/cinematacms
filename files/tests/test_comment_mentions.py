@@ -7,7 +7,9 @@ from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 
 from files.models import Comment, Media
-from notifications.models import Notification, NotificationChannel, NotificationPreference, NotificationType
+from notifications.models import Notification, NotificationPreference, NotificationType
+from notifications.registry import EMAIL, IN_APP
+from notifications.tests.helpers import run_on_commit
 
 User = get_user_model()
 
@@ -40,7 +42,7 @@ def _create_media(user, title="Mention Film", friendly_token="mention-tok", stat
     return media
 
 
-@patch("notifications.tasks.send_notification_email.delay")
+@patch("notifications.channels.EmailChannel.deliver")
 class CommentMentionNotificationTest(TestCase):
     def setUp(self):
         self.author = _create_user("comment_author")
@@ -48,7 +50,7 @@ class CommentMentionNotificationTest(TestCase):
         self.mentioned = _create_user("mentioned_user")
         self.media = _create_media(self.owner)
         self.url = f"/api/v1/media/{self.media.friendly_token}/comments"
-        self.client = Client()
+        self.client = run_on_commit(self, Client())
         self.client.login(username="comment_author", password=PASSWORD)
 
     def _post(self, text):
@@ -189,15 +191,12 @@ class CommentMentionNotificationTest(TestCase):
         self.assertNotIn("Locked Film", message)
         self.assertEqual(message, "media_owner mentioned you in a comment")
 
-    def test_the_mention_email_never_carries_a_hidden_title(self, _):
+    def test_the_mention_email_never_carries_a_hidden_title(self, send_email):
         """The title must be gone before the row is written; an email cannot be un-sent.
 
-        Asserted on the envelope handed to the delivery layer, which is where the
-        message text is finalised, rather than on a sent message: delivery is
-        deferred to a Celery task on transaction commit.
+        Asserted on the rendered email handed to the email Delivery channel, which puts that subject and body
+        in the envelope unchanged.
         """
-        from notifications.tasks import send_notification_email
-
         media = self._password_protected_media()
         self.client.login(username="media_owner", password=PASSWORD)
         self.client.post(
@@ -206,14 +205,11 @@ class CommentMentionNotificationTest(TestCase):
             content_type="application/json",
         )
 
-        notification = self._mentions_for(self.mentioned).get()
-        with patch("notifications.tasks.enqueue") as enqueue:
-            send_notification_email(notification.id)
-
-        enqueue.assert_called_once()
-        envelope = enqueue.call_args.args[0]
-        self.assertNotIn("Locked Film", envelope.subject)
-        self.assertNotIn("Locked Film", envelope.text_body)
+        send_email.assert_called_once()
+        notification, rendered = send_email.call_args.args
+        self.assertEqual(notification.recipient, self.mentioned)
+        self.assertNotIn("Locked Film", rendered.email_subject)
+        self.assertNotIn("Locked Film", rendered.email_body)
 
     def test_private_media_mention_hides_the_title(self, _):
         private_media = _create_media(
@@ -235,7 +231,7 @@ class CommentMentionNotificationTest(TestCase):
         self.assertNotIn("Secret Film", self._mentions_for(self.mentioned).get().message)
 
 
-@patch("notifications.tasks.send_notification_email.delay")
+@patch("notifications.channels.EmailChannel.deliver")
 class CommentMentionPreferenceTest(TestCase):
     """Issue #864: the Mentions switch on the settings panel decides what a mention sends."""
 
@@ -245,25 +241,22 @@ class CommentMentionPreferenceTest(TestCase):
         self.mentioned = _create_user("mentioned_user")
         self.media = _create_media(self.owner)
         self.url = f"/api/v1/media/{self.media.friendly_token}/comments"
-        self.client = Client()
+        self.client = run_on_commit(self, Client())
         self.client.login(username="comment_author", password=PASSWORD)
 
     def _post(self, text):
-        # Run on_commit callbacks so a queued email is visible to the assertions.
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(self.url, data=json.dumps({"text": text}), content_type="application/json")
+        response = self.client.post(self.url, data=json.dumps({"text": text}), content_type="application/json")
         self.assertEqual(response.status_code, 201)
         return response
 
     def _set_preferences(self, user, **channels):
-        NotificationPreference.objects.create(user=user, **channels)
+        NotificationPreference.objects.create(user=user, channels_by_type=channels)
 
     def _emailed_recipients(self, send_email):
-        notification_ids = [call.args[0] for call in send_email.call_args_list]
-        return list(Notification.objects.filter(id__in=notification_ids).values_list("recipient__username", flat=True))
+        return [call.args[0].recipient.username for call in send_email.call_args_list]
 
     def test_mentions_off_sends_neither_a_notification_nor_an_email(self, send_email):
-        self._set_preferences(self.mentioned, on_mention=NotificationChannel.NONE)
+        self._set_preferences(self.mentioned, mention=[])
 
         self._post("hey @mentioned_user look at this")
 
@@ -271,7 +264,7 @@ class CommentMentionPreferenceTest(TestCase):
         self.assertNotIn("mentioned_user", self._emailed_recipients(send_email))
 
     def test_mentions_on_app_sends_the_notification_without_an_email(self, send_email):
-        self._set_preferences(self.mentioned, on_mention=NotificationChannel.IN_APP)
+        self._set_preferences(self.mentioned, mention=[IN_APP])
 
         self._post("hey @mentioned_user look at this")
 
@@ -282,7 +275,7 @@ class CommentMentionPreferenceTest(TestCase):
         self.assertNotIn("mentioned_user", self._emailed_recipients(send_email))
 
     def test_mentions_on_email_sends_the_notification_and_an_email(self, send_email):
-        self._set_preferences(self.mentioned, on_mention=NotificationChannel.EMAIL)
+        self._set_preferences(self.mentioned, mention=[IN_APP, EMAIL])
 
         self._post("hey @mentioned_user look at this")
 
@@ -296,8 +289,8 @@ class CommentMentionPreferenceTest(TestCase):
         """The comment switch still covers a comment on the owner's own film."""
         self._set_preferences(
             self.owner,
-            on_mention=NotificationChannel.NONE,
-            on_comment=NotificationChannel.EMAIL,
+            mention=[],
+            comment=[IN_APP, EMAIL],
         )
 
         self._post("thanks @media_owner")
@@ -312,8 +305,8 @@ class CommentMentionPreferenceTest(TestCase):
     def test_owner_with_mentions_and_comments_off_hears_nothing(self, send_email):
         self._set_preferences(
             self.owner,
-            on_mention=NotificationChannel.NONE,
-            on_comment=NotificationChannel.NONE,
+            mention=[],
+            comment=[],
         )
 
         self._post("thanks @media_owner")

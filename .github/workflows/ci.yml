@@ -24,57 +24,32 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "26"
-          cache: "npm"
-          cache-dependency-path: |
-            frontend/package-lock.json
-            frontend/packages/vjs-plugin-font-icons/package-lock.json
-            frontend/packages/vjs-plugin/package-lock.json
-            frontend/packages/media-player/package-lock.json
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
 
-      # setup-node installs the newest Node 26 release, and the npm it bundles
-      # can differ between releases. Install the npm pinned by packageManager so
-      # CI resolves the lockfile the same way contributors do.
-      - name: Pin npm to the version in packageManager
-        working-directory: frontend
-        run: |
-          npm i -g "$(node -p "require('./package.json').packageManager")"
-          npm --version
-
-      # Install frontend deps first: this populates frontend/node_modules
-      # (including `autoprefixer`, required by frontend/postcss.config.js which
-      # the workspace packages' vite builds pick up via upward config search)
-      # and installs the three workspace packages as symlinks back into
-      # frontend/packages/*, so their dist/ becomes visible to the final
-      # frontend build once they're built below.
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm ci --no-fund --no-audit
-
-      - name: Build workspace package — vjs-plugin-font-icons
-        working-directory: frontend/packages/vjs-plugin-font-icons
         run: |
-          npm ci --no-fund --no-audit
-          npm run build
+          pnpm --version
+          pnpm install --frozen-lockfile
 
-      - name: Build workspace package — vjs-plugin
-        working-directory: frontend/packages/vjs-plugin
-        run: |
-          npm ci --no-fund --no-audit
-          npm run build
-
-      - name: Build workspace package — media-player
-        working-directory: frontend/packages/media-player
-        run: |
-          npm ci --no-fund --no-audit
-          npm run build
+      # The app imports the workspace packages from their dist/, so they build first.
+      - name: Build workspace packages
+        working-directory: frontend
+        run: pnpm run build:packages
 
       - name: Lint frontend (modern track)
         working-directory: frontend
-        run: npm run lint:modern
+        run: pnpm run lint:modern
 
       - name: Validate analytics coverage contract
         env:
@@ -85,11 +60,11 @@ jobs:
 
       - name: Lint frontend (legacy track)
         working-directory: frontend
-        run: npm run lint:legacy
+        run: pnpm run lint:legacy
 
       - name: Test frontend with coverage
         working-directory: frontend
-        run: npm run test:coverage
+        run: pnpm run test:coverage
 
       - name: Publish frontend coverage
         working-directory: frontend
@@ -104,7 +79,16 @@ jobs:
 
       - name: Build frontend
         working-directory: frontend
-        run: npm run build
+        run: pnpm run build
+
+      # Database rows and templates use fixed URLs under /static/images/ and
+      # /static/lib/, so the build must place these files at those paths.
+      - name: Check paths of copied static files
+        working-directory: frontend
+        run: |
+          for dir in images lib/Inter lib/BarlowSemiCondensed; do
+            diff -rq "src/static/$dir" "build/production/static/$dir"
+          done
 
       # upload-artifact skips hidden paths by default, which would drop
       # .vite/manifest.json. The archive carries the whole build as one file.
@@ -153,7 +137,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg imagemagick libmagic1
+          sudo apt-get install -y ffmpeg imagemagick libfribidi0 libmagic1
 
       - name: Install Python dependencies
         run: uv sync --all-extras
@@ -285,7 +269,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg imagemagick libmagic1
+          sudo apt-get install -y ffmpeg imagemagick libfribidi0 libmagic1
 
       - name: Install Python dependencies
         run: uv sync --all-extras

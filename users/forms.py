@@ -2,14 +2,17 @@ import logging
 
 from django import forms
 from django.apps import apps
+from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
 from django.utils.translation import gettext_lazy as _
 from kombu.exceptions import OperationalError
 
+from cms.form_fields import HttpURLField
 from files.lists import video_countries
 from files.tasks import subscribe_user
 
 from .models import Channel, User
+from .social_links import PLATFORMS
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +91,7 @@ class SignupForm(forms.Form):
 class UserForm(forms.ModelForm):
     class Meta:
         model = User
+        field_classes = {"home_page": HttpURLField}
         fields = (
             "name",
             "description",
@@ -105,6 +109,7 @@ class UserForm(forms.ModelForm):
             "is_curator",
             "allow_contact",
             "allow_mentions",
+            "share_card_gradient",
         )
 
     #        widgets = {
@@ -128,6 +133,20 @@ class UserForm(forms.ModelForm):
             self.fields.pop("is_manager")
             self.fields.pop("is_editor")
             self.fields.pop("is_curator")
+        if settings.SOCIAL_MEDIA_LINKS_MAX > 0:
+            names = [platform.name for platform in PLATFORMS]
+            self.fields["social_media_links"].help_text = (
+                f"Up to {settings.SOCIAL_MEDIA_LINKS_MAX} links, separated by commas. "
+                f"{', '.join(names[:-1])} and {names[-1]} show as your @handle. "
+                "Any other link shows its full address."
+            )
+        else:
+            self.fields.pop("social_media_links")
+        # A save that leaves the background out keeps the stored one.
+        self.fields["share_card_gradient"].required = False
+
+    def clean_share_card_gradient(self):
+        return self.cleaned_data.get("share_card_gradient") or self.instance.share_card_gradient
 
 
 class ChannelForm(forms.ModelForm):

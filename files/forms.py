@@ -9,6 +9,7 @@ from django_recaptcha.fields import ReCaptchaField
 from cms.widgets import CSPReCaptchaV2Checkbox
 
 from .helpers import get_default_state
+from .media_operations import change_listing
 from .methods import is_mediacms_editor
 from .models import Language, Media, Subtitle, get_language_choices
 
@@ -55,6 +56,11 @@ class MediaForm(forms.ModelForm):
         widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
     )
 
+    # Declared rather than listed in Meta.fields, so the form never writes them to
+    # the instance: save() changes them through files.media_operations.
+    state = Media._meta.get_field("state").formfield()
+    is_reviewed = Media._meta.get_field("is_reviewed").formfield()
+
     # Add New Field Declarations to MediaForm
     # Override year_produced to handle dropdown + custom input
     year_produced = forms.CharField(required=True, label="Year Produced", widget=forms.Select())
@@ -98,8 +104,6 @@ class MediaForm(forms.ModelForm):
             "no_license",
             "enable_comments",
             "featured",
-            "is_reviewed",
-            "state",
             "password",
             "allow_download",
             "is_encrypted",
@@ -113,6 +117,8 @@ class MediaForm(forms.ModelForm):
     def __init__(self, user, *args, **kwargs):
         self.user = user
         super(MediaForm, self).__init__(*args, **kwargs)
+        for name in ("state", "is_reviewed"):
+            self.initial.setdefault(name, getattr(self.instance, name))
         # Update Year Choices Generation
         # Generate year choices with "other" option
         current_year = datetime.now().year
@@ -329,35 +335,30 @@ class MediaForm(forms.ModelForm):
             # An upload stays private only until its details are first saved, so
             # judge the first choice against the state the upload would default to.
             stored_state = get_default_state(user=self.instance.user)
+        visibility = state
         if state != stored_state:
             if not is_mediacms_editor(self.user):
                 if settings.PORTAL_WORKFLOW == "private":
-                    self.instance.state = "private"
+                    visibility = "private"
                 if settings.PORTAL_WORKFLOW == "unlisted":
                     if state == "public":
-                        self.instance.state = stored_state
+                        visibility = stored_state
                 if settings.PORTAL_WORKFLOW == "private_verified":
                     # only for advanced users, allow from public/private to unlisted but not
                     # from private/unlisted to public
-                    if self.user.advancedUser:
-                        if state == "public":
-                            pass
-                            # allow
-                            # self.instance.state = self.initial['state']
-                    else:
-                        self.instance.state = "private"
+                    if not self.user.advancedUser:
+                        visibility = "private"
 
         has_visibility_schedule = bool(data.get("visibility_start_date") or data.get("visibility_expires_at"))
         visibility_fields_submitted = "visibility_start" in self.data or "visibility_end" in self.data
-        is_new_instance = not self.instance.pk
         if has_visibility_schedule:
             self.instance.visibility_start_date = data.get("visibility_start_date")
             self.instance.visibility_expires_at = data.get("visibility_expires_at")
             # Preserve an existing after-expiry preference; default to "private" only when absent.
             if not self.instance.visibility_after_expiry:
                 self.instance.visibility_after_expiry = "private"
-            self.instance.visibility_window_state = self.instance.state
-            self.instance.state = self.instance.expected_visibility_state(timezone.now())
+            self.instance.visibility_window_state = visibility
+            visibility = self.instance.expected_visibility_state(timezone.now())
         elif visibility_fields_submitted:
             self.instance.visibility_start_date = None
             self.instance.visibility_expires_at = None
@@ -386,19 +387,13 @@ class MediaForm(forms.ModelForm):
 
         media = super(MediaForm, self).save(*args, **kwargs)
 
-        # Media.save() resets state via get_default_state() on creation (no pk
-        # before super().save()). Re-apply the scheduled state after the row
-        # exists so it isn't clobbered by that default.
-        if is_new_instance and has_visibility_schedule:
-            scheduled_state = media.expected_visibility_state(timezone.now())
-            type(media).objects.filter(pk=media.pk).update(
-                state=scheduled_state,
-                visibility_start_date=media.visibility_start_date,
-                visibility_expires_at=media.visibility_expires_at,
-                visibility_after_expiry=media.visibility_after_expiry,
-                visibility_window_state=media.visibility_window_state,
-            )
-            media.state = scheduled_state
+        # After the row exists: inserting a new media resets its state to the default.
+        change_listing(
+            media,
+            self.user,
+            visibility=visibility,
+            approved=data.get("is_reviewed") if "is_reviewed" in self.fields else None,
+        )
 
         return media
 
@@ -437,7 +432,8 @@ class EditSubtitleForm(forms.Form):
 
 class ContactForm(forms.Form):
     from_email = forms.EmailField(required=True)
-    name = forms.CharField(required=False)
+    # The Contact design (#681) asks every visitor for a name; members send under their account's name.
+    name = forms.CharField(required=True)
     message = forms.CharField(widget=forms.Textarea, required=True)
 
     def __init__(self, user, *args, **kwargs):

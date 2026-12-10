@@ -1,8 +1,15 @@
 """Shared settings for local and CI test runs."""
 
 import os
+import warnings
+
+from django.utils.deprecation import RemovedAfterNextVersionWarning, RemovedInNextVersionWarning
 
 from .settings import *  # noqa: F403
+
+# A Django deprecation fails the run, so the next upgrade does not start with a backlog.
+for django_deprecation in (RemovedInNextVersionWarning, RemovedAfterNextVersionWarning):
+    warnings.filterwarnings("error", category=django_deprecation)
 
 SECRET_KEY = "test-key-not-for-production"
 EMAIL_RECIPIENT_HMAC_KEY = "test-email-hmac-key-not-for-production"

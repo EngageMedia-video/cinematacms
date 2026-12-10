@@ -9,6 +9,7 @@ repos:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
       - id: end-of-file-fixer
+        exclude: ^static/lib/tinymce/\d+\.\d+\.\d+/  # Unmodified npm release files
       - id: check-yaml
       - id: check-json
         exclude: ^\.vscode/  # VS Code uses JSONC (JSON with Comments)
@@ -16,6 +17,8 @@ repos:
       - id: check-merge-conflict
       - id: check-added-large-files
         args: [--maxkb=1000]
+        # The share card's CJK, Tibetan and Sinhala fonts are larger (users/share_card_assets/fonts/README.md).
+        exclude: ^users/share_card_assets/fonts/.+\.ttf$
       - id: debug-statements
       - id: detect-private-key
         exclude: ^deploy/mediacms\.io_privkey\.pem$
@@ -32,10 +35,10 @@ repos:
 
   # ── Django ─────────────────────────────────────────────
   - repo: https://github.com/adamchainz/django-upgrade
-    rev: "1.25.0"
+    rev: "1.33.0"
     hooks:
       - id: django-upgrade
-        args: [--target-version, "5.2"]
+        args: [--target-version, "6.0"]
 
   # ── Frontend (Prettier) ────────────────────────────────
   - repo: https://github.com/pre-commit/mirrors-prettier
@@ -53,7 +56,10 @@ repos:
             frontend/build/|
             frontend/node_modules/|
             frontend/packages/media-player/dist/|
-            frontend/packages/ejs-compiled-loader/
+            frontend/packages/ejs-compiled-loader/|
+            # pnpm writes these files in its own format.
+            frontend/pnpm-lock\.yaml$|
+            frontend/pnpm-workspace\.yaml$
           )
 
   # ── Color tokens (tokens.json → tailwind.css) ──────────
@@ -98,3 +104,13 @@ repos:
         language: python
         pass_filenames: false
         files: ^scripts/
+
+  # ── Media listing fields (ADR 0002) ─────────────────────
+  - repo: local
+    hooks:
+      - id: media-listing-writes
+        name: Media state, review and encoding change only in files/media_operations.py
+        entry: python scripts/check_media_listing_writes.py
+        language: python
+        pass_filenames: false
+        types: [python]

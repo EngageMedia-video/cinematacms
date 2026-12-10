@@ -8,9 +8,9 @@ on:
       - 'uv.lock'
       - 'requirements.txt'
       - 'frontend/package.json'
-      - 'frontend/package-lock.json'
+      - 'frontend/pnpm-lock.yaml'
       - 'frontend/packages/*/package.json'
-      - 'frontend/packages/*/package-lock.json'
+      - 'frontend/pnpm-workspace.yaml'
   workflow_dispatch:  # Allow manual triggering
 
 env:
@@ -40,9 +40,9 @@ jobs:
               - 'requirements.txt'
             frontend:
               - 'frontend/package.json'
-              - 'frontend/package-lock.json'
+              - 'frontend/pnpm-lock.yaml'
+              - 'frontend/pnpm-workspace.yaml'
               - 'frontend/packages/*/package.json'
-              - 'frontend/packages/*/package-lock.json'
 
   python-dependency-check:
     name: Python Dependencies Check
@@ -68,6 +68,7 @@ jobs:
           sudo apt-get install -y \
             ffmpeg \
             imagemagick \
+            libfribidi0 \
             libmagic1
 
       - name: Extract changed dependency information
@@ -241,32 +242,17 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-          cache-dependency-path: |
-            frontend/package-lock.json
-            frontend/packages/vjs-plugin-font-icons/package-lock.json
-            frontend/packages/vjs-plugin/package-lock.json
-            frontend/packages/media-player/package-lock.json
-
-      # setup-node installs the newest Node 26 release, and the npm it bundles
-      # can differ between releases. Use the npm version declared by frontend.
-      - name: Pin npm to the version in packageManager
-        working-directory: frontend
-        run: |
-          package_manager="$(node -p "require('./package.json').packageManager")"
-          expected_npm="${package_manager#npm@}"
-          npm i -g "$package_manager"
-          actual_npm="$(npm --version)"
-
-          echo "Using npm at $(command -v npm)"
-          if [ "$actual_npm" != "$expected_npm" ]; then
-            echo "Expected npm $expected_npm, but npm --version returned $actual_npm"
-            exit 1
-          fi
+          cache: 'pnpm'
+          cache-dependency-path: frontend/pnpm-lock.yaml
 
       - name: Extract changed dependency information
         id: dep-info
@@ -295,108 +281,44 @@ jobs:
             echo "No direct dependency changes found in package.json"
           fi
 
-      - name: Validate npm dependency resolution
+      # The frozen install fails when a manifest and the lockfile disagree.
+      - name: Install and validate dependencies
+        working-directory: frontend
         run: |
-          echo "🔍 Validating npm dependency resolution..."
+          pnpm --version
+          pnpm install --frozen-lockfile
+          pnpm peers check
+          pnpm audit --audit-level moderate
 
-          package_dirs=(
-            frontend
-            frontend/packages/vjs-plugin-font-icons
-            frontend/packages/vjs-plugin
-            frontend/packages/media-player
-          )
-
-          for package_dir in "${package_dirs[@]}"; do
-            echo "Checking dependency resolution in ${package_dir}"
-            pushd "${package_dir}" >/dev/null
-
-            if [ -f package-lock.json ]; then
-              cp package-lock.json package-lock.json.backup
-            fi
-
-            rm -rf node_modules package-lock.json
-
-            if ! npm install --dry-run --no-fund --no-audit; then
-              echo "❌ npm dependency resolution failed in ${package_dir}"
-              if [ -f package-lock.json.backup ]; then
-                mv package-lock.json.backup package-lock.json
-              fi
-              popd >/dev/null
-              exit 1
-            fi
-
-            if [ -f package-lock.json.backup ]; then
-              mv package-lock.json.backup package-lock.json
-            fi
-
-            popd >/dev/null
-          done
-
-          echo "✅ npm dependency resolution successful"
-
-      - name: Install dependencies with validation
-        run: |
-          echo "📦 Installing npm dependencies..."
-
-          package_dirs=(
-            frontend/packages/vjs-plugin-font-icons
-            frontend/packages/vjs-plugin
-            frontend/packages/media-player
-            frontend
-          )
-
-          for package_dir in "${package_dirs[@]}"; do
-            echo "Installing and validating ${package_dir}"
-            pushd "${package_dir}" >/dev/null
-
-            if ! npm ci --no-fund --no-audit; then
-              echo "❌ npm dependency installation failed in ${package_dir}"
-              exit 1
-            fi
-
-            echo "🔍 Checking dependency tree integrity in ${package_dir}"
-            if ! npm ls --depth=0; then
-              echo "❌ Serious dependency tree issues detected in ${package_dir}"
-              exit 1
-            fi
-
-            echo "🔍 Auditing ${package_dir}"
-            npm audit --audit-level=moderate
-
-            popd >/dev/null
-          done
-
-          echo "✅ npm dependency tree validated"
-
-      - name: Compare npm dependency changes
+      - name: Compare frontend dependency changes
         working-directory: ./frontend
         run: |
-          echo "📊 Analyzing npm dependency changes..."
+          echo "📊 Analyzing frontend dependency changes..."
 
           # Get current dependency tree
-          npm ls --json --depth=0 > /tmp/new_npm_deps.json 2>/dev/null || echo '{}' > /tmp/new_npm_deps.json
+          pnpm ls -r --json --depth=0 > /tmp/new_deps.json 2>/dev/null || echo '{}' > /tmp/new_deps.json
 
           # Get base branch dependency tree for comparison
           BASE_BRANCH="${{ github.base_ref || github.event.repository.default_branch || 'main' }}"
           echo "Using base branch: $BASE_BRANCH"
 
-          git stash push -m "temp stash for npm comparison" || true
+          git stash push -m "temp stash for dependency comparison" || true
           git fetch origin "$BASE_BRANCH" || git fetch origin
           git checkout "origin/$BASE_BRANCH" || {
             echo "Could not checkout base branch for comparison"
-            echo '{}' > /tmp/old_npm_deps.json
+            echo '{}' > /tmp/old_deps.json
             git checkout -
             git stash pop || true
-            echo "Skipping npm dependency comparison due to checkout failure"
+            echo "Skipping the dependency comparison due to checkout failure"
             exit 0
           }
 
           # Install base dependencies
-          if npm ci --no-fund --no-audit >/dev/null 2>&1; then
-            npm ls --json --depth=0 > /tmp/old_npm_deps.json 2>/dev/null || echo '{}' > /tmp/old_npm_deps.json
+          if pnpm install --frozen-lockfile >/dev/null 2>&1; then
+            pnpm ls -r --json --depth=0 > /tmp/old_deps.json 2>/dev/null || echo '{}' > /tmp/old_deps.json
           else
             echo "Could not install base dependencies for comparison"
-            echo '{}' > /tmp/old_npm_deps.json
+            echo '{}' > /tmp/old_deps.json
           fi
 
           # Return to PR branch
@@ -405,8 +327,11 @@ jobs:
 
           # Show the differences using Node.js
           node -e "
-          const oldDeps = JSON.parse(require('fs').readFileSync('/tmp/old_npm_deps.json', 'utf8')).dependencies || {};
-          const newDeps = JSON.parse(require('fs').readFileSync('/tmp/new_npm_deps.json', 'utf8')).dependencies || {};
+          // pnpm lists one entry for each workspace project.
+          const read = (file) => Object.assign({}, ...[].concat(JSON.parse(require('fs').readFileSync(file, 'utf8')))
+            .map((project) => ({ ...project.dependencies, ...project.devDependencies })));
+          const oldDeps = read('/tmp/old_deps.json');
+          const newDeps = read('/tmp/new_deps.json');
 
           console.log('🔄 Frontend dependency changes:');
           console.log('');
@@ -471,14 +396,14 @@ jobs:
           # Frontend dependency resolution result
           if [[ "${{ needs.frontend-dependency-check.result }}" == "success" ]]; then
             echo "✅ **Frontend Dependencies**: Resolution and validation successful" >> $GITHUB_STEP_SUMMARY
-            echo "   - npm dependency resolver completed successfully" >> $GITHUB_STEP_SUMMARY
+            echo "   - pnpm installed the lockfile with no peer or audit findings" >> $GITHUB_STEP_SUMMARY
             echo "   - No peer dependency conflicts" >> $GITHUB_STEP_SUMMARY
             echo "   - All packages installed successfully" >> $GITHUB_STEP_SUMMARY
           elif [[ "${{ needs.frontend-dependency-check.result }}" == "skipped" ]]; then
             echo "⏭️ **Frontend Dependencies**: No changes detected" >> $GITHUB_STEP_SUMMARY
           else
             echo "❌ **Frontend Dependencies**: Resolution or validation failed" >> $GITHUB_STEP_SUMMARY
-            echo "   - Check for npm dependency conflicts" >> $GITHUB_STEP_SUMMARY
+            echo "   - Check for frontend dependency conflicts" >> $GITHUB_STEP_SUMMARY
             echo "   - Review peer dependency warnings" >> $GITHUB_STEP_SUMMARY
           fi
 

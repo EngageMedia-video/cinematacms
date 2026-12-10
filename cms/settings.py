@@ -77,6 +77,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django.contrib.sites",
     "django.contrib.sitemaps",
+    "django.contrib.postgres",
     "django_prometheus",
     "rest_framework",
     "rest_framework.authtoken",
@@ -86,6 +87,7 @@ INSTALLED_APPS = [
     "actions.apps.ActionsConfig",
     "notifications.apps.NotificationsConfig",
     "email_delivery.apps.EmailDeliveryConfig",
+    "events.apps.EventsConfig",
     "mptt",
     "crispy_forms",
     "crispy_forms_bootstrap2",
@@ -401,6 +403,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "cleanup_email_delivery_receipts",
         "schedule": crontab(hour="2", minute="30"),
     },
+    "recover_domain_events": {
+        "task": "recover_domain_events",
+        "schedule": timedelta(minutes=1),
+    },
+    "cleanup_domain_events": {
+        "task": "cleanup_domain_events",
+        "schedule": crontab(hour="2", minute="45"),
+    },
     # Re-encode profiles whose worker died mid-encode
     "check_running_states": {
         "task": "check_running_states",
@@ -415,6 +425,11 @@ CELERY_BEAT_SCHEDULE = {
     "update_listings_thumbnails": {
         "task": "update_listings_thumbnails",
         "schedule": crontab(minute="*/30"),
+    },
+    # Recompute the list behind /recommended and /popular before its cache entry expires
+    "get_list_of_popular_media": {
+        "task": "get_list_of_popular_media",
+        "schedule": crontab(minute="0", hour="*/10"),
     },
     # Clean up orphaned upload files daily at 2:00 AM
     "cleanup_orphaned_uploads": {
@@ -493,6 +508,10 @@ MFA_TOTP_ISSUER = "Cinemata"
 USERS_CAN_SELF_REGISTER = True
 
 RESTRICTED_DOMAINS_FOR_USER_REGISTRATION = ["xxx.com", "emaildomainwhatever.com"]
+
+# The most social links a profile shows. 0 turns social links off.
+# See docs/customization/profile-social-links.md.
+SOCIAL_MEDIA_LINKS_MAX = max(env_int("SOCIAL_MEDIA_LINKS_MAX", 5), 0)
 
 # valid options include 'all', 'email_verified', 'advancedUser'
 CAN_ADD_MEDIA = "all"
@@ -627,22 +646,6 @@ MAX_QUEUE_WAIT_SECONDS = 60  # warn when a task waited longer than this in queue
 
 CURATOR_CONTACT_EMAIL = "curators@cinemata.org"
 
-# NOTIFICATIONS
-USERS_NOTIFICATIONS = {
-    "MEDIA_ADDED": True,
-    "MEDIA_ENCODED": False,
-    "MEDIA_REPORTED": False,
-    "MEDIA_PUBLISHED": True,
-    "MEDIA_VISIBILITY_ENDED": True,
-}
-
-ADMINS_NOTIFICATIONS = {
-    "NEW_USER": True,
-    "MEDIA_ADDED": True,
-    "MEDIA_ENCODED": False,
-    "MEDIA_REPORTED": True,
-}
-
 MAX_CHARS_FOR_COMMENT = 10000  # so that it doesn't end up huge
 
 # media uploads: the tus endpoints (uploader/tus.py)
@@ -736,9 +739,7 @@ CANNOT_ADD_MEDIA_MESSAGE = ""
 UNLISTED_WORKFLOW_MAKE_PUBLIC_UPON_COMMENTARY_ADD = False
 UNLISTED_WORKFLOW_MAKE_PRIVATE_UPON_COMMENTARY_DELETE = False
 
-MP4HLS_COMMAND = os.getenv(
-    "MP4HLS_COMMAND", "/home/cinemata/cinematacms/Bento4-SDK-1-6-0-632.x86_64-unknown-linux/bin/mp4hls"
-)
+MP4HLS_COMMAND = os.getenv("MP4HLS_COMMAND", "/opt/bento4/bin/mp4hls")
 
 
 DEBUG = env_bool("DEBUG", False)
@@ -750,9 +751,14 @@ EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
 SERVER_EMAIL = os.getenv("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
 EMAIL_HOST = os.getenv("EMAIL_HOST", "mediacms.io")
 EMAIL_PORT = env_int("EMAIL_PORT", 587)
+# Addresses that are not users, such as a shared inbox: the contact form writes to them. Staff notifications
+# go to managers and editors through the notifications app instead.
 ADMIN_EMAIL_LIST = env_csv("ADMIN_EMAIL_LIST", ["info@mediacms.io"])
 
+# django-tinymce bundles TinyMCE 7.8.0, which has known XSS advisories. See docs/features/tinymce.md.
+TINYMCE_JS_URL = f"{STATIC_URL}lib/tinymce/8.11.1/tinymce.min.js"
 TINYMCE_DEFAULT_CONFIG = {
+    "license_key": "gpl",
     "theme": "silver",
     "height": 500,
     "resize": "both",

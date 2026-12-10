@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import uuid
 from copy import deepcopy
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -52,9 +53,17 @@ from cms.permissions import (
 )
 from cms.request_utils import get_client_ip, get_remote_ip
 from cms.ui_variant import resolve_template
+from events.service import emit
 from users.models import User
 
 from . import lists
+from .community_impact_events import (
+    impact_content,
+    record_impact_created,
+    record_impact_deleted,
+    record_impact_thanked,
+    record_impact_updated,
+)
 from .draft_utils import apply_media_draft, apply_tags, draft_license_error, form_data_to_draft_metadata
 from .forms import ContactForm, EditSubtitleForm, MediaForm, SubtitleForm
 from .helpers import (
@@ -66,12 +75,14 @@ from .helpers import (
     produce_ffmpeg_commands,
     rm_file,
 )
+from .media_operations import review, set_encoding_status
 from .methods import (
     can_manage_film_impact,
     can_manage_uploads,
     can_upload_media,
     community_impact_auto_approves,
     community_impact_search_filter,
+    community_impact_viewer_flags,
     get_current_featured_media,
     get_user_or_session,
     is_curator,
@@ -108,6 +119,7 @@ from .models import (
     Tag,
     Topic,
     TopMessage,
+    listed_q,
 )
 from .query_cache import (
     MEDIA_DETAIL_TIMEOUT,
@@ -125,6 +137,7 @@ from .secure_media_views import check_media_access_permission
 from .serializers import (
     CategorySerializer,
     CommentSerializer,
+    CommunityImpactEditSerializer,
     CommunityImpactSerializer,
     ContentSensitivitySerializer,
     EncodeProfileSerializer,
@@ -171,14 +184,14 @@ HOME_INITIAL_MEDIA_FIELDS = (
 
 
 def _build_featured_queryset(limit=None):
-    basic_query = Q(state="public", encoding_status="success", is_reviewed=True)
     scheduled_featured = get_current_featured_media()
     now = timezone.now()
     has_future_schedule = FeaturedVideo.objects.filter(media=OuterRef("pk"), is_active=True, start_date__gt=now)
 
     if scheduled_featured:
         other_featured = (
-            Media.objects.filter(basic_query, featured=True)
+            Media.objects.listed()
+            .filter(featured=True)
             .exclude(pk=scheduled_featured.pk)
             .exclude(Exists(has_future_schedule))
             .order_by(F("featured_date").desc(nulls_last=True), "-add_date")
@@ -195,7 +208,8 @@ def _build_featured_queryset(limit=None):
         return Media.objects.filter(pk__in=all_ids).order_by(preserved_order)
 
     media = (
-        Media.objects.filter(basic_query, featured=True)
+        Media.objects.listed()
+        .filter(featured=True)
         .exclude(Exists(has_future_schedule))
         .order_by(F("featured_date").desc(nulls_last=True), "-add_date")
     )
@@ -284,12 +298,8 @@ def _attach_hero_playback_to_first_featured_item(items, request=None):
 
     try:
         media = (
-            Media.objects.filter(
-                friendly_token=friendly_token,
-                state="public",
-                encoding_status="success",
-                is_reviewed=True,
-            )
+            Media.objects.listed()
+            .filter(friendly_token=friendly_token)
             .prefetch_related("encodings__profile", "subtitles__language")
             .first()
         )
@@ -472,6 +482,23 @@ def manage_comments(request):
     return render(request, "cms/manage_comments.html", context)
 
 
+def _manage_film_impact_context(open_uid=None):
+    """What the v2 Film Impact page needs; an old edit link opens the list with that entry's drawer."""
+    config = {
+        "apiUrl": "/api/v1/manage_film_impact",
+        "pageUrl": reverse("manage_film_impact"),
+        "openUid": str(open_uid) if open_uid else None,
+        "pageSize": api_settings.PAGE_SIZE,
+        "categories": [{"value": value, "label": label} for value, label in CommunityImpact.CATEGORY_CHOICES],
+        "statuses": [{"value": value, "label": label} for value, label in CommunityImpact.STATUS_CHOICES],
+        "limits": {
+            "titleMaxLength": CommunityImpact._meta.get_field("title").max_length,
+            "detailsMaxWords": CommunityImpact.DETAILS_MAX_WORDS,
+        },
+    }
+    return {"manage_film_impact_page_config": config}
+
+
 @ensure_csrf_cookie
 def manage_film_impact(request):
     if request.user.is_anonymous:
@@ -486,8 +513,7 @@ def manage_film_impact(request):
     from cms.analytics import allow_workflow_analytics
 
     allow_workflow_analytics(request, "film_impact")
-    context = {}
-    return render(request, "cms/manage_film_impact.html", context)
+    return render(request, resolve_template(request, "manage_film_impact"), _manage_film_impact_context())
 
 
 @ensure_csrf_cookie
@@ -504,8 +530,29 @@ def manage_film_impact_edit(request, uid):
     from cms.analytics import allow_workflow_analytics
 
     allow_workflow_analytics(request, "film_impact_edit")
-    context = {}
-    return render(request, "cms/manage_film_impact.html", context)
+    return render(request, resolve_template(request, "manage_film_impact"), _manage_film_impact_context(uid))
+
+
+@ensure_csrf_cookie
+def manage_film_impact_review(request, uid):
+    if request.user.is_anonymous:
+        return HttpResponseRedirect("/")
+
+    if user_requires_mfa(request.user) and not is_mfa_enabled_for_user(request.user):
+        return HttpResponseRedirect("/accounts/2fa/totp/activate")
+
+    if not can_manage_film_impact(request.user):
+        return HttpResponseRedirect("/")
+
+    from cms.analytics import allow_workflow_analytics
+
+    allow_workflow_analytics(request, "film_impact_edit")
+    context = {
+        "impact_uid": str(uid),
+        # The moderation API the page reads the entry from and approves it through.
+        "impact_api_url": f"/api/v1/manage_film_impact/{uid}",
+    }
+    return render(request, "cms/manage_film_impact_review.html", context)
 
 
 def manage_uploads(request):
@@ -563,14 +610,31 @@ def export_users(request):
     return response
 
 
+def _contact_page_config(request):
+    """What the v2 Contact page needs: who the message comes from, and the reCAPTCHA key when it is set up."""
+    user = request.user
+    recaptcha = getattr(settings, "RECAPTCHA_PUBLIC_KEY", "") and getattr(settings, "RECAPTCHA_PRIVATE_KEY", "")
+    return {
+        "action": reverse("contact"),
+        "sender": {"name": user.name, "email": user.email} if user.is_authenticated else None,
+        "recaptchaSiteKey": settings.RECAPTCHA_PUBLIC_KEY if recaptcha else None,
+    }
+
+
+# The v2 page posts with fetch and sends the token from the cookie, so a visitor needs the cookie.
+@ensure_csrf_cookie
 def contact(request):
-    context = {}
+    context = {"contact_page_config": _contact_page_config(request)}
+    # The v2 page sends in the background and shows the result itself.
+    in_background = request.headers.get("x-requested-with") == "XMLHttpRequest"
     if request.method == "GET":
         form = ContactForm(request.user)
         context["form"] = form
 
     else:
         form = ContactForm(request.user, request.POST)
+        # The v1 template shows the submitted values and the errors from the bound form.
+        context["form"] = form
 
         if form.is_valid():
             if request.user.is_authenticated:
@@ -602,18 +666,30 @@ Sender email: %s\n
                 headers={"X-Cinemata-Email-Kind": "contact_form"},
             )
             email.send(fail_silently=True)
-            from cms.analytics import queue_action
+            from cms.analytics import action_events, queue_action
 
+            if in_background:
+                return JsonResponse(
+                    {
+                        "success": True,
+                        "replyTo": from_email,
+                        "analytics_events": action_events(request, "contact_form_accepted"),
+                    }
+                )
             queue_action(request, "contact_form_accepted")
             success_msg = "Message was queued. Thanks for contacting us."
             context["success_msg"] = success_msg
 
         else:
+            if in_background:
+                return JsonResponse({"success": False, "errors": form.errors}, status=400)
             if "captcha" in form.errors:
                 messages.error(request, "CAPTCHA validation failed. Please try again.")
                 return HttpResponseRedirect("/contact")
 
-    return render(request, "cms/contact.html", context)
+    # Only the v1 template shows a form post's result; the v2 page posts with fetch.
+    template = "cms/contact.html" if request.method == "POST" else resolve_template(request, "contact")
+    return render(request, template, context)
 
 
 def categories(request):
@@ -1296,7 +1372,6 @@ def edit_media(request):
                     try:
                         with transaction.atomic():
                             # Reset encoding-related fields and save the new media_file
-                            media.encoding_status = "pending"
                             media.hls_file = ""
                             media.preview_file_path = ""
                             # Bump edit_date to invalidate caches/CDNs
@@ -1304,12 +1379,12 @@ def edit_media(request):
                             media.save(
                                 update_fields=[
                                     "media_file",  # Save the new media file
-                                    "encoding_status",
                                     "hls_file",
                                     "preview_file_path",
                                     "edit_date",
                                 ]
                             )
+                            set_encoding_status(media, "pending")
 
                             # Now trigger re-encoding
                             from files import tasks
@@ -1632,10 +1707,10 @@ class MediaList(APIView):
                     # Owners, managers, curators, and superusers see ALL videos (including private, unlisted, restricted)
                     basic_query = Q(user=user)
                 else:
-                    # Everyone else sees only public, reviewed videos
-                    basic_query = Q(state="public", is_reviewed=True, user=user)
+                    # Everyone else sees only the user's Listed media
+                    basic_query = Q(listed_q(), user=user)
             else:
-                basic_query = Q(state="public", encoding_status="success", is_reviewed=True)
+                basic_query = listed_q()
 
             if show_param == "latest":
                 media = Media.objects.filter(basic_query).order_by("-add_date")
@@ -1672,7 +1747,10 @@ class MediaList(APIView):
         serializer = MediaSerializer(data=request.data, context={"request": request})
         if serializer.is_valid():
             media_file = request.data["media_file"]
-            serializer.save(user=request.user, media_file=media_file, metadata_saved_at=timezone.now())
+            media = serializer.save(user=request.user, media_file=media_file, metadata_saved_at=timezone.now())
+            from uploader.views import record_upload
+
+            record_upload(request, media)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1816,11 +1894,7 @@ class MediaDetail(APIView):
             media.encode(profiles=valid_profiles)
             return Response({"detail": "media will be encoded"}, status=status.HTTP_201_CREATED)
         elif action == "review":
-            if result:
-                media.is_reviewed = True
-            elif not result:
-                media.is_reviewed = False
-            media.save(update_fields=["is_reviewed"])
+            review(media, bool(result), request.user)
             return Response({"detail": "media reviewed set"}, status=status.HTTP_201_CREATED)
         return Response(
             {"detail": "not valid action or no action specified"},
@@ -1972,28 +2046,25 @@ class MediaActions(APIView):
                 status=status.HTTP_200_OK,
             )
 
-        MediaAction.objects.create(
-            user=user,
-            session_key=session_key,
-            media=media,
-            action=action,
-            remote_ip=remote_ip,
-        )
+        with transaction.atomic():
+            media_action = MediaAction.objects.create(
+                user=user,
+                session_key=session_key,
+                media=media,
+                action=action,
+                remote_ip=remote_ip,
+            )
 
-        if action == "like":
-            Media.objects.filter(pk=media.pk).update(likes=F("likes") + 1)
-
-            # In-app notification — only for authenticated users
-            if user:
-                try:
-                    from notifications.services import NotificationService
-
-                    NotificationService.on_like(actor=user, media=media)
-                except Exception as error:
-                    logger.exception("Notification failed for like on %s", media.friendly_token)
-                    capture_unexpected_exception(error)
-        else:
-            Media.objects.filter(pk=media.pk).update(dislikes=F("dislikes") + 1)
+            if action == "like":
+                Media.objects.filter(pk=media.pk).update(likes=F("likes") + 1)
+                if user:
+                    emit(
+                        "media.liked",
+                        actor=user,
+                        payload={"media_id": media.pk, "media_action_id": media_action.pk},
+                    )
+            else:
+                Media.objects.filter(pk=media.pk).update(dislikes=F("dislikes") + 1)
 
         invalidate_media_cache(media.friendly_token)
 
@@ -2252,7 +2323,7 @@ class MediaSearch(APIView):
             ret = {}
             return Response(ret, status=status.HTTP_200_OK)
 
-        media = Media.objects.filter(state="public", is_reviewed=True)
+        media = Media.objects.listed()
 
         exact_query = None
         if query:
@@ -2303,6 +2374,7 @@ class MediaSearch(APIView):
                     community_impacts__category__in=[
                         CommunityImpact.SCREENING,
                         CommunityImpact.FEATURED,
+                        CommunityImpact.AWARD,
                     ],
                 ).distinct()
 
@@ -2562,24 +2634,23 @@ class PlaylistDetail(APIView):
                             status=status.HTTP_400_BAD_REQUEST,
                         )
                     else:
-                        obj, created = PlaylistMedia.objects.get_or_create(
-                            playlist=playlist,
-                            media=media,
-                            ordering=media_in_playlist + 1,
-                        )
-                        obj.save()
-
-                        # In-app notification
-                        if created:
-                            try:
-                                from notifications.services import NotificationService
-
-                                NotificationService.on_added_to_playlist(
-                                    actor=request.user, media=media, playlist=playlist
+                        with transaction.atomic():
+                            # Earlier releases could add a film twice, so reuse its first row and leave any others.
+                            obj = PlaylistMedia.objects.filter(playlist=playlist, media=media).first()
+                            created = obj is None
+                            if created:
+                                obj = PlaylistMedia(playlist=playlist, media=media, ordering=media_in_playlist + 1)
+                            obj.save()
+                            if created:
+                                emit(
+                                    "media.added_to_playlist",
+                                    actor=request.user,
+                                    payload={
+                                        "media_id": media.pk,
+                                        "playlist_id": playlist.pk,
+                                        "playlist_media_id": obj.pk,
+                                    },
                                 )
-                            except Exception as error:
-                                logger.exception("Notification failed for playlist add %s", playlist.pk)
-                                capture_unexpected_exception(error)
 
                         return Response(
                             {"detail": "media added to Playlist"},
@@ -2866,48 +2937,9 @@ class CommentDetail(APIView):
 
         serializer = CommentSerializer(data=request.data, context={"request": request})
         if serializer.is_valid():
-            comment = serializer.save(user=request.user, media=media)
-
-            # Notification dispatch
-            try:
-                from notifications.services import NotificationService
-
-                from .mentions import resolve_mentioned_users
-
-                # Resolve @handles from the saved text, not from the request
-                # body, so the recipient set matches what the comment says.
-                notified = set(
-                    NotificationService.on_mention(
-                        actor=request.user,
-                        media=media,
-                        comment=comment,
-                        mentioned_users=resolve_mentioned_users(comment.text, exclude=request.user),
-                    )
-                )
-
-                if comment.parent is not None:
-                    if comment.parent.user not in notified and NotificationService.on_reply(
-                        actor=request.user,
-                        media=media,
-                        comment=comment,
-                        parent_comment=comment.parent,
-                        mentioned_users=notified,
-                    ):
-                        notified.add(comment.parent.user)
-
-                # Always notify media owner about comment activity (including
-                # replies), unless they were already notified as the reply
-                # recipient above.
-                if media.user not in notified:
-                    NotificationService.on_comment(
-                        actor=request.user,
-                        media=media,
-                        comment=comment,
-                        mentioned_users=notified,
-                    )
-            except Exception as error:
-                logger.exception("Notification failed for comment %s", comment.pk)
-                capture_unexpected_exception(error)
+            with transaction.atomic():
+                comment = serializer.save(user=request.user, media=media)
+                emit("comment.posted", actor=request.user, payload={"comment_id": comment.pk, "media_id": media.pk})
 
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -3021,10 +3053,113 @@ class CommunityImpactList(APIView):
                 if community_impact_auto_approves(request.user, media)
                 else CommunityImpact.WAITING_APPROVAL
             )
-            serializer.save(user=request.user, media=media, status=new_status)
+            with transaction.atomic():
+                impact = serializer.save(user=request.user, media=media, status=new_status)
+                record_impact_created(request.user, impact)
             invalidate_media_cache(media.friendly_token)
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
+            data = dict(serializer.data)
+            data.update(community_impact_viewer_flags(request.user, impact, media.user_id))
+            return Response(data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunityImpactDetail(APIView):
+    """Edit or delete one community-impact entry from the film page.
+
+    The entry's author, the film's owner, and film impact managers may act on it;
+    ``community_impact_viewer_flags`` decides which of them may edit or delete.
+    """
+
+    permission_classes = (permissions.IsAuthenticated,)
+    parser_classes = (JSONParser,)
+
+    def get_object(self, friendly_token, uid):
+        media = get_object_or_404(
+            Media.objects.select_related("user"), friendly_token=clean_friendly_token(friendly_token)
+        )
+        if not check_media_access_permission(self.request, media):
+            return Response({"detail": "bad permissions"}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            impact_uid = uuid.UUID(str(uid))
+        except ValueError:
+            raise Http404
+        impact = get_object_or_404(CommunityImpact.objects.select_related("user"), uid=impact_uid, media=media)
+        return media, impact
+
+    def patch(self, request, friendly_token, uid):
+        found = self.get_object(friendly_token, uid)
+        if isinstance(found, Response):
+            return found
+        media, impact = found
+        if not community_impact_viewer_flags(request.user, impact, media.user_id)["viewer_can_edit"]:
+            return Response({"detail": "bad permissions"}, status=status.HTTP_403_FORBIDDEN)
+
+        serializer = CommunityImpactEditSerializer(
+            impact, data=request.data, partial=True, context={"request": request}
+        )
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        # An edit by someone whose own entries would wait for review sends the entry back to review.
+        keeps_status = can_manage_film_impact(request.user) or community_impact_auto_approves(request.user, media)
+        previous_status = impact.status
+        previous_content = impact_content(impact)
+        new_status = impact.status if keeps_status else CommunityImpact.WAITING_APPROVAL
+        with transaction.atomic():
+            impact = serializer.save(status=new_status)
+            record_impact_updated(request.user, impact, previous_status, previous_content)
+        data = dict(CommunityImpactSerializer(impact, context={"request": request}).data)
+        data.update(community_impact_viewer_flags(request.user, impact, media.user_id))
+        return Response(data)
+
+    def delete(self, request, friendly_token, uid):
+        found = self.get_object(friendly_token, uid)
+        if isinstance(found, Response):
+            return found
+        media, impact = found
+        if not community_impact_viewer_flags(request.user, impact, media.user_id)["viewer_can_delete"]:
+            return Response({"detail": "bad permissions"}, status=status.HTTP_403_FORBIDDEN)
+        with transaction.atomic():
+            impact.delete()
+            record_impact_deleted(request.user, impact)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CommunityImpactThanks(CommunityImpactDetail):
+    """The film's owner thanks the author of an approved entry, once.
+
+    Thanking again returns the entry and sends nothing, so a repeated request
+    from a second tab still shows the owner that the thanks went out.
+    """
+
+    http_method_names = ["post", "options"]
+
+    def post(self, request, friendly_token, uid):
+        found = self.get_object(friendly_token, uid)
+        if isinstance(found, Response):
+            return found
+        media, impact = found
+        flags = community_impact_viewer_flags(request.user, impact, media.user_id)
+        if not (flags["viewer_can_thank"] or flags["viewer_has_thanked"]):
+            return Response({"detail": "bad permissions"}, status=status.HTTP_403_FORBIDDEN)
+
+        thanked_at = timezone.now()
+        with transaction.atomic():
+            thanked = CommunityImpact.objects.filter(pk=impact.pk, thanked_at__isnull=True).update(
+                thanked_at=thanked_at
+            )
+            if thanked:
+                record_impact_thanked(request.user, impact)
+        if thanked:
+            impact.thanked_at = thanked_at
+            # update() skips save(), which is what clears the cached media detail.
+            invalidate_media_cache(media.friendly_token)
+        else:
+            impact.refresh_from_db(fields=["thanked_at"])
+
+        data = dict(CommunityImpactSerializer(impact, context={"request": request}).data)
+        data.update(community_impact_viewer_flags(request.user, impact, media.user_id))
+        return Response(data)
 
 
 class UserActions(APIView):
@@ -3095,7 +3230,7 @@ class MediaLanguageList(APIView):
 class MediaCountryList(APIView):
     def get(self, request, format=None):
         country_counts = dict(
-            Media.objects.filter(state="public", is_reviewed=True)
+            Media.objects.listed()
             .exclude(media_country__isnull=True)
             .exclude(media_country="")
             .values("media_country")

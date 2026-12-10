@@ -9,12 +9,14 @@ import runpy
 import shlex
 import shutil
 import signal
+import socketserver
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import textwrap
+import threading
 import time
 import types
 import unittest
@@ -22,6 +24,8 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
+from kombu.transport.redis import PRIORITY_STEPS
+from kombu.transport.redis import Channel as RedisChannel
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = PROJECT_ROOT / "install.sh"
@@ -35,6 +39,7 @@ RESTART_SCRIPT = PROJECT_ROOT / "restart_script.sh"
 DEPLOY_README = PROJECT_ROOT / "deploy" / "README.md"
 CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
 APP_ENV_RENDERER = PROJECT_ROOT / "deploy" / "render-app-env.py"
+FAKE_SYSTEMD_RUN = PROJECT_ROOT / "tests" / "fake_systemd_run.py"
 NODE_INSTALLER = PROJECT_ROOT / "install-nodejs.sh"
 FRONTEND_ARTIFACT_TOOL = PROJECT_ROOT / "deploy" / "frontend-artifact.py"
 PATH_EXCHANGE_TOOL = PROJECT_ROOT / "deploy" / "exchange-paths.py"
@@ -50,6 +55,70 @@ GIT_ENVIRONMENT = {name: value for name, value in os.environ.items() if not name
     "GIT_COMMITTER_NAME": "Deployer",
     "GIT_COMMITTER_EMAIL": "deployer@example.org",
 }
+# The renderer takes each of these settings from its environment over the file, so the shell of a test run, such as
+# the SECRET_KEY that CI exports, must not set them.
+SETTINGS_THAT_THE_RENDERER_READS = {
+    *runpy.run_path(str(APP_ENV_RENDERER))["DIRECT_SETTINGS"],
+    "CINEMATACMS_APP_PORTAL_NAME",
+    "CINEMATACMS_APP_FRONTEND_HOST",
+}
+ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS = {
+    name: value for name, value in os.environ.items() if name not in SETTINGS_THAT_THE_RENDERER_READS
+}
+
+
+def installer_steps():
+    """Return the part of the installer that runs, after the functions that a test can source."""
+    script = INSTALLER.read_text()
+    return script[script.index('if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then') :]
+
+
+class FakeRedisServer(socketserver.ThreadingTCPServer):
+    """A Redis server on a free local port that holds keys of given sizes, and records each command that it gets.
+
+    It answers the commands that redis-py and Kombu send to connect, and DBSIZE, LLEN and HLEN.
+    """
+
+    daemon_threads = True
+
+    def __init__(self, test, databases):
+        self.databases = databases
+        self.commands = []
+        super().__init__(("127.0.0.1", 0), FakeRedisConnection)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+        test.addCleanup(self.server_close)
+        test.addCleanup(self.shutdown)
+
+    def url(self, database):
+        return f"redis://127.0.0.1:{self.server_address[1]}/{database}"
+
+    def selected_databases(self):
+        return {int(command[1]) for command in self.commands if command[0] == "SELECT"}
+
+
+class FakeRedisConnection(socketserver.StreamRequestHandler):
+    def handle(self):
+        keys = self.server.databases.get(0)
+        while header := self.rfile.readline():
+            command = [self.read_bulk_string() for _ in range(int(header[1:]))]
+            self.server.commands.append(command)
+            name = command[0].upper()
+            if name == "SELECT":
+                keys = self.server.databases.get(int(command[1]))
+                reply = b"+OK" if keys is not None else b"-ERR DB index is out of range"
+            elif name == "HELLO":
+                reply = b"%1\r\n$5\r\nproto\r\n:3"
+            elif name == "DBSIZE":
+                reply = b":%d" % len(keys)
+            elif name in {"LLEN", "HLEN"}:
+                reply = b":%d" % keys.get(command[1], 0)
+            else:
+                reply = b"+OK"
+            self.wfile.write(reply + b"\r\n")
+
+    def read_bulk_string(self):
+        length = int(self.rfile.readline()[1:])
+        return self.rfile.read(length + 2)[:-2].decode()
 
 
 def write_frontend_build(root, script):
@@ -558,35 +627,6 @@ class InstallScriptTests(unittest.TestCase):
         )
         return env, command_log, install_dir
 
-    def npm_env(self, installed_version="11.20.0", package_manager="npm@11.20.0"):
-        fake_bin = self.test_root / "npm-bin"
-        fake_bin.mkdir(exist_ok=True)
-        command_log = self.test_root / "npm-commands.log"
-        node = fake_bin / "node"
-        node.write_text(f"#!/bin/sh\nprintf '%s\\n' '{package_manager}'\n")
-        npm = fake_bin / "npm"
-        npm.write_text(
-            textwrap.dedent(
-                f"""\
-                #!/bin/sh
-                printf '%s\\n' "npm $*" >> "$FAKE_COMMAND_LOG"
-                if [ "$1" = "-v" ]; then
-                    printf '%s\\n' "{installed_version}"
-                fi
-                """
-            )
-        )
-        for command in (node, npm):
-            command.chmod(command.stat().st_mode | stat.S_IXUSR)
-        env = os.environ.copy()
-        env.update(
-            {
-                "FAKE_COMMAND_LOG": str(command_log),
-                "PATH": f"{fake_bin}:{env['PATH']}",
-            }
-        )
-        return env, command_log
-
     def test_service_readiness_starts_and_checks_postgres_and_redis(self):
         env, command_log = self.service_env()
 
@@ -708,6 +748,13 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn("checkout --quiet -b cinematacms-build", commands)
         self.assertIn("Bento4 installed", result.stdout)
 
+    def test_default_mp4hls_command_is_the_one_the_installer_installs(self):
+        install_dir = re.search(r"CINEMATA_BENTO4_INSTALL_DIR:-([^}]+)}", INSTALLER.read_text()).group(1)
+        settings = (PROJECT_ROOT / "cms" / "settings.py").read_text()
+        default_command = re.search(r'os\.getenv\(\s*"MP4HLS_COMMAND",\s*"([^"]+)"', settings).group(1)
+
+        self.assertEqual(default_command, f"{install_dir}/bin/mp4hls")
+
     def test_bento4_download_failure_stops_installation(self):
         env, _, install_dir = self.bento4_env(git_clone_exit="23")
 
@@ -726,40 +773,6 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("failed its smoke test", result.stderr)
         self.assertFalse(install_dir.exists())
-
-    def test_project_npm_version_comes_from_frontend_package(self):
-        env, command_log = self.npm_env()
-
-        result = self.run_installer_function(
-            f"install_project_npm {PROJECT_ROOT / 'frontend' / 'package.json'}",
-            env=env,
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("npm install --global npm@11.20.0", command_log.read_text())
-
-    def test_project_npm_version_mismatch_fails_installation(self):
-        env, _ = self.npm_env(installed_version="10.9.8")
-
-        result = self.run_installer_function(
-            f"install_project_npm {PROJECT_ROOT / 'frontend' / 'package.json'}",
-            env=env,
-        )
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("expected npm 11.20.0", result.stderr)
-
-    def test_project_npm_ignores_corepack_integrity_suffix_for_version_check(self):
-        package_manager = "npm@11.20.0+sha512.deadbeef"
-        env, command_log = self.npm_env(package_manager=package_manager)
-
-        result = self.run_installer_function(
-            f"install_project_npm {PROJECT_ROOT / 'frontend' / 'package.json'}",
-            env=env,
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"npm install --global {package_manager}", command_log.read_text())
 
     def test_non_interactive_install_disables_package_prompts(self):
         result = self.run_installer_function(
@@ -867,6 +880,13 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn("libncurses5-dev", packages)
         self.assertNotIn("libncursesw5-dev", packages)
 
+    def test_system_packages_include_fribidi_for_the_profile_share_card(self):
+        # Pillow's wheels load FriBiDi at runtime for Raqm, which shapes non-Latin names on the share card.
+        script = INSTALLER.read_text()
+        packages = re.search(r"apt-get install (python3-venv [^\n]*) -y\n", script).group(1).split()
+
+        self.assertIn("libfribidi0", packages)
+
     def test_application_role_owns_its_database(self):
         # PostgreSQL 15 and later let only the database owner create tables in the
         # public schema, and Ubuntu 24.04 ships PostgreSQL 16.
@@ -897,13 +917,365 @@ class InstallScriptTests(unittest.TestCase):
 
     def test_installer_loads_runtime_environment_before_django_commands(self):
         # Management commands need the same settings and keys as the services.
-        script = INSTALLER.read_text()
+        script = installer_steps()
 
-        render = script.index("deploy/render-app-env.py --output /etc/cinematacms/app.env")
-        load = script.index(". /etc/cinematacms/app.env")
-        self.assertLess(render, load)
+        load = script.index("\ncreate_runtime_environment /etc/cinematacms/app.env\n")
         self.assertLess(load, script.index("./scripts/build_frontend.sh"))
         self.assertLess(load, script.index("manage.py"))
+
+    def new_server_app_env(self, check_broker=False, **installer_environment):
+        """Write the runtime environment as the installer does in a shell that holds these settings."""
+        app_env = self.test_root / "app.env"
+        app_env.unlink(missing_ok=True)
+        steps = f'render_and_load_app_env "{app_env}" && give_broker_a_database_of_its_own "{app_env}"'
+        if check_broker:
+            # The application opens logs/app.json.log when it starts, and the installer creates the directory first.
+            steps += f' && mkdir -p logs && require_broker_database_apart_from_cache "{app_env}"'
+        result = self.run_installer_function(
+            steps,
+            env={
+                **ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS,
+                # The installer runs these steps inside the virtual environment of the application.
+                "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+                "FRONTEND_DOMAIN": "video.example.org",
+                **installer_environment,
+            },
+        )
+        settings = dict(line.split("=", 1) for line in app_env.read_text().splitlines()) if app_env.exists() else {}
+        return result, settings
+
+    def test_a_new_server_keeps_the_celery_queues_out_of_the_cache_database(self):
+        result, settings = self.new_server_app_env(check_broker=True)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(settings["REDIS_LOCATION"], "redis://127.0.0.1:6379/1")
+        self.assertEqual(settings["CELERY_BROKER_URL"], "redis://127.0.0.1:6379/2")
+
+    def test_a_new_server_keeps_the_broker_that_its_operator_names(self):
+        result, settings = self.new_server_app_env(
+            REDIS_LOCATION="redis://cache.example:6379/4", CELERY_BROKER_URL="redis://queues.example:6379/0"
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(settings["REDIS_LOCATION"], "redis://cache.example:6379/4")
+        self.assertEqual(settings["CELERY_BROKER_URL"], "redis://queues.example:6379/0")
+
+    def test_a_new_server_with_its_own_cache_gets_the_next_database_of_that_server_as_its_broker(self):
+        for cache, broker in {
+            "redis://127.0.0.1:6379/2": "redis://127.0.0.1:6379/3",
+            "redis://:secret@cache.example:6380/4": "redis://:secret@cache.example:6380/5",
+            "redis://cache.example": "redis://cache.example/1",
+            "redis://127.0.0.1:6379/%31": "redis://127.0.0.1:6379/2",
+            # A Redis server has 16 databases unless its configuration says otherwise.
+            "redis://127.0.0.1:6379/15": "redis://127.0.0.1:6379/0",
+        }.items():
+            with self.subTest(cache=cache):
+                result, settings = self.new_server_app_env(REDIS_LOCATION=cache)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(settings["REDIS_LOCATION"], cache)
+                self.assertEqual(settings["CELERY_BROKER_URL"], broker)
+
+    def test_the_application_accepts_the_broker_that_the_installer_derives(self):
+        result, settings = self.new_server_app_env(check_broker=True, REDIS_LOCATION="redis://127.0.0.1:6379/+7")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(settings["CELERY_BROKER_URL"], "redis://127.0.0.1:6379/8")
+
+    def test_installer_stops_at_a_cache_url_that_it_cannot_derive_a_broker_from(self):
+        for cache in (
+            "rediss://cache.example:6379/1",
+            "unix:///run/redis/redis.sock?db=1",
+            "redis://cache.example:6379/1?socket_timeout=5",
+            "redis://cache.example:6379/1?db=one",
+        ):
+            with self.subTest(cache=cache):
+                result, settings = self.new_server_app_env(REDIS_LOCATION=cache)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("set CELERY_BROKER_URL", result.stderr)
+                self.assertNotIn("CELERY_BROKER_URL", settings)
+
+    def test_installer_checks_the_broker_that_the_services_get_and_not_the_one_of_its_shell(self):
+        # The runtime environment file carries no separate read or write URL, so the services use CELERY_BROKER_URL.
+        cache = "redis://127.0.0.1:6379/1"
+        result, settings = self.new_server_app_env(
+            check_broker=True,
+            REDIS_LOCATION=cache,
+            CELERY_BROKER_URL=cache,
+            CELERY_BROKER_READ_URL="redis://127.0.0.1:6379/2",
+            CELERY_BROKER_WRITE_URL="redis://127.0.0.1:6379/2",
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cms.W001", result.stderr)
+        self.assertIn("set CELERY_BROKER_URL", result.stderr)
+
+    def broker_check_env(self, check_exit, check_output=""):
+        fake_bin = self.test_root / "check-bin"
+        fake_bin.mkdir()
+        python = fake_bin / "python"
+        python.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" > "{self.test_root}/check-command"\n'
+            f'env > "{self.test_root}/check-environment"\n'
+            f"echo {shlex.quote(check_output)}\n"
+            f"exit {check_exit}\n"
+        )
+        python.chmod(python.stat().st_mode | stat.S_IXUSR)
+        return {**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}", "CELERY_BROKER_READ_URL": "redis://shell/9"}
+
+    def test_installer_stops_when_the_application_reports_a_broker_in_the_cache_database(self):
+        app_env = self.test_root / "app.env"
+        app_env.write_text("REDIS_LOCATION=redis://127.0.0.1:6379/1\nCELERY_BROKER_URL=redis://127.0.0.1:6379/1\n")
+        warning = "?: (cms.W001) The Celery broker and the cache share Redis database 1 of 127.0.0.1:6379"
+
+        result = self.run_installer_function(
+            f'require_broker_database_apart_from_cache "{app_env}"',
+            env=self.broker_check_env(check_exit=1, check_output=warning),
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(warning, result.stderr)
+        self.assertIn("set CELERY_BROKER_URL", result.stderr)
+        self.assertEqual(
+            (self.test_root / "check-command").read_text().strip(),
+            "manage.py check --tag celery_broker --fail-level WARNING",
+        )
+        checked_with = (self.test_root / "check-environment").read_text()
+        self.assertIn("CELERY_BROKER_URL=redis://127.0.0.1:6379/1\n", checked_with)
+        self.assertNotIn("CELERY_BROKER_READ_URL", checked_with)
+
+    def test_installer_stops_when_redis_does_not_report_an_empty_broker_database(self):
+        app_env = self.test_root / "app.env"
+        app_env.write_text("REDIS_LOCATION=redis://127.0.0.1:6379/1\nCELERY_BROKER_URL=redis://127.0.0.1:6379/2\n")
+        reading = "redis://127.0.0.1:6379/2 holds 3 keys"
+
+        result = self.run_installer_function(
+            f'require_empty_broker_database "{app_env}"',
+            env=self.broker_check_env(check_exit=1, check_output=reading),
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(reading, result.stdout + result.stderr)
+        self.assertIn("needs an empty Redis database", result.stderr)
+        self.assertTrue((self.test_root / "check-command").read_text().startswith("manage.py shell -c "))
+        checked_with = (self.test_root / "check-environment").read_text()
+        self.assertIn("CELERY_BROKER_URL=redis://127.0.0.1:6379/2\n", checked_with)
+        self.assertNotIn("CELERY_BROKER_READ_URL", checked_with)
+
+    def test_installer_continues_when_redis_reports_an_empty_broker_database(self):
+        app_env = self.test_root / "app.env"
+        app_env.write_text("REDIS_LOCATION=redis://127.0.0.1:6379/1\nCELERY_BROKER_URL=redis://127.0.0.1:6379/2\n")
+
+        result = self.run_installer_function(
+            f'require_empty_broker_database "{app_env}"', env=self.broker_check_env(check_exit=0)
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_installer_tells_a_check_that_did_not_run_from_a_broker_in_the_cache_database(self):
+        app_env = self.test_root / "app.env"
+        app_env.write_text("REDIS_LOCATION=redis://127.0.0.1:6379/1\nCELERY_BROKER_URL=redis://127.0.0.1:6379/2\n")
+        crash = "ValueError: Unable to configure handler 'json_file'"
+
+        result = self.run_installer_function(
+            f'require_broker_database_apart_from_cache "{app_env}"',
+            env=self.broker_check_env(check_exit=1, check_output=crash),
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(crash, result.stderr)
+        self.assertIn("did not run", result.stderr)
+        self.assertNotIn("set CELERY_BROKER_URL", result.stderr)
+
+    def test_installer_stops_at_a_runtime_environment_that_the_check_cannot_load(self):
+        result = self.run_installer_function(
+            f'require_broker_database_apart_from_cache "{self.test_root}/missing.env"',
+            env=self.broker_check_env(check_exit=0),
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not run", result.stderr)
+        self.assertFalse((self.test_root / "check-command").exists())
+
+    def test_installer_continues_when_the_broker_has_a_database_of_its_own(self):
+        app_env = self.test_root / "app.env"
+        app_env.write_text("REDIS_LOCATION=redis://127.0.0.1:6379/1\nCELERY_BROKER_URL=redis://127.0.0.1:6379/2\n")
+
+        result = self.run_installer_function(
+            f'require_broker_database_apart_from_cache "{app_env}"', env=self.broker_check_env(check_exit=0)
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def application_app_env(self, broker):
+        app_env = self.test_root / "app.env"
+        app_env.write_text(f"SECRET_KEY=test-key\nREDIS_LOCATION=redis://127.0.0.1:1/1\nCELERY_BROKER_URL={broker}\n")
+        return app_env
+
+    def test_installer_stops_when_the_application_finds_a_key_in_the_broker_database(self):
+        # Kombu reads %32 as database 2, so the application asks database 2 and not database 0.
+        redis = FakeRedisServer(self, {0: {}, 2: {"another-application": 1}})
+
+        result = self.run_installer_function(
+            f'mkdir -p logs && require_empty_broker_database "{self.application_app_env(redis.url("%32"))}"',
+            env={**os.environ, "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}"},
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"{redis.url(2)} holds 1 keys", result.stderr)
+        self.assertIn("needs an empty Redis database", result.stderr)
+        self.assertEqual(redis.selected_databases(), {2})
+
+    def test_installer_continues_when_the_application_finds_the_broker_database_empty(self):
+        redis = FakeRedisServer(self, {0: {"another-application": 1}, 2: {}})
+
+        result = self.run_installer_function(
+            f'mkdir -p logs && require_empty_broker_database "{self.application_app_env(redis.url("%32"))}"',
+            env={**os.environ, "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(redis.selected_databases(), {2})
+
+    def create_runtime_environment(self, app_env, **installer_environment):
+        # The application opens logs/app.json.log when it starts, and the installer creates the directory first.
+        return self.run_installer_function(
+            f'mkdir -p logs && create_runtime_environment "{app_env}"',
+            env={
+                **ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS,
+                # The installer runs this step inside the virtual environment of the application.
+                "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+                "FRONTEND_DOMAIN": "video.example.org",
+                **installer_environment,
+            },
+        )
+
+    def test_a_new_server_gets_its_runtime_environment_once_its_broker_database_is_empty(self):
+        redis = FakeRedisServer(self, {1: {"cached-page": 1}, 2: {}})
+        app_env = self.test_root / "etc" / "app.env"
+
+        result = self.create_runtime_environment(app_env, REDIS_LOCATION=redis.url(1))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        settings = dict(line.split("=", 1) for line in app_env.read_text().splitlines())
+        self.assertEqual(settings["CELERY_BROKER_URL"], redis.url(2))
+        self.assertEqual(sorted(path.name for path in app_env.parent.iterdir()), ["app.env"])
+
+    def test_a_new_server_gets_no_runtime_environment_while_its_broker_fails_a_check(self):
+        for name, databases, broker, report in (
+            ("a key in the broker database", {1: {}, 2: {"another-application": 1}}, None, "needs an empty"),
+            ("a server without the broker database", {1: {}}, None, "needs an empty"),
+            ("the broker in the cache database", {1: {}}, 1, "cms.W001"),
+        ):
+            with self.subTest(name):
+                redis = FakeRedisServer(self, databases)
+                app_env = self.test_root / name / "app.env"
+                settings = {"REDIS_LOCATION": redis.url(1)}
+                if broker is not None:
+                    settings["CELERY_BROKER_URL"] = redis.url(broker)
+
+                failed = self.create_runtime_environment(app_env, **settings)
+                # A restart or another run of the installer would otherwise take the rejected broker from the file.
+                self.assertFalse(app_env.exists())
+                databases[2] = {}
+                settings.pop("CELERY_BROKER_URL", None)
+                rerun = self.create_runtime_environment(app_env, **settings)
+
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn(report, failed.stderr)
+                self.assertEqual(rerun.returncode, 0, rerun.stderr)
+                self.assertIn(f"CELERY_BROKER_URL={redis.url(2)}\n", app_env.read_text())
+
+    def test_a_new_server_gets_no_runtime_environment_while_its_broker_is_in_the_database_of_a_cache_query(self):
+        # django-redis keeps the ";" in the URL, so the cache connects to database 2, and a cache clear empties it.
+        redis = FakeRedisServer(self, {0: {}, 2: {}})
+        app_env = self.test_root / "etc" / "app.env"
+
+        result = self.create_runtime_environment(
+            app_env, REDIS_LOCATION=f"{redis.url(0)}?client_name=cache;node&db=2", CELERY_BROKER_URL=redis.url(2)
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cms.W001", result.stderr)
+        self.assertFalse(app_env.exists())
+
+    def test_an_installer_run_on_an_existing_server_keeps_the_broker_of_its_runtime_environment(self):
+        # The queued tasks of the server are in the database that its file names or implies.
+        redis = FakeRedisServer(self, {1: {"queued-task": 1}, 2: {}})
+        for name, broker, installer_environment in (
+            ("an implied broker", "", {}),
+            ("a named broker", f"CELERY_BROKER_URL={redis.url(1)}\n", {}),
+        ):
+            with self.subTest(name):
+                app_env = self.test_root / name / "app.env"
+                app_env.parent.mkdir()
+                app_env.write_text(f"SECRET_KEY=kept\nREDIS_LOCATION={redis.url(1)}\n{broker}")
+
+                result = self.create_runtime_environment(app_env, **installer_environment)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                written = app_env.read_text().splitlines(keepends=True)
+                redis_settings = "".join(line for line in written if "REDIS_LOCATION" in line or "BROKER" in line)
+                self.assertEqual(redis_settings, f"{broker}REDIS_LOCATION={redis.url(1)}\n")
+                self.assertIn("SECRET_KEY=kept\n", written)
+                self.assertEqual(redis.commands, [])
+
+    def test_an_installer_run_on_an_existing_server_renders_its_runtime_environment_as_main_does(self):
+        # The services of this server read REDIS_LOCATION from the checkout's .env, and the installer's shell
+        # exports the same URL. Main writes the shell's URL into the file, so the broker stays in database 5.
+        redis = FakeRedisServer(self, {5: {"queued-task": 1}})
+        installer_environment = {"REDIS_LOCATION": redis.url(5)}
+        seeded = self.test_root / "seeded" / "app.env"
+        subprocess.run(
+            [
+                sys.executable,
+                "deploy/render-app-env.py",
+                "--output",
+                seeded,
+                "--domain",
+                "x",
+                "--otel-enabled",
+                "false",
+            ],
+            cwd=PROJECT_ROOT,
+            env=ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS,
+            check=True,
+        )
+        without_redis_settings = "".join(
+            line for line in seeded.read_text().splitlines(keepends=True) if not line.startswith("REDIS_LOCATION=")
+        )
+        app_env, rendered_by_main = (self.test_root / name / "app.env" for name in ("installer", "main"))
+        for path in (app_env, rendered_by_main):
+            path.parent.mkdir()
+            path.write_text(without_redis_settings)
+
+        result = self.create_runtime_environment(app_env, **installer_environment)
+        subprocess.run(
+            # The command of main's install.sh, with the environment that the installer step receives.
+            ["python3", "deploy/render-app-env.py", "--output", rendered_by_main, "--domain", "video.example.org"]
+            + ["--otel-enabled", "false"],
+            cwd=PROJECT_ROOT,
+            env={**ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS, **installer_environment},
+            check=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"REDIS_LOCATION={redis.url(5)}\n", app_env.read_text())
+        self.assertEqual(app_env.read_text(), rendered_by_main.read_text())
+        self.assertEqual(redis.commands, [])
+
+    def test_installer_settles_the_broker_database_before_a_task_can_be_queued(self):
+        steps = installer_steps()
+        redis_runs = steps.index("\nensure_services_ready\n")
+        log_directory = steps.index("\nmkdir -p logs\n")
+        create = steps.index("\ncreate_runtime_environment /etc/cinematacms/app.env\n")
+
+        self.assertLess(redis_runs, create)
+        # The application opens its log file when it starts, so its checks fail without the directory.
+        self.assertLess(log_directory, create)
+        self.assertLess(create, steps.index("manage.py"))
 
     def test_non_interactive_dry_run_rejects_portal_name_with_backslash(self):
         result = self.run_installer(
@@ -1071,10 +1443,22 @@ nvm() {
         install)
             bin="$NVM_DIR/versions/node/v$2.1.0/bin"
             mkdir -p "$bin"
-            for tool in node npm npx; do
-                printf '#!/bin/sh\\necho v%s.1.0\\n' "$2" > "$bin/$tool"
-                chmod +x "$bin/$tool"
-            done ;;
+            cat > "$bin/node" <<'NODE'
+#!/bin/sh
+[ "$1" = -p ] || { echo v26.1.0; exit; }
+exec "$FAKE_PYTHON" -c 'import json, sys; print(json.load(open(sys.argv[1]))["packageManager"])' "$3"
+NODE
+            cat > "$bin/npm" <<'NPM'
+#!/bin/sh
+[ "$1 $2" = "install --global" ] || { echo v26.1.0; exit; }
+printf '%s\\n' "npm $*" >> "$FAKE_COMMAND_LOG"
+version=${3#pnpm@}
+printf '#!/bin/sh\\necho %s\\n' "${FAKE_PNPM_VERSION:-${version%%+*}}" > "$(dirname "$0")/pnpm"
+chmod +x "$(dirname "$0")/pnpm"
+NPM
+            cp "$bin/node" "$bin/npx"
+            chmod +x "$bin/node" "$bin/npm" "$bin/npx" ;;
+        use) PATH="$NVM_DIR/versions/node/v$2.1.0/bin:$PATH" ;;
         which) echo "$NVM_DIR/versions/node/v$2.1.0/bin/node" ;;
     esac
 }
@@ -1088,6 +1472,209 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 """
+
+
+class BrokerSwitchRunbookTests(unittest.TestCase):
+    """Tie "Switch an existing server to a broker database of its own" in deploy/README.md to the worker units."""
+
+    WORKER_UNITS = sorted((PROJECT_ROOT / "deploy").glob("celery_*.service"))
+
+    def section(self):
+        readme = DEPLOY_README.read_text()
+        return readme.split("### Switch an existing server to a broker database of its own\n")[1].split("\n## ")[0]
+
+    def consumed_queues(self):
+        queues = [
+            re.search(r'^Environment=CELERY_QUEUE="(\w+)"$', unit.read_text(), re.M) for unit in self.WORKER_UNITS
+        ]
+        return [queue.group(1) for queue in queues if queue]
+
+    def deploy_restarted_units(self):
+        return re.search(r"systemctl restart (mediacms [a-z_ ]+)\n", UPDATER.read_text()).group(1).split()
+
+    def run_runbook_function(self, call, app_env_lines, new_broker=""):
+        """Run a shell function of the runbook as root does, with the application of this checkout as www-data."""
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        app_env = directory / "app.env"
+        app_env.write_text(f"SECRET_KEY=test-key\n{app_env_lines}")
+        systemd_run = directory / "systemd-run"
+        systemd_run.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_SYSTEMD_RUN}" "$@"\n')
+        systemd_run.chmod(0o755)
+        definitions = "".join(re.findall(r"^\w+\(\) \{\n.*?^\}\n", self.section(), re.M | re.S))
+        definitions = (
+            definitions.replace("/etc/cinematacms/app.env", str(app_env))
+            .replace("/home/cinemata/venv/bin", str(Path(sys.executable).parent))
+            .replace("/home/cinemata/cinematacms", str(PROJECT_ROOT))
+        )
+        # The application opens logs/app.json.log when it starts.
+        (PROJECT_ROOT / "logs").mkdir(exist_ok=True)
+        result = subprocess.run(
+            ["bash", "-c", f"{definitions}\n{call}"],
+            # as_app runs the application in its checkout, wherever root's shell is.
+            cwd=directory,
+            env={"PATH": f"{directory}:{os.environ['PATH']}", "NEW_BROKER": new_broker},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return sorted(line for line in result.stdout.splitlines() if " holds " in line)
+
+    def test_the_task_count_reads_every_list_of_every_broker_that_the_application_uses(self):
+        # Kombu keeps the highest priority under the queue name, and each other step in a list of its own.
+        queue_lists = [
+            f"{queue}{RedisChannel.sep}{step}" if step else queue
+            for queue in self.consumed_queues()
+            for step in PRIORITY_STEPS
+        ]
+        tasks = dict.fromkeys(queue_lists, 1) | {"unacked": 2, "cached-page": 5}
+        broker, reads, writes = (FakeRedisServer(self, {0: {}, 3: dict(tasks)}) for _ in range(3))
+        every_task = len(queue_lists) + 2
+
+        for name, settings, expected in (
+            ("a broker URL", f"CELERY_BROKER_URL={broker.url(3)}", [broker]),
+            (
+                "a read URL",
+                f"CELERY_BROKER_URL={broker.url(3)}\nCELERY_BROKER_READ_URL={reads.url('%33')}",
+                [reads, broker],
+            ),
+            (
+                "a write URL",
+                f"CELERY_BROKER_URL={broker.url(3)}\nCELERY_BROKER_WRITE_URL={writes.url(3)}",
+                [broker, writes],
+            ),
+        ):
+            with self.subTest(name):
+                counted = self.run_runbook_function("count_tasks", f"{settings}\n")
+
+                self.assertEqual(counted, sorted(f"{server.url(3)} holds {every_task} tasks" for server in expected))
+
+    def test_the_task_count_reads_app_env_as_the_services_do(self):
+        # systemd keeps the "&" in this value, where a shell would run the assignment before it in the background.
+        broker = FakeRedisServer(self, {0: {}})
+        writes = FakeRedisServer(self, {3: {"email_tasks": 1}})
+
+        counted = self.run_runbook_function(
+            "count_tasks",
+            f"CELERY_BROKER_URL={broker.url(0)}\nCELERY_BROKER_WRITE_URL={writes.url(3)}?heartbeat=5&login_method=AMQPLAIN\n",
+        )
+
+        self.assertEqual(counted, sorted([f"{broker.url(0)} holds 0 tasks", f"{writes.url(3)} holds 1 tasks"]))
+
+    def test_the_key_count_reads_the_database_that_the_application_connects_to(self):
+        # Kombu reads %32 as database 2.
+        redis = FakeRedisServer(self, {0: {"cached-page": 1}, 2: {}})
+
+        counted = self.run_runbook_function("count_new_broker_keys", "", new_broker=redis.url("%32"))
+
+        self.assertEqual(counted, [f"{redis.url(2)} holds 0 keys"])
+
+    def test_no_unit_sends_a_task_between_the_last_count_and_the_switch(self):
+        section = self.section()
+        switch = section.index('echo "CELERY_BROKER_URL=$NEW_BROKER" >> /etc/cinematacms/app.env')
+        before, after = section[:switch], section[switch:]
+        stops = list(re.finditer(r"^ +systemctl stop ([a-z_ ]+)$", before, re.M))
+        warm_stop = re.search(r'^ +workers="([a-z_ ]+)"$', before, re.M)
+
+        stopped = " ".join(stop.group(1) for stop in stops).split() + warm_stop.group(1).split()
+        self.assertEqual(sorted(stopped), sorted(self.deploy_restarted_units()))
+        self.assertRegex(before[max(stops[-1].end(), warm_stop.end()) :], r"\n +count_tasks\n")
+        self.assertNotRegex(before, r"(?m)^ +systemctl (?:start|restart) ")
+        self.assertRegex(after, r"(?m)^ +systemctl start ")
+
+    def test_the_runbook_lets_each_worker_finish_the_task_it_runs(self):
+        # A task can start after the last check, such as the media_init that an upload queues with a countdown.
+        # The stop of a unit also signals the pool processes, which ends their tasks, and Restart= brings back a
+        # worker that exits, so the runbook turns the restart off and sends SIGTERM to each Celery process alone.
+        section = self.section()
+        first_start = section.index("systemctl start ")
+        workers = [unit for unit in self.WORKER_UNITS if "CELERY_QUEUE=" in unit.read_text()]
+
+        warm_stop = re.search(r'^ +workers="([a-z_ ]+)"$', section, re.M)
+        self.assertEqual(sorted(warm_stop.group(1).split()), sorted(unit.stem for unit in workers))
+        restart_off = section.index(
+            """printf '[Service]\\nRestart=no\\n' > "/run/systemd/system/$unit.service.d/broker-switch.conf\""""
+        )
+        restart_back = section.index(
+            "rm -f /run/systemd/system/celery_{long,short,whisper,email}.service.d/broker-switch.conf"
+        )
+        self.assertLess(restart_off, restart_back)
+        self.assertLess(restart_back, first_start)
+        for unit in workers:
+            with self.subTest(unit.name):
+                text = unit.read_text()
+                pid_file = re.search(r'^Environment=CELERYD_PID_FILE="(.+)"$', text, re.M).group(1)
+                self.assertIn("--pidfile=${CELERYD_PID_FILE}", text)
+                self.assertIn(f'pid="$(cat "{pid_file.replace("%n", "$unit.service")}")"', section)
+                self.assertNotRegex(section, rf"(?m)^ +systemctl (?:stop|kill) [a-z_ ]*\b{unit.stem}\b")
+
+    def test_the_runbook_signals_a_worker_only_once_no_worker_consumes_a_queue_or_holds_a_task(self):
+        # A worker that shuts down stops the ffmpeg of the task that it runs (files.tasks.worker_shutdown_handler),
+        # and a transcription then ends without a retry. So every worker stops consuming first, and the SIGTERM
+        # follows a bounded wait that passes only when each worker consumes no queue and holds no task.
+        section = self.section()
+        workers = [unit for unit in self.WORKER_UNITS if "CELERY_QUEUE=" in unit.read_text()]
+        nodes = sorted(re.search(r" -n (\w+)@%H ", unit.read_text()).group(1) for unit in workers)
+
+        restart_off = section.index("Restart=no")
+        cancel = re.search(
+            r'^ +for queue in ([a-z_ ]+); do\n +as_app celery -A cms control --timeout 10 cancel_consumer "\$queue"\n',
+            section,
+            re.M,
+        )
+        self.assertEqual(sorted(cancel.group(1).split()), sorted(self.consumed_queues()))
+        wait = re.search(
+            r'^ +deadline=\$\(\(SECONDS \+ [0-9 *]+\)\)\n +until worker_tasks; do\n +\[ "\$SECONDS" -lt "\$deadline" \]'
+            r" \|\| break\n +sleep \d+\n +done\n +count_tasks\n +worker_tasks\n",
+            section,
+            re.M,
+        )
+        signal = section.index('kill -TERM "$pid"')
+        self.assertLess(restart_off, cancel.start())
+        self.assertLess(cancel.end(), wait.start())
+        self.assertLess(wait.end(), signal)
+        self.assertRegex(section[signal:], r"\n +count_tasks\n")
+
+        definition = re.search(r"^worker_tasks\(\) \{\n.*?^\}\n", section, re.M | re.S).group(0)
+        # A held task moves from scheduled to reserved to active. Asked in that order, a task that moves between
+        # two questions still shows in a later answer. Asked the other way, it can show in none.
+        asked_in_order = [definition.index(f"inspect.{reply}()") for reply in ("scheduled", "reserved", "active")]
+        self.assertEqual(asked_in_order, sorted(asked_in_order))
+        self.assertLess(definition.index("inspect.active_queues()"), asked_in_order[0])
+        asked = re.search(r"for worker in \(([^)]*)\):", definition).group(1)
+        self.assertEqual(sorted(re.findall(r'"(\w+)"', asked)), nodes)
+
+        # A task that ends after the cancel can queue another one, which only its own worker may take.
+        resume = re.search(
+            r"^ +for worker in ([a-z ]+); do\n"
+            r' +as_app celery -A cms control --timeout 10 add_consumer "\$\{worker\}_tasks" -d "\$worker@\$\(hostname\)"\n',
+            section,
+            re.M,
+        )
+        self.assertEqual(sorted(resume.group(1).split()), nodes)
+        for unit in workers:
+            with self.subTest(unit.name):
+                node = re.search(r" -n (\w+)@%H ", unit.read_text()).group(1)
+                self.assertIn(f'Environment=CELERY_QUEUE="{node}_tasks"', unit.read_text())
+
+    def test_the_runbook_lets_task_sending_commands_end_before_the_drain(self):
+        # A management command such as backfill_video_sprites keeps sending tasks to the old broker
+        # after every worker has stopped, so the runbook checks that none runs before step 1.
+        section = self.section()
+        self.assertLess(section.index("pgrep -af 'manage\\.py'"), section.index("1. Turn maintenance mode on"))
+
+    def test_the_runbook_waits_for_every_worker(self):
+        workers = [re.search(r" -n (\w+)@%H ", unit.read_text()) for unit in self.WORKER_UNITS]
+        workers = [worker.group(1) for worker in workers if worker]
+
+        self.assertEqual(len(workers), len(self.consumed_queues()))
+        for worker in workers:
+            self.assertIn(f"`{worker}@`", self.section())
+
+    def test_the_runbook_starts_every_unit_that_a_deploy_restarts(self):
+        started = re.findall(r"^ +systemctl (?:start|restart) ([a-z_ ]+)$", self.section(), re.M)
+
+        self.assertEqual(sorted(" ".join(started).split()), sorted(self.deploy_restarted_units()))
 
 
 class NodeInstallerTests(unittest.TestCase):
@@ -1107,12 +1694,13 @@ class NodeInstallerTests(unittest.TestCase):
         self.nvm_installer = self.root / "nvm-installer.sh"
         self.nvm_installer.write_text(FAKE_NVM_INSTALLER)
         self.new_bin = self.home / ".nvm" / "versions" / "node" / "v26.1.0" / "bin"
+        self.command_log = self.root / "commands.log"
 
     def write_executable(self, path, content):
         path.write_text(content)
         path.chmod(0o755)
 
-    def run_node_installer(self):
+    def run_node_installer(self, *arguments, **changes):
         env = os.environ.copy()
         env.update(
             {
@@ -1121,29 +1709,76 @@ class NodeInstallerTests(unittest.TestCase):
                 "NODE_LINK_DIR": str(self.link_dir),
                 "NVM_INSTALL_TMP": str(self.root / "nvm-install.sh"),
                 "FAKE_NVM_INSTALLER": str(self.nvm_installer),
+                "FAKE_COMMAND_LOG": str(self.command_log),
+                "FAKE_PYTHON": sys.executable,
+                **changes,
             }
         )
         return subprocess.run(
-            ["bash", str(NODE_INSTALLER)],
+            ["bash", str(NODE_INSTALLER), *arguments],
             env=env,
             capture_output=True,
             text=True,
             check=False,
         )
 
+    def package_file(self, package_manager):
+        path = self.root / "package.json"
+        path.write_text(json.dumps({"packageManager": package_manager}))
+        return str(path)
+
     def test_rerun_moves_existing_links_to_the_new_release_line(self):
         old_bin = self.root / "old-node" / "bin"
         old_bin.mkdir(parents=True)
-        for tool in ("node", "npm", "npx"):
+        for tool in ("node", "npm", "npx", "pnpm"):
             self.write_executable(old_bin / tool, "#!/bin/sh\necho v22.0.0\n")
             (self.link_dir / tool).symlink_to(old_bin / tool)
 
         result = self.run_node_installer()
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for tool in ("node", "npm", "npx"):
+        for tool in ("node", "npm", "npx", "pnpm"):
             self.assertEqual((self.link_dir / tool).resolve(), (self.new_bin / tool).resolve())
         self.assertIn("Node.js version: v26.1.0", result.stdout)
+
+    def test_the_pnpm_version_comes_from_the_frontend_package(self):
+        pinned = json.loads((PROJECT_ROOT / "frontend" / "package.json").read_text())["packageManager"]
+
+        result = self.run_node_installer()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.command_log.read_text().splitlines(), [f"npm install --global {pinned}"])
+        self.assertIn(f"pnpm version: {pinned.removeprefix('pnpm@')}", result.stdout)
+
+    def test_another_pnpm_version_than_the_pinned_one_fails_the_installation(self):
+        result = self.run_node_installer(self.package_file("pnpm@12.1.0"), FAKE_PNPM_VERSION="11.0.0")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is 11.0.0, expected 12.1.0", result.stdout)
+
+    def test_the_version_check_ignores_the_integrity_suffix(self):
+        result = self.run_node_installer(self.package_file("pnpm@12.1.0+sha512.deadbeef"))
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.command_log.read_text().splitlines(), ["npm install --global pnpm@12.1.0+sha512.deadbeef"]
+        )
+
+    def test_a_package_file_of_an_npm_release_is_rejected(self):
+        result = self.run_node_installer(self.package_file("npm@11.20.0"))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("expected pnpm as packageManager", result.stdout)
+        self.assertFalse((self.link_dir / "node").exists())
+
+    def test_a_missing_package_file_stops_before_any_installation(self):
+        self.write_executable(self.fake_bin / "apt-get", '#!/bin/sh\necho apt-get >> "$FAKE_COMMAND_LOG"\n')
+
+        result = self.run_node_installer(str(self.root / "missing.json"))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing.json not found", result.stdout)
+        self.assertFalse(self.command_log.exists())
 
     def test_second_run_keeps_the_links_on_the_new_release_line(self):
         first = self.run_node_installer()
@@ -1700,6 +2335,25 @@ class ApplyReleaseConfigTests(unittest.TestCase):
             check=False,
         )
         return result, output.read_text()
+
+    def test_an_update_leaves_the_broker_of_a_running_server_where_it_is(self):
+        # An update that named another broker would leave the queued tasks behind in the old one.
+        app_env = self.deploy_root / "etc/cinematacms/app.env"
+        app_env.parent.mkdir(parents=True, exist_ok=True)
+        cache = "REDIS_LOCATION=redis://127.0.0.1:6379/1\n"
+        for name, broker in (("without a broker setting", ""), ("with one", "CELERY_BROKER_URL=redis://q.example/5\n")):
+            with self.subTest(name), mock.patch.dict(os.environ, ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS, clear=True):
+                app_env.write_text(cache + broker)
+
+                result = self.run_updater(
+                    "--domain", "video.example.org", "--proxy", "none", "--observability", "none", "--no-restart"
+                )
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                redis_settings = [line for line in app_env.read_text().splitlines(keepends=True) if "REDIS" in line]
+                broker_settings = [line for line in app_env.read_text().splitlines(keepends=True) if "BROKER" in line]
+                self.assertEqual(redis_settings, [cache])
+                self.assertEqual("".join(broker_settings), broker)
 
     def test_app_env_drops_a_hand_set_sentry_release(self):
         result, app_env = self.render_app_env(
@@ -2502,6 +3156,55 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertIn("CLIENT_ONLY_SETTING", result.stderr)
         self.assertNotIn("private-value", result.stderr)
         self.assertFalse(output.exists())
+
+    def render_mp4hls_command(self, *, legacy_sdk, configured=""):
+        """Render app.env from a checkout and return its MP4HLS_COMMAND and the command of the checkout's old SDK."""
+        checkout = Path(self.temp_dir.name).resolve() / "mp4hls-checkout"
+        renderer = checkout / "deploy" / "render-app-env.py"
+        renderer.parent.mkdir(parents=True)
+        shutil.copy(APP_ENV_RENDERER, renderer)
+        legacy_command = checkout / "Bento4-SDK-1-6-0-632.x86_64-unknown-linux" / "bin" / "mp4hls"
+        if legacy_sdk:
+            legacy_command.parent.mkdir(parents=True)
+            legacy_command.touch()
+        output = checkout / "app.env"
+        output.write_text(configured)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(renderer),
+                "--output",
+                str(output),
+                "--domain",
+                "video.example.org",
+                "--otel-enabled",
+                "false",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=ENVIRONMENT_WITHOUT_APPLICATION_SETTINGS,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        return rendered.get("MP4HLS_COMMAND"), str(legacy_command)
+
+    def test_server_with_the_old_bento4_sdk_keeps_using_it(self):
+        command, legacy_command = self.render_mp4hls_command(legacy_sdk=True)
+
+        self.assertEqual(command, legacy_command)
+
+    def test_server_without_the_old_bento4_sdk_uses_the_default_mp4hls_command(self):
+        command, _ = self.render_mp4hls_command(legacy_sdk=False)
+
+        self.assertIsNone(command)
+
+    def test_configured_mp4hls_command_wins_over_the_old_bento4_sdk(self):
+        command, _ = self.render_mp4hls_command(legacy_sdk=True, configured="MP4HLS_COMMAND=/usr/bin/mp4hls\n")
+
+        self.assertEqual(command, "/usr/bin/mp4hls")
 
     def test_failed_nginx_validation_restores_existing_site(self):
         site_path = self.deploy_root / "etc/nginx/sites-available/mediacms.io"
@@ -3311,13 +4014,13 @@ class RestartScriptTests(unittest.TestCase):
             check=False,
         )
 
-    def test_restart_installs_frontend_dependencies_from_lockfile(self):
+    def test_restart_installs_frontend_dependencies_and_builds_workspace_packages(self):
         fake_bin = self.test_root / "bin"
         fake_bin.mkdir(exist_ok=True)
         command_log = self.test_root / "commands.log"
-        npm = fake_bin / "npm"
-        npm.write_text('#!/bin/sh\nprintf \'%s\\n\' "npm $*" >> "$FAKE_COMMAND_LOG"\n')
-        npm.chmod(npm.stat().st_mode | stat.S_IXUSR)
+        pnpm = fake_bin / "pnpm"
+        pnpm.write_text('#!/bin/sh\nprintf \'%s\\n\' "pnpm $*" >> "$FAKE_COMMAND_LOG"\n')
+        pnpm.chmod(pnpm.stat().st_mode | stat.S_IXUSR)
         env = os.environ.copy()
         env.update(
             {
@@ -3327,7 +4030,7 @@ class RestartScriptTests(unittest.TestCase):
         )
 
         result = subprocess.run(
-            ["bash", "-c", 'source "$1"; install_frontend_dependencies', "restart-test", str(RESTART_SCRIPT)],
+            ["bash", "-c", 'source "$1"; prepare_frontend_workspace', "restart-test", str(RESTART_SCRIPT)],
             cwd=PROJECT_ROOT,
             env=env,
             capture_output=True,
@@ -3336,7 +4039,13 @@ class RestartScriptTests(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(command_log.read_text().splitlines(), ["npm ci --no-fund --no-audit"])
+        self.assertEqual(
+            command_log.read_text().splitlines(),
+            [
+                "pnpm install --frozen-lockfile --package-import-method=clone-or-copy",
+                "pnpm run build:packages",
+            ],
+        )
 
     def test_restart_installs_and_starts_every_application_unit(self):
         script = RESTART_SCRIPT.read_text()
@@ -4032,7 +4741,7 @@ class StaticReleaseTests(unittest.TestCase):
         commands = {
             "git": '[ "$*" != "rev-parse HEAD" ] || echo "$FAKE_HEAD"',
             "id": "echo 0",
-            **dict.fromkeys(("make", "pip", "chown", "sync", "install", "systemctl"), "exit 0"),
+            **dict.fromkeys(("make", "pip", "pnpm", "chown", "sync", "install", "systemctl"), "exit 0"),
             **other_commands,
         }
         for name, body in commands.items():
@@ -4302,6 +5011,43 @@ class StaticReleaseTests(unittest.TestCase):
         for entered in (releases, releases / "current", releases / "previous"):
             self.assertEqual(stat.S_IMODE(entered.stat().st_mode), 0o755, entered)
 
+    def run_restart_main_on_a_host_without_pnpm(self, *arguments):
+        (self.test_root / "bin" / "pnpm").unlink()
+        without_pnpm = [
+            directory for directory in os.environ["PATH"].split(os.pathsep) if not (Path(directory) / "pnpm").exists()
+        ]
+        return self.run_bash(
+            self.RUN_MAIN_OFF_THE_SERVER,
+            arguments,
+            cwd=self.test_root,
+            FAKE_HEAD=self.NEW_REVISION,
+            PATH=os.pathsep.join([str(self.test_root / "bin"), *without_pnpm]),
+        )
+
+    def test_restart_on_a_host_without_pnpm_stops_before_it_changes_anything(self):
+        checkout = self.host_checkout()
+        old_frontend = self.serve_from_a_release(checkout)
+
+        result, commands = self.run_restart_main_on_a_host_without_pnpm("--revision", self.NEW_REVISION)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Run install-nodejs.sh from the commit you are deploying.", result.stderr)
+        self.assertEqual(commands, ["id -u"])
+        self.assertEqual(self.served(checkout), old_frontend)
+
+    @only_linux_swaps_a_directory_for_a_link
+    def test_restart_with_a_prebuilt_frontend_needs_no_pnpm(self):
+        checkout = self.host_checkout()
+        self.serve_from_a_release(checkout)
+        artifact, new_build = self.pack_frontend()
+
+        result, _ = self.run_restart_main_on_a_host_without_pnpm(
+            "--revision", self.NEW_REVISION, "--frontend-artifact", str(artifact)
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.served(checkout), self.served_after_a_deploy_of(new_build))
+
     def test_rejected_artifact_leaves_the_served_frontend_unchanged(self):
         checkout = self.host_checkout()
         old_frontend = self.serve_from_a_release(checkout)
@@ -4524,7 +5270,8 @@ class StaticReleaseTests(unittest.TestCase):
             source_build_steps,
             [
                 *before_the_frontend,
-                "npm ci --no-fund --no-audit",
+                "pnpm install --frozen-lockfile --package-import-method=clone-or-copy",
+                "pnpm run build:packages",
                 f"npm run build -- --outDir {checkout / source_release / 'build'} --emptyOutDir",
                 "python manage.py collectstatic --noinput",
                 f"chown -R www-data: {source_release}",
@@ -4665,7 +5412,9 @@ class StaticReleaseTests(unittest.TestCase):
                 self.assertIn(f"Error: {COLLECTED_STATIC} is still a directory.", result.stderr)
                 self.assertIn("deploy/README.md", result.stderr)
                 self.assertEqual(git_commands, [])
-                self.assertEqual([step for step in steps if step.startswith(("pip ", "npm ", "systemctl "))], [])
+                self.assertEqual(
+                    [step for step in steps if step.startswith(("pip ", "npm ", "pnpm ", "systemctl "))], []
+                )
                 self.assertEqual(self.served(checkout), old_frontend)
                 self.assertFalse((checkout / COLLECTED_STATIC).is_symlink())
                 self.assertFalse((checkout / FRONTEND_BUILD).is_symlink())

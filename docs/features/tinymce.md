@@ -6,6 +6,10 @@ This document describes how TinyMCE is configured in Cinemata CMS and how to man
 
 Cinemata CMS uses `django-tinymce` version 5.0.0, currently resolved from the upstream release commit to keep installs reproducible.
 
+`django-tinymce` provides the form widget only. The editor itself is TinyMCE 8.11.1, served from `static/lib/tinymce/8.11.1/`. `TINYMCE_JS_URL` in `cms/settings.py` points to it, because the TinyMCE 7.8.0 that `django-tinymce` bundles has known XSS advisories. See [Upgrading TinyMCE](#upgrading-tinymce).
+
+TinyMCE 8 is read-only without a license key. `"license_key": "gpl"` selects the GPL-2.0-or-later license.
+
 The configuration is defined in `cms/settings.py` under the `TINYMCE_DEFAULT_CONFIG` setting.
 
 ### Key Features
@@ -21,6 +25,7 @@ The current TinyMCE configuration includes:
 
 ```python
 TINYMCE_DEFAULT_CONFIG = {
+    "license_key": "gpl",
     "theme": "silver",
     "height": 500,
     "resize": "both",
@@ -112,6 +117,31 @@ Files uploaded through TinyMCE are stored in the `TinyMCEMedia` model, which pro
 - Upload timestamp
 - User association (if authenticated)
 - Admin interface integration
+
+## Upgrading TinyMCE
+
+Dependabot and `npm audit` do not check the files in `static/lib/tinymce/`. Check the [TinyMCE security advisories](https://github.com/tinymce/tinymce/security/advisories) for new releases.
+
+1. From the repository root, download the release and copy the files that the editor loads. `npm pack` checks the download against the registry hash.
+
+   ```bash
+   VERSION=8.11.1
+   WORK=$(mktemp -d)
+   npm pack "tinymce@$VERSION" --pack-destination "$WORK"
+   tar -xzf "$WORK/tinymce-$VERSION.tgz" -C "$WORK"
+   rsync -rm --include='*/' --include='*.min.js' --include='*.min.css' \
+     --include='/plugins/*/js/**' --include='/license.md' --include='/notices.txt' \
+     --exclude='*' "$WORK/package/" "static/lib/tinymce/$VERSION/"
+   ```
+
+2. Change the version in `TINYMCE_JS_URL` and delete the old version directory.
+3. If the release fixes an advisory, raise `MINIMUM_SAFE_VERSION` in `files/tests/test_page_admin_editor.py`.
+4. Run `make test TEST_ARGS=files.tests.test_page_admin_editor`.
+5. In the admin, edit and save a page that has an image, a media embed, and an accordion. Check the published page.
+
+To check that the committed files match the npm release, delete the version directory and run step 1 for the current version. `git status` must show no changes.
+
+The npm package has no translations. The admin runs in English only. If you enable another admin language, add its TinyMCE language file to `langs/` in the version directory.
 
 ## Upgrading django-tinymce
 

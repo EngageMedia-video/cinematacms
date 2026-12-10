@@ -22,10 +22,13 @@ import ordering and Django upgrade rules. `make agent-check` runs them.
 log formatting, bare `except`, model conventions) and each file's current
 violation count. A file may not gain violations; after a fix, run
 `python scripts/check_ruff_ratchet.py --prune`.
+`scripts/check_media_listing_writes.py` fails when a Media's `state`,
+`is_reviewed` or `encoding_status` changes outside `files/media_operations.py`
+(see [ADR 0002](docs/adr/0002-media-listing-changes-go-through-domain-operations.md)).
 
 ## Protect Django request boundaries
 
-Follow the [Django 5.2 security guidance](https://docs.djangoproject.com/en/5.2/topics/security/).
+Follow the [Django 6.0 security guidance](https://docs.djangoproject.com/en/6.0/topics/security/).
 
 - Enforce authentication, authorization, and object access on the server. A
   hidden frontend control is not an access check.
@@ -65,7 +68,7 @@ as a field option, `UniqueConstraint`, or `CheckConstraint`.
 The Django practice test fails on a Celery task, `requests` or mail call inside
 `atomic()`, and on a database error caught inside the block that raised it.
 
-Read the [Django transaction documentation](https://docs.djangoproject.com/en/5.2/topics/db/transactions/)
+Read the [Django transaction documentation](https://docs.djangoproject.com/en/6.0/topics/db/transactions/)
 before changing a transaction boundary.
 
 ## Keep Django queries deliberate
@@ -82,7 +85,7 @@ before changing a transaction boundary.
 - Add `assertNumQueries()` coverage when a query count is part of a regression or
   a performance-sensitive contract.
 
-The [Django database optimization guide](https://docs.djangoproject.com/en/5.2/topics/db/optimization/)
+The [Django database optimization guide](https://docs.djangoproject.com/en/6.0/topics/db/optimization/)
 defines the ORM behavior behind these rules.
 
 ## Write safe Django migrations
@@ -92,13 +95,28 @@ defines the ORM behavior behind these rules.
 - Add a reverse operation when the data transformation has a safe inverse.
 - For a large table, assess locks, transaction duration, and deployment order.
   Process data in bounded batches when one transaction would be unsafe.
+- When a backfill on a large table, such as `files_media`, precedes or follows
+  a schema change, put the backfill in its own migration. Django runs each
+  migration in one transaction on PostgreSQL, so a combined migration holds its
+  locks for the data writes plus the schema change, and a failed schema step
+  rolls back the finished backfill. To add a unique field, follow Django's
+  three steps: add the field as nullable, populate it, then make it unique.
+- A small, one-shot data change that a schema operation needs, such as copying
+  data out of a field before `RemoveField` on a small table, can stay in the
+  same migration as that operation.
+- When a backfill is too long for one transaction, must resume after an
+  interruption, or must run outside a maintenance window, write an idempotent
+  management command in `<app>/management/commands/`. Document when to run it
+  between the schema migrations. Before the schema change that depends on it,
+  add a `RunPython` check that fails with a clear message when rows remain
+  unpopulated.
 - Test the forward migration. Test the reverse migration when it is supported.
 
 CI fails a pull request that edits, renames or deletes a migration on its base
 branch. The Django practice test fails on `RunPython` without `reverse_code`;
 pass `migrations.RunPython.noop` when there is nothing to undo.
 
-Use the [Django migration guidance](https://docs.djangoproject.com/en/5.2/howto/writing-migrations/)
+Use the [Django migration guidance](https://docs.djangoproject.com/en/6.0/howto/writing-migrations/)
 for data migrations, non-atomic migrations, and migration ordering.
 
 ## Test observable behavior
@@ -212,7 +230,7 @@ immutability, refs, Effects, and Hook dependencies. `no-restricted-syntax`
 checks the mechanical rules from Vercel's React skills; each message names its
 rule. Violations that predate these lints are listed in `frontend/eslint-suppressions.json`. A new violation fails
 the lint. After you fix a listed one, run
-`npm --prefix frontend run lint:modern -- --prune-suppressions`.
+`pnpm --dir frontend run lint:modern --prune-suppressions`.
 
 - Let React call component functions. Render a component with JSX instead of
   calling it as a regular function.
@@ -307,7 +325,7 @@ reduced-motion behavior. Check each affected viewport and theme.
 
 - Change a dependency declaration and its lockfile in the same change.
 - Use the package manager and version declared by the repository.
-- Regenerate `frontend/package-lock.json` only with the npm version that
+- Change `frontend/pnpm-lock.yaml` only with the pnpm version that
   `packageManager` declares in `frontend/package.json`.
 - Explain why a new production dependency is necessary.
 - Keep dependency-only updates separate from feature work unless the feature

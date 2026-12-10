@@ -83,6 +83,11 @@
 			"count": 1
 		}
 	},
+	"src/features/edit-profile/EditProfilePage.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
 	"src/features/home/components/Carousel.jsx": {
 		"no-restricted-syntax": {
 			"count": 1
@@ -171,6 +176,16 @@
 			"count": 3
 		}
 	},
+	"src/features/manage-film-impact/ManageFilmImpactPage.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/manage/components/ManageTable.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
 	"src/features/modern-demo/ModernDemoPage.js": {
 		"no-restricted-syntax": {
 			"count": 2
@@ -198,7 +213,7 @@
 	},
 	"src/features/profile/components/sections/AboutSection.jsx": {
 		"no-restricted-syntax": {
-			"count": 2
+			"count": 1
 		}
 	},
 	"src/features/profile/utils/joinedDate.js": {
@@ -252,6 +267,9 @@
 	},
 	"src/features/shared/components/Dialog/Dialog.jsx": {
 		"no-restricted-syntax": {
+			"count": 2
+		},
+		"react-hooks/immutability": {
 			"count": 2
 		},
 		"react-hooks/refs": {
@@ -359,6 +377,11 @@
 			"count": 1
 		}
 	},
+	"src/features/shared/components/UploadMediaItem/UploadMediaItem.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
 	"src/features/shared/components/UserRoleBadge/UserRoleBadge.jsx": {
 		"react-hooks/set-state-in-effect": {
 			"count": 1
@@ -374,11 +397,6 @@
 	},
 	"src/features/shared/utils/formatRelativeTime.js": {
 		"no-restricted-syntax": {
-			"count": 1
-		}
-	},
-	"src/features/user-settings/components/NotificationPreferencesForm.jsx": {
-		"react-hooks/set-state-in-effect": {
 			"count": 1
 		}
 	},
@@ -428,26 +446,11 @@
 			"count": 1
 		}
 	},
-	"src/features/video-viewer/components/community-impact/AddImpactDialog.jsx": {
-		"react-hooks/set-state-in-effect": {
-			"count": 2
-		}
-	},
 	"src/features/video-viewer/components/community-impact/CommunityImpactSection.jsx": {
 		"no-restricted-syntax": {
 			"count": 1
 		},
 		"react-hooks/set-state-in-effect": {
-			"count": 1
-		}
-	},
-	"src/features/video-viewer/components/community-impact/ImpactCard.jsx": {
-		"no-restricted-syntax": {
-			"count": 2
-		}
-	},
-	"src/features/video-viewer/components/community-impact/ImpactDetailDialog.jsx": {
-		"no-restricted-syntax": {
 			"count": 1
 		}
 	},
@@ -458,7 +461,7 @@
 	},
 	"src/features/video-viewer/components/info/ViewerInfoContent.jsx": {
 		"no-restricted-syntax": {
-			"count": 2
+			"count": 4
 		},
 		"react-hooks/exhaustive-deps": {
 			"count": 1

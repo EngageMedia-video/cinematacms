@@ -20,6 +20,7 @@ TELEMETRY_OWNERS = {
     "cms/urls.py",
     "deploy/gunicorn.conf.py",
     "email_delivery/telemetry.py",
+    "events/telemetry.py",
     "files/metrics.py",
 }
 TELEMETRY_PACKAGES = ("opentelemetry", "prometheus_client")

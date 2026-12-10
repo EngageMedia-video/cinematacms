@@ -1,18 +1,31 @@
-import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as PageActions from '../../../../static/js/pages/_PageActions';
 import ViewerInfoContent from './ViewerInfoContent.jsx';
 
 const storeMocks = vi.hoisted(() => {
 	const state = {
+		communityImpacts: {},
 		contentSensitivity: [],
 		countries: [],
 		htmlInDescription: false,
 		summary: '',
 		topics: [],
 	};
+	const member = {
+		is: { anonymous: false },
+		can: {
+			deleteMedia: false,
+			editMedia: false,
+			editSubtitle: false,
+			saveMedia: true,
+		},
+	};
 
 	return {
+		member,
 		state,
 		pageStore: {
 			get: vi.fn((key) => {
@@ -58,12 +71,16 @@ const storeMocks = vi.hoisted(() => {
 				if (key === 'media-tags') return [];
 				if (key === 'media-summary') return state.summary;
 				if (key === 'media-url') return '/media/test';
+				if (key === 'media-type') return 'video';
+				if (key === 'community-impacts') return state.communityImpacts;
 				return null;
 			}),
 			on: vi.fn(),
 			removeListener: vi.fn(),
 		},
 		reset() {
+			member.is.anonymous = false;
+			state.communityImpacts = {};
 			state.contentSensitivity = [];
 			state.countries = [];
 			state.htmlInDescription = false;
@@ -93,15 +110,23 @@ vi.mock('../../../../static/js/pages/MediaPage/actions.js', () => ({
 	removeMedia: vi.fn(),
 }));
 
-vi.mock('../../../../static/js/contexts/UserContext', () => ({
-	UserConsumer: ({ children }) =>
-		children({
-			can: {
-				deleteMedia: false,
-				editMedia: false,
-				editSubtitle: false,
-			},
-		}),
+vi.mock('../../../../static/js/contexts/UserContext', async () => {
+	const ReactModule = await import('react');
+	return {
+		default: ReactModule.createContext(storeMocks.member),
+		UserConsumer: ({ children }) => children(storeMocks.member),
+	};
+});
+
+vi.mock('../../../../static/js/contexts/PlaylistsContext', async () => {
+	const ReactModule = await import('react');
+	return {
+		default: ReactModule.createContext({ mediaTypes: ['video', 'audio'] }),
+	};
+});
+
+vi.mock('../actions/MediaSaveButton', () => ({
+	SaveToPlaylistDialog: ({ open }) => (open ? <div role="dialog" aria-label="Save to playlist" /> : null),
 }));
 
 vi.mock('../../../../static/js/contexts/SiteContext', async () => {
@@ -128,9 +153,67 @@ function renderViewerInfoContent(overrides = {}) {
 	);
 }
 
+function emitMediaPageEvent(eventName, ...args) {
+	const handler = storeMocks.mediaPageStore.on.mock.calls.findLast(([name]) => name === eventName)?.[1];
+
+	act(() => handler(...args));
+}
+
 describe('ViewerInfoContent', () => {
 	beforeEach(() => {
 		storeMocks.reset();
+		vi.mocked(PageActions.addNotification).mockClear();
+	});
+
+	describe('community impact feedback', () => {
+		it.each([
+			['community_impact_submit', 'approved', 'Impact added.', 'communityImpactSubmit'],
+			['community_impact_submit', 'waiting_approval', 'Impact submitted for review.', 'communityImpactSubmit'],
+			['community_impact_update', 'approved', 'Changes saved.', 'communityImpactUpdate'],
+			[
+				'community_impact_update',
+				'waiting_approval',
+				'Changes saved and sent for review.',
+				'communityImpactUpdate',
+			],
+		])('shows a toast after %s leaves the impact %s', (eventName, status, message, notificationId) => {
+			renderViewerInfoContent();
+
+			emitMediaPageEvent(eventName, 'impact-uid', status);
+
+			expect(PageActions.addNotification).toHaveBeenCalledWith(message, notificationId);
+			expect(screen.queryByText(message)).not.toBeInTheDocument();
+		});
+
+		it('shows a toast after an impact is deleted', () => {
+			renderViewerInfoContent();
+
+			emitMediaPageEvent('community_impact_delete', 'impact-uid');
+
+			expect(PageActions.addNotification).toHaveBeenCalledWith('Impact deleted.', 'communityImpactDelete');
+		});
+
+		it('tells the film owner their thanks were sent', () => {
+			renderViewerInfoContent();
+
+			emitMediaPageEvent('community_impact_thank', 'impact-uid', 'Dewi Lestari');
+
+			expect(PageActions.addNotification).toHaveBeenCalledWith(
+				'Thanks sent to Dewi Lestari.',
+				'communityImpactThank'
+			);
+		});
+
+		it('tells the film owner when their thanks could not be sent', () => {
+			renderViewerInfoContent();
+
+			emitMediaPageEvent('community_impact_thank_fail', 'impact-uid');
+
+			expect(PageActions.addNotification).toHaveBeenCalledWith(
+				'Your thanks could not be sent. Please try again.',
+				'communityImpactThankFail'
+			);
+		});
 	});
 
 	it('shows content sensitivity below topic metadata when present', () => {
@@ -185,6 +268,75 @@ describe('ViewerInfoContent', () => {
 		renderViewerInfoContent();
 
 		expect(screen.queryByText('Country of origin')).not.toBeInTheDocument();
+	});
+
+	describe('opening tab', () => {
+		afterEach(() => {
+			window.history.replaceState(null, '', '/');
+		});
+
+		it('opens on About the Film & Maker', () => {
+			renderViewerInfoContent();
+
+			expect(screen.getByRole('tab', { name: 'ABOUT THE FILM & MAKER' })).toHaveAttribute(
+				'aria-selected',
+				'true'
+			);
+		});
+
+		it('opens on Community Impact when a notification links to it', () => {
+			window.history.replaceState(null, '', '/view?m=abc&tab=impact');
+			const scrollIntoView = vi.fn();
+			Element.prototype.scrollIntoView = scrollIntoView;
+
+			renderViewerInfoContent();
+
+			expect(screen.getByRole('tab', { name: 'COMMUNITY IMPACT' })).toHaveAttribute('aria-selected', 'true');
+			expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+			delete Element.prototype.scrollIntoView;
+		});
+	});
+
+	describe('playlists on the Community Impact tab', () => {
+		async function openImpactTab() {
+			const user = userEvent.setup();
+			renderViewerInfoContent();
+			await user.click(screen.getByRole('tab', { name: 'COMMUNITY IMPACT' }));
+			return user;
+		}
+
+		it('opens the save-to-playlist dialog from the empty PLAYLISTS card', async () => {
+			const user = await openImpactTab();
+
+			expect(screen.getByText('Not in Playlist')).toBeVisible();
+			await user.click(screen.getByRole('button', { name: 'ADD TO PLAYLIST' }));
+
+			expect(screen.getByRole('dialog', { name: 'Save to playlist' })).toBeInTheDocument();
+		});
+
+		it('offers no ADD TO PLAYLIST button to a signed-out visitor', async () => {
+			storeMocks.member.is.anonymous = true;
+
+			await openImpactTab();
+
+			expect(screen.getByText('Not in Playlist')).toBeVisible();
+			expect(screen.queryByRole('button', { name: 'ADD TO PLAYLIST' })).not.toBeInTheDocument();
+		});
+
+		it('lists a playlist the viewer just saved the film to', async () => {
+			await openImpactTab();
+
+			storeMocks.state.communityImpacts = {
+				saves: {
+					playlists: [{ friendly_token: 'pl1', title: 'Weekend Watchlist', url: '/playlists/pl1' }],
+					totalCount: { playlists: 1 },
+				},
+			};
+			emitMediaPageEvent('media_playlist_addition_completed', 'pl1');
+
+			expect(screen.getByRole('link', { name: 'Weekend Watchlist' })).toHaveAttribute('href', '/playlists/pl1');
+			expect(screen.queryByText('Not in Playlist')).not.toBeInTheDocument();
+		});
 	});
 
 	describe('short description', () => {

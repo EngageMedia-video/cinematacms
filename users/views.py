@@ -12,7 +12,7 @@ from django.contrib.auth.views import redirect_to_login
 from django.core.mail import EmailMessage
 from django.core.paginator import Paginator
 from django.db.models import Case, Count, IntegerField, Max, Q, Value, When
-from django.http import Http404, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
@@ -37,7 +37,7 @@ from cms.playback_analytics import playback_figures
 from cms.ui_variant import resolve_template
 from files.lists import video_countries
 from files.methods import is_curator, is_mediacms_editor, is_mediacms_manager
-from files.models import Comment, CommunityImpact, Media, PrivateJournalNote
+from files.models import Comment, CommunityImpact, Media, PrivateJournalNote, listed_q
 from files.serializers import CommunityImpactSerializer
 
 from .forms import ChannelForm, UserForm
@@ -48,6 +48,8 @@ from .serializers import (
     UserDetailSerializer,
     UserSerializer,
 )
+from .share_card import GRADIENTS, profile_share_image, user_gradient
+from .social_links import platforms_for_client, social_link_rows
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +113,9 @@ def _render_profile(request, user, active_tab):
 
     allow_profile_analytics(request, user)
     template = resolve_template(request, "profile")
-    return render(request, template, _profile_context(request, user, active_tab))
+    context = _profile_context(request, user, active_tab)
+    context["share_image"] = profile_share_image(user)
+    return render(request, template, context)
 
 
 def _get_profile_user_or_redirect(username):
@@ -620,23 +624,85 @@ def edit_user(request, username):
     allow_workflow_analytics(request, "profile_edit")
     if request.method == "POST":
         form = UserForm(request.user, request.POST, request.FILES, instance=user)
+        # The v2 page saves in the background and shows the result itself.
+        in_background = request.headers.get("x-requested-with") == "XMLHttpRequest"
+        if in_background:
+            # The notification preferences page owns comment notifications, so the v2 page has no checkbox for them.
+            form.fields.pop("notification_on_comments")
         if form.is_valid():
             user = form.save(commit=False)
             user.save()
-            from cms.analytics import queue_action
+            from cms.analytics import action_events, queue_action
 
+            if in_background:
+                return JsonResponse(
+                    {
+                        "success": True,
+                        "url": user.get_absolute_url(),
+                        "analytics_events": action_events(request, "profile_update"),
+                    }
+                )
             queue_action(request, "profile_update")
             return HttpResponseRedirect(user.get_absolute_url())
+        if in_background:
+            return JsonResponse({"success": False, "errors": form.errors}, status=400)
     else:
         form = UserForm(request.user, instance=user)
-    return render(request, "cms/user_edit.html", {"form": form})
+    # Only the v1 template shows a form post's errors; the v2 page posts with fetch.
+    template = "cms/user_edit.html" if request.method == "POST" else resolve_template(request, "edit_profile")
+    return render(request, template, {"form": form, "edit_profile_page_config": _edit_profile_page_config(user, form)})
+
+
+ROLE_FIELDS = ("advancedUser", "is_curator", "is_editor", "is_manager")
+PROFILE_SETTINGS = ("allow_contact", "allow_mentions", "disable_activity_logging")
+
+
+def _edit_profile_page_config(user, form):
+    """The values and rules the v2 Edit Profile page renders. UserForm keeps the role fields for superusers only."""
+    values = {
+        "name": user.name,
+        "description": user.description,
+        "email": user.email,
+        "location_country": user.location_country or "",
+        "home_page": user.home_page,
+        **{name: getattr(user, name) for name in PROFILE_SETTINGS},
+        "roles": {name: getattr(user, name) for name in ROLE_FIELDS} if "is_manager" in form.fields else None,
+    }
+    return {
+        "action": user.edit_url(),
+        "profileUrl": user.get_absolute_url(),
+        "changePasswordUrl": reverse("account_change_password"),
+        # The default logo is a placeholder, so the page shows the member's initial instead.
+        "logo": {
+            "url": None if user.logo.name == User._meta.get_field("logo").default else user.thumbnail_url(),
+            "maxBytes": 2 * 1024 * 1024,
+        },
+        "values": values,
+        # The model allows a blank country, so the choices start with Django's "---------".
+        "countries": [
+            {"value": value, "label": label} for value, label in form.fields["location_country"].choices if value
+        ],
+        "shareCard": {
+            "value": user_gradient(user),
+            "options": [
+                {"value": value, "label": label, "background": GRADIENTS[value].css()}
+                for value, label in form.fields["share_card_gradient"].choices
+            ],
+        },
+        "socialLinks": {
+            # With social links off, the page hides the field, so stored links must not block a save.
+            "rows": social_link_rows(user.social_media_links) if settings.SOCIAL_MEDIA_LINKS_MAX > 0 else [],
+            "max": settings.SOCIAL_MEDIA_LINKS_MAX,
+            "platforms": platforms_for_client(),
+        },
+    }
 
 
 @login_required
 def legacy_settings_redirect(request, username):
     # Back-compat only: the settings UI now lives as the "Preferences" tab on
     # `/notifications/`. This route is kept alive so the footer link in
-    # already-sent notification emails (prefs_link in notifications/tasks.py)
+    # already-sent notification emails (the preferences link in notifications/catalog.py)
     # still lands users in the right place.
     #
     # The `username` path parameter is captured for URL-pattern matching only
@@ -735,10 +801,10 @@ def contact_user(request, username):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    # The subject is interpolated into an email Subject header. A newline would
-    # make Django raise BadHeaderError from EmailMessage.message() — which is
-    # NOT swallowed by fail_silently (that only covers SMTP send errors) — so an
-    # unvalidated newline turns into a 500. Reject it here as a 400 instead.
+    # The subject is interpolated into an email Subject header. The mail backend
+    # raises on a newline, which fail_silently does not swallow (it only covers
+    # SMTP send errors), so an unvalidated newline turns into a 500. Reject it
+    # here as a 400 instead.
     if "\n" in form_subject or "\r" in form_subject:
         return Response(
             {"detail": "Subject may not contain line breaks"},
@@ -1054,10 +1120,8 @@ class UserCommunityImpactList(APIView):
         ]
         entries = (
             CommunityImpact.objects.filter(
+                listed_q("media"),
                 media__user=user,
-                media__state="public",
-                media__is_reviewed=True,
-                media__encoding_status="success",
                 status=CommunityImpact.APPROVED,
                 category__in=display_categories,
             )
@@ -1065,13 +1129,12 @@ class UserCommunityImpactList(APIView):
             # its user); it builds a minimal dict, so there is no per-film m2m or
             # encoding lookup to prefetch.
             .select_related("media", "media__user", "user")
-            .order_by("-event_date", "-add_date")
         )
 
         # Group entries under the film they belong to so the profile Impact tab
         # can attribute each entry to its media (issue #810). Films keep the
-        # order in which their most recent impact entry appears (entries are
-        # already ordered by -event_date, -add_date above). Films beyond
+        # order in which their most recent impact entry appears (entries keep
+        # CommunityImpact's default newest-impact-first ordering). Films beyond
         # film_limit are dropped and flagged via has_more.
         films = {}
         has_more = False

@@ -9,12 +9,14 @@ what they cannot check.
   - Django: start the test database once with `make test-db-up`, then run
     `make test TEST_ARGS="<test labels>"`. After a model change, also run
     `uv run python manage.py makemigrations --check`.
-  - Frontend: `npm --prefix frontend run lint:modern` and
-    `npm --prefix frontend run test:run`. After a change under
-    `frontend/src/static/js/`, also run `npm --prefix frontend run lint:legacy`.
+  - Frontend: `pnpm --dir frontend run lint:modern` and
+    `pnpm --dir frontend run test:run`. After a change under
+    `frontend/src/static/js/`, also run `pnpm --dir frontend run lint:legacy`.
 - New pages and features belong in the modern track,
   `frontend/src/features/<feature-name>/`. Code under `frontend/src/static/js/`
   is legacy and takes fixes only.
+- A mockup, prototype, slide or explainer page that shows Cinemata uses the
+  design system in `frontend/design-system/README.md`.
 - Enforce access on the server. A hidden frontend control is not an access check.
 - A new visitor-facing feature records its Umami events in
   `docs/technical/analytics-coverage.json`. A new HTTP route or operation needs

@@ -1,0 +1,1 @@
+export { ManageFilmImpactPage } from './ManageFilmImpactPage';

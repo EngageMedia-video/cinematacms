@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { Button } from '../Button';
 import { Dialog, DialogContent, DialogTrigger } from './Dialog';
 
@@ -108,6 +109,31 @@ describe('Dialog', () => {
 		expect(latestHandler).toHaveBeenCalledWith(false);
 	});
 
+	it('stays open when an inner widget already handled the Escape key', async () => {
+		const user = userEvent.setup();
+
+		render(
+			<Dialog defaultOpen>
+				<DialogContent aria-label="Nested escape dialog">
+					<button
+						type="button"
+						onKeyDown={(event) => {
+							if (event.key === 'Escape') {
+								event.preventDefault();
+							}
+						}}
+					>
+						Inner menu
+					</button>
+				</DialogContent>
+			</Dialog>
+		);
+
+		await user.keyboard('{Escape}');
+
+		expect(screen.getByRole('dialog', { name: 'Nested escape dialog' })).toBeVisible();
+	});
+
 	it('traps focus inside the dialog and restores focus to the trigger on close', async () => {
 		const user = userEvent.setup();
 		const { container } = render(
@@ -156,5 +182,84 @@ describe('Dialog', () => {
 
 		expect(container).toHaveAttribute('aria-hidden', 'true');
 		expect(container).toHaveAttribute('inert');
+	});
+
+	describe('a dialog opened over another', () => {
+		// A panel dialog that asks a question in a second dialog before it closes.
+		function PanelWithQuestion() {
+			const [panelOpen, setPanelOpen] = useState(true);
+			const [asking, setAsking] = useState(false);
+
+			return (
+				<div>
+					<button type="button">Page action</button>
+					{panelOpen ? null : <p>Panel closed</p>}
+					<Dialog open={panelOpen} onOpenChange={setPanelOpen}>
+						<DialogContent aria-label="Panel">
+							<button type="button" onClick={() => setAsking(true)}>
+								Ask
+							</button>
+							{asking ? (
+								<Dialog open onOpenChange={(open) => setAsking(open)}>
+									<DialogContent aria-label="Question">
+										<button type="button" onClick={() => setAsking(false)}>
+											Keep the panel
+										</button>
+										<button
+											type="button"
+											onClick={() => {
+												setAsking(false);
+												setPanelOpen(false);
+											}}
+										>
+											Close the panel
+										</button>
+									</DialogContent>
+								</Dialog>
+							) : null}
+						</DialogContent>
+					</Dialog>
+				</div>
+			);
+		}
+
+		it('keeps focus in the dialog on top', async () => {
+			const user = userEvent.setup();
+			render(<PanelWithQuestion />);
+
+			await user.click(screen.getByRole('button', { name: 'Ask' }));
+
+			expect(screen.getByRole('button', { name: 'Keep the panel' })).toHaveFocus();
+			await user.tab();
+			expect(screen.getByRole('button', { name: 'Close the panel' })).toHaveFocus();
+			await user.tab();
+			expect(screen.getByRole('button', { name: 'Keep the panel' })).toHaveFocus();
+		});
+
+		it('closes only the dialog on top when Escape is pressed, then returns focus to it', async () => {
+			const user = userEvent.setup();
+			render(<PanelWithQuestion />);
+
+			await user.click(screen.getByRole('button', { name: 'Ask' }));
+			await user.keyboard('{Escape}');
+
+			expect(screen.queryByRole('dialog', { name: 'Question' })).toBeNull();
+			expect(screen.getByRole('dialog', { name: 'Panel' })).toBeVisible();
+			expect(screen.getByRole('button', { name: 'Ask' })).toHaveFocus();
+		});
+
+		it('gives the page back when both close at once', async () => {
+			const user = userEvent.setup();
+			const { container } = render(<PanelWithQuestion />);
+
+			await user.click(screen.getByRole('button', { name: 'Ask' }));
+			await user.click(screen.getByRole('button', { name: 'Close the panel' }));
+
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(screen.getByText('Panel closed')).toBeVisible();
+			expect(container).not.toHaveAttribute('aria-hidden');
+			expect(container).not.toHaveAttribute('inert');
+			expect(document.body.style.overflow).toBe('');
+		});
 	});
 });

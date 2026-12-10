@@ -22,6 +22,9 @@
     "email_delivery/models.py": {
       "DJ008": 1
     },
+    "events/tests/test_registry.py": {
+      "DTZ001": 1
+    },
     "files/admin.py": {
       "DJ007": 2
     },
@@ -41,7 +44,6 @@
     "files/methods.py": {
       "DTZ005": 1,
       "E722": 5,
-      "G004": 3,
       "S110": 5
     },
     "files/metrics.py": {
@@ -56,10 +58,13 @@
     "files/migrations/0010_fix_absolute_preview_paths.py": {
       "G004": 4
     },
+    "files/migrations/0040_backfill_media_published.py": {
+      "T201": 1
+    },
     "files/models.py": {
       "DJ001": 20,
       "DJ008": 4,
-      "DJ012": 20,
+      "DJ012": 21,
       "E722": 3,
       "G004": 13,
       "S608": 1,
@@ -76,7 +81,7 @@
       "E722": 5,
       "G001": 1,
       "G002": 3,
-      "G004": 66,
+      "G004": 65,
       "G201": 1
     },
     "files/tests/test_race_conditions.py": {
@@ -86,7 +91,7 @@
       "S110": 1
     },
     "files/tests/test_visibility_schedule_task.py": {
-      "DTZ001": 3
+      "DTZ001": 2
     },
     "files/views.py": {
       "DTZ001": 2,
@@ -96,10 +101,16 @@
       "G201": 9,
       "T201": 1
     },
+    "notifications/models.py": {
+      "DJ001": 1
+    },
+    "tests/test_profile_share_card.py": {
+      "DTZ001": 1
+    },
     "uploader/views.py": {
       "DTZ005": 1,
       "G004": 2,
-      "G201": 2
+      "G201": 3
     },
     "users/forms.py": {
       "G004": 1,

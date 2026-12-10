@@ -1,7 +1,5 @@
-from django.conf import settings
 from django.contrib.auth.models import AbstractUser
-from django.core.mail import EmailMessage
-from django.db import models
+from django.db import models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.urls import reverse
@@ -13,6 +11,17 @@ from imagekit.processors import ResizeToFill, ResizeToFit
 import files.helpers as helpers
 from files.lists import video_countries
 from files.models import Media, Tag
+
+from .validators import validate_social_media_links
+
+# The User fields that grant a role. A change to any of them records ``user.role_changed``.
+ROLE_FIELDS = ("advancedUser", "is_editor", "is_manager", "is_curator")
+
+
+class ShareCardGradient(models.TextChoices):
+    TEAL = "teal", "Teal"
+    BLUE = "blue", "Blue"
+    SUNSET = "sunset", "Sunset"
 
 
 class User(AbstractUser):
@@ -64,7 +73,12 @@ class User(AbstractUser):
         blank=True,
         help_text="Link to your website, blog, or online portfolio",
     )
-    social_media_links = models.TextField("Social Media links", blank=True, help_text="Comma separated list of URLs")
+    social_media_links = models.TextField(
+        "Social Media links",
+        blank=True,
+        help_text="Comma separated list of URLs",
+        validators=[validate_social_media_links],
+    )
     is_editor = models.BooleanField(
         "MediaCMS Editor",
         default=False,
@@ -92,6 +106,13 @@ class User(AbstractUser):
         "Mentions",
         default=True,
         help_text="Let other members @mention you in comments",
+    )
+    share_card_gradient = models.CharField(
+        "Share card background",
+        max_length=10,
+        choices=ShareCardGradient,
+        default=ShareCardGradient.TEAL,
+        help_text="Background of the image shown when your profile link is shared",
     )
     last_published_video_datetime = models.DateTimeField(
         "datetime of the last video that was published",
@@ -186,11 +207,11 @@ class User(AbstractUser):
             ]
         return ret
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         strip_text_items = ["name", "description", "institution", "title"]
         for item in strip_text_items:
             setattr(self, item, strip_tags(getattr(self, item, None)))
-        super(User, self).save(*args, **kwargs)
+        super(User, self).save(**kwargs)
 
 
 class Channel(models.Model):
@@ -199,8 +220,6 @@ class Channel(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, db_index=True, related_name="channels")
     add_date = models.DateTimeField(auto_now_add=True, db_index=True)
     subscribers = models.ManyToManyField(User, related_name="subscriptions", blank=True)
-    # TODO: When subscribe API is built, call:
-    # NotificationService.on_follow(actor=subscriber, followed_user=channel.user)
     friendly_token = models.CharField(blank=True, max_length=12)
     banner_logo = ProcessedImageField(
         upload_to="userlogos/%Y/%m/%d",
@@ -211,7 +230,7 @@ class Channel(models.Model):
         blank=True,
     )
 
-    def save(self, *args, **kwargs):
+    def save(self, **kwargs):
         strip_text_items = ["description", "title"]
         for item in strip_text_items:
             setattr(self, item, strip_tags(getattr(self, item, None)))
@@ -222,7 +241,7 @@ class Channel(models.Model):
                 if not Channel.objects.filter(friendly_token=friendly_token):
                     self.friendly_token = friendly_token
                     break
-        super(Channel, self).save(*args, **kwargs)
+        super(Channel, self).save(**kwargs)
 
     def __str__(self):
         return f"{self.user.username} -{self.title}"
@@ -243,23 +262,6 @@ def post_user_create(sender, instance, created, **kwargs):
     if created:
         new = Channel.objects.create(title="default", user=instance)
         new.save()
-        if settings.ADMINS_NOTIFICATIONS.get("NEW_USER", False):
-            title = f"[{settings.PORTAL_NAME}] - New user just registered"
-            msg = """
-User has just registered with email %s\n
-Visit user profile page at %s
-            """ % (
-                instance.email,
-                settings.SSL_FRONTEND_HOST + instance.get_absolute_url(),
-            )
-            email = EmailMessage(
-                title,
-                msg,
-                settings.DEFAULT_FROM_EMAIL,
-                settings.ADMIN_EMAIL_LIST,
-                headers={"X-Cinemata-Email-Kind": "administrative"},
-            )
-            email.send(fail_silently=True)
 
 
 NOTIFICATION_METHODS = (("email", "Email"),)
@@ -271,8 +273,8 @@ class Notification(models.Model):
     notify = models.BooleanField(default=False)
     method = models.CharField(max_length=20, choices=NOTIFICATION_METHODS, default="email")
 
-    def save(self, *args, **kwargs):
-        super(Notification, self).save(*args, **kwargs)
+    def save(self, **kwargs):
+        super(Notification, self).save(**kwargs)
 
     def __str__(self):
         return self.user.username
@@ -282,6 +284,21 @@ class Notification(models.Model):
 def delete_content(sender, instance, **kwargs):
     Media.objects.filter(user=instance).delete()
     Tag.objects.filter(user=instance).delete()
+
+
+@receiver(post_delete, sender=User)
+def delete_share_cards(sender, instance, **kwargs):
+    from users.share_card import remove_cards
+
+    # Read now: Django clears the primary key once the deletion is done.
+    user_id = instance.pk
+
+    def remove_share_cards():
+        remove_cards(user_id)
+
+    # Once the deletion commits, so a deletion that rolls back keeps the cards. Django logs a failure by the
+    # callback's __qualname__, which a functools.partial lacks.
+    transaction.on_commit(remove_share_cards, robust=True)
 
 
 class BlackListedEmail(models.Model):

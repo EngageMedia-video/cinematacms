@@ -88,7 +88,7 @@ load_config() {
   INCIDENT_REFERENCE_LOOKUP_TOKEN="${INCIDENT_REFERENCE_LOOKUP_TOKEN:-}"
   POSTGRES_DSN="${POSTGRES_DSN:-postgresql://cinematacms_monitor@127.0.0.1:5432/mediacms?sslmode=disable}"
   POSTGRES_MONITOR_PASSWORD="${POSTGRES_MONITOR_PASSWORD:-}"
-  REDIS_URL="${REDIS_URL:-redis://127.0.0.1:6379/1}"
+  REDIS_URL="${REDIS_URL:-}"
   SMTP_SMARTHOST="${SMTP_SMARTHOST:-127.0.0.1:25}"
   SMTP_FROM="${SMTP_FROM:-disabled@example.invalid}"
   SMTP_USER="${SMTP_USER:-}"
@@ -367,6 +367,24 @@ redis_database_number() {
   path="${authority_and_path#*/}"
   path="${path%%/*}"
   [[ "$path" =~ ^[0-9]+$ ]] && printf '%s' "$path" || printf '0'
+}
+
+# The exporters read the Celery queues, so they follow the broker that the application sends tasks to.
+follow_application_broker() {
+  [[ -z "$REDIS_URL" ]] || return 0
+  local app_env="${APP_ENV_FILE:-/etc/cinematacms/app.env}"
+  local app_dir="${APP_DIR:-/home/cinemata/cinematacms}" app_venv="${APP_VENV:-/home/cinemata/venv}"
+  local remedy="set REDIS_URL in the observability environment file to the Redis database that holds the Celery queues"
+  [[ -r "$app_env" ]] || fail "cannot read ${app_env} to find the Celery broker; ${remedy}"
+  # The services get app.env, and the application takes each setting that it lacks from the .env of its checkout,
+  # so the application itself names the broker, as its services run. systemd loads app.env, as for the services,
+  # because a shell reads some values differently, such as one with an unquoted "&".
+  REDIS_URL="$(systemd-run --quiet --collect --pipe --wait -p User=www-data -p Group=www-data \
+    -p WorkingDirectory="$app_dir" -p EnvironmentFile="$app_env" \
+    "${app_venv}/bin/python" -c 'from cms.celery import app; print(app.conf.broker_write_url)')" \
+    || fail "the application in ${app_dir} cannot report its Celery broker; correct ${app_env} or ${remedy}"
+  [[ "$REDIS_URL" =~ ^[^[:space:]]+$ ]] \
+    || fail "the application in ${app_dir} reported no single Celery broker URL; ${remedy}"
 }
 
 # Queues the worker units consume. cms/tests/test_celery_queues.py checks this list against
@@ -874,6 +892,7 @@ main() {
   parse_args "$@"
   [[ "$(id -u)" -eq 0 ]] || fail "run as root"
   load_config
+  follow_application_broker
   require_managed_application_mode
   if [[ "$VERIFY_ONLY" -eq 0 ]]; then
     DEBIAN_FRONTEND=noninteractive apt-get update

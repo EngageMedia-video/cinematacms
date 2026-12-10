@@ -1,6 +1,7 @@
 import React, { useContext, useState, useEffect, useId, useLayoutEffect, useRef } from 'react';
-import { UserConsumer } from '../../../../static/js/contexts/UserContext';
+import UserContext, { UserConsumer } from '../../../../static/js/contexts/UserContext';
 import SiteContext from '../../../../static/js/contexts/SiteContext';
+import PlaylistsContext from '../../../../static/js/contexts/PlaylistsContext';
 import PageStore from '../../../../static/js/pages/_PageStore';
 import * as PageActions from '../../../../static/js/pages/_PageActions';
 import MediaPageStore from '../../../../static/js/pages/MediaPage/store.js';
@@ -9,6 +10,7 @@ import { formatInnerLink } from '../../../../static/js/functions/formatInnerLink
 import { LinkifiedText } from '../../../shared/components/LinkifiedText';
 import { TabContent, TabView } from '../../../shared/components/TabView/TabView.jsx';
 import { Text } from '../../../shared/components/Text/Text.jsx';
+import { SaveToPlaylistDialog } from '../actions/MediaSaveButton';
 import { CommunityImpactSection } from '../community-impact';
 import { MediaAuthorBanner } from './MediaAuthorBanner.jsx';
 import { MediaMetaField } from './MediaMetaField.jsx';
@@ -100,9 +102,21 @@ function MediaButton(props) {
 	);
 }
 
+const ABOUT_TAB = 'about';
+const COMMUNITY_IMPACT_TAB = 'impact';
+
 export default function ViewerInfoContent(props) {
 	const description = props.description.trim();
 	const site = useContext(SiteContext);
+	const member = useContext(UserContext);
+	const playlistsConfig = useContext(PlaylistsContext);
+	const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+	// The same people the action bar offers Save To Playlist.
+	const canSaveToPlaylist = Boolean(
+		member?.is?.anonymous === false &&
+			member.can?.saveMedia &&
+			playlistsConfig?.mediaTypes?.includes(MediaPageStore.get('media-type'))
+	);
 	const productionCompanyContent = MediaPageStore.get('media-production-company');
 	const websiteContent = MediaPageStore.get('media-website');
 	const licenseContent = MediaPageStore.get('media-license-info');
@@ -145,6 +159,17 @@ export default function ViewerInfoContent(props) {
 	const [communityImpacts, setCommunityImpacts] = useState(() => MediaPageStore.get('community-impacts'));
 	const [communityImpactSubmitStatus, setCommunityImpactSubmitStatus] = useState('idle');
 	const [communityImpactSubmitError, setCommunityImpactSubmitError] = useState(null);
+	// Community impact notifications link to the film with ?tab=impact.
+	const [openedOnImpactTab] = useState(
+		() => new URLSearchParams(window.location.search).get('tab') === COMMUNITY_IMPACT_TAB
+	);
+	const tabsRef = useRef(null);
+
+	useEffect(() => {
+		if (openedOnImpactTab) {
+			tabsRef.current?.scrollIntoView?.({ block: 'start' });
+		}
+	}, [openedOnImpactTab]);
 
 	function proceedMediaRemoval() {
 		MediaPageActions.removeMedia();
@@ -186,10 +211,27 @@ export default function ViewerInfoContent(props) {
 			setCommunityImpacts(MediaPageStore.get('community-impacts'));
 		}
 
-		function onCommunityImpactSubmit() {
+		function onCommunityImpactSaved() {
 			syncCommunityImpacts();
 			setCommunityImpactSubmitStatus('success');
 			setCommunityImpactSubmitError(null);
+		}
+
+		// Film owners and impact managers are approved at once; anyone else's entry waits for review.
+		function onCommunityImpactSubmit(uid, status) {
+			onCommunityImpactSaved();
+			PageActions.addNotification(
+				status === 'approved' ? 'Impact added.' : 'Impact submitted for review.',
+				'communityImpactSubmit'
+			);
+		}
+
+		function onCommunityImpactUpdate(uid, status) {
+			onCommunityImpactSaved();
+			PageActions.addNotification(
+				status === 'waiting_approval' ? 'Changes saved and sent for review.' : 'Changes saved.',
+				'communityImpactUpdate'
+			);
 		}
 
 		function onCommunityImpactSubmitFail(error) {
@@ -197,14 +239,54 @@ export default function ViewerInfoContent(props) {
 			setCommunityImpactSubmitError(error || { field: null, message: 'Unable to submit film impact entry.' });
 		}
 
+		function onCommunityImpactDelete() {
+			syncCommunityImpacts();
+			PageActions.addNotification('Impact deleted.', 'communityImpactDelete');
+		}
+
+		function onCommunityImpactDeleteFail() {
+			PageActions.addNotification(
+				'The impact could not be deleted. Please try again.',
+				'communityImpactDeleteFail'
+			);
+		}
+
+		function onCommunityImpactThank(uid, contributor) {
+			syncCommunityImpacts();
+			PageActions.addNotification(
+				contributor ? `Thanks sent to ${contributor}.` : 'Thanks sent.',
+				'communityImpactThank'
+			);
+		}
+
+		function onCommunityImpactThankFail() {
+			PageActions.addNotification('Your thanks could not be sent. Please try again.', 'communityImpactThankFail');
+		}
+
 		MediaPageStore.on('community_impact_submit', onCommunityImpactSubmit);
 		MediaPageStore.on('community_impact_submit_fail', onCommunityImpactSubmitFail);
+		MediaPageStore.on('community_impact_update', onCommunityImpactUpdate);
+		MediaPageStore.on('community_impact_update_fail', onCommunityImpactSubmitFail);
+		MediaPageStore.on('community_impact_delete', onCommunityImpactDelete);
+		MediaPageStore.on('community_impact_delete_fail', onCommunityImpactDeleteFail);
+		MediaPageStore.on('community_impact_thank', onCommunityImpactThank);
+		MediaPageStore.on('community_impact_thank_fail', onCommunityImpactThankFail);
 		MediaPageStore.on('loaded_media_data', syncCommunityImpacts);
+		MediaPageStore.on('media_playlist_addition_completed', syncCommunityImpacts);
+		MediaPageStore.on('media_playlist_removal_completed', syncCommunityImpacts);
 
 		return () => {
 			MediaPageStore.removeListener('community_impact_submit', onCommunityImpactSubmit);
 			MediaPageStore.removeListener('community_impact_submit_fail', onCommunityImpactSubmitFail);
+			MediaPageStore.removeListener('community_impact_update', onCommunityImpactUpdate);
+			MediaPageStore.removeListener('community_impact_update_fail', onCommunityImpactSubmitFail);
+			MediaPageStore.removeListener('community_impact_delete', onCommunityImpactDelete);
+			MediaPageStore.removeListener('community_impact_delete_fail', onCommunityImpactDeleteFail);
+			MediaPageStore.removeListener('community_impact_thank', onCommunityImpactThank);
+			MediaPageStore.removeListener('community_impact_thank_fail', onCommunityImpactThankFail);
 			MediaPageStore.removeListener('loaded_media_data', syncCommunityImpacts);
+			MediaPageStore.removeListener('media_playlist_addition_completed', syncCommunityImpacts);
+			MediaPageStore.removeListener('media_playlist_removal_completed', syncCommunityImpacts);
 		};
 	}, []);
 
@@ -316,15 +398,16 @@ export default function ViewerInfoContent(props) {
 	return (
 		<UserConsumer>
 			{(user) => (
-				<div className="py-8 px-4 md:px-0">
+				<div ref={tabsRef} className="py-8 px-4 md:px-0">
 					<TabView
+						defaultSelectedTab={openedOnImpactTab ? COMMUNITY_IMPACT_TAB : ABOUT_TAB}
 						tabMode="wrap"
 						listClassName="rounded-none rounded-tl-ds-8 rounded-tr-ds-8"
 						triggerClassName="rounded-none py-3 px-size-24 text-neutral-50 aria-selected:text-text dark:aria-selected:text-neutral-50"
 						triggerSelectedColor="bg-bg-surface"
 						panelClassName="mt-0 p-0 bg-bg-surface rounded-b-ds-8"
 					>
-						<TabContent title="ABOUT THE FILM & MAKER">
+						<TabContent title="ABOUT THE FILM & MAKER" value={ABOUT_TAB}>
 							<div className="p-4">
 								{(void 0 === PageStore.get('config-media-item').displayAuthor ||
 									null === PageStore.get('config-media-item').displayAuthor ||
@@ -491,14 +574,11 @@ export default function ViewerInfoContent(props) {
 								</div>
 							</div>
 						</TabContent>
-						<TabContent title="COMMUNITY IMPACT">
+						<TabContent title="COMMUNITY IMPACT" value={COMMUNITY_IMPACT_TAB}>
 							<div className="rounded-b-ds-8 bg-bg-surface p-4">
 								<CommunityImpactSection
 									entries={communityImpacts}
 									canAdd={user?.is?.anonymous === false}
-									submitMessage={
-										communityImpactSubmitStatus === 'success' ? 'Submitted for review.' : ''
-									}
 									submitStatus={communityImpactSubmitStatus}
 									submitError={communityImpactSubmitError}
 									onSubmitErrorClear={clearCommunityImpactSubmitError}
@@ -507,10 +587,21 @@ export default function ViewerInfoContent(props) {
 										setCommunityImpactSubmitError(null);
 										MediaPageActions.submitCommunityImpact(formValues);
 									}}
+									onEditImpact={(entry, formValues) => {
+										setCommunityImpactSubmitStatus('submitting');
+										setCommunityImpactSubmitError(null);
+										MediaPageActions.updateCommunityImpact(entry.uid, formValues);
+									}}
+									onDeleteImpact={(entry) => MediaPageActions.deleteCommunityImpact(entry.uid)}
+									onThankImpact={(entry) => MediaPageActions.thankCommunityImpact(entry.uid)}
+									onAddToPlaylist={canSaveToPlaylist ? () => setSaveDialogOpen(true) : undefined}
 								/>
 							</div>
 						</TabContent>
 					</TabView>
+					{canSaveToPlaylist ? (
+						<SaveToPlaylistDialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen} />
+					) : null}
 				</div>
 			)}
 		</UserConsumer>
