@@ -1530,8 +1530,16 @@ class FullStackContractTests(unittest.TestCase):
         self.assertRegex(installer, r"prepare_service_logs\n\s+prepare_nginx_site_logs\n")
         self.assertRegex(installer, r"apt-get install -y acl ")
         self.assertIn(
-            'runuser -u otelcol-contrib -- test -r "$NGINX_SITE_LOG_DIR" -a -x "$NGINX_SITE_LOG_DIR"', installer
+            'runuser -u otelcol-contrib -- bash -c \'test -r "$1" -a -x "$1"\' bash "$NGINX_SITE_LOG_DIR"', installer
         )
+
+    def test_installer_checks_log_access_with_a_test_that_reads_supplementary_groups(self):
+        installer = (OBSERVABILITY / "install.sh").read_text()
+
+        # The collector reads the application log through a supplementary group. The /usr/bin/test of Ubuntu 26.04
+        # (uutils) ignores those groups and reports a readable file as unreadable.
+        self.assertNotRegex(installer, r"runuser -u \S+ -- (/usr/bin/)?(test|\[) ")
+        self.assertIn('runuser -u otelcol-contrib -- bash -c \'test -r "$1"\' bash "$APP_LOG_PATH"', installer)
 
     def test_nginx_access_regex_extracts_timings_from_the_cinematacms_format(self):
         collector = (OBSERVABILITY / "templates/otelcol.yml").read_text()
