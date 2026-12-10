@@ -387,8 +387,199 @@ before you start the next.
 | 24.04 to 26.04 | `noble-pgdg` | `resolute-pgdg` | 3.14 |
 
 An in-place release upgrade cannot be undone. Ubuntu has no downgrade path, so
-the only rollback is to restore the whole server from the copy that you take in
-step 2 of the preparation. See [Roll back a release upgrade](#roll-back-a-release-upgrade).
+the only rollback is to restore the server from a copy. That copy is a provider
+snapshot or a disk image. If neither can be restored, you rebuild the server from
+your backups, so on a server with no provider snapshot, such as a bare-metal
+server, the backups are the rollback. Do not start the first hop until you have
+finished [Back up what a rebuild needs](#back-up-what-a-rebuild-needs). See also
+[Roll back a release upgrade](#roll-back-a-release-upgrade).
+
+### Back up what a rebuild needs
+
+This is required. Do it all once before the upgrade window, including the
+restore test. Then take the backup again before each hop, after the application
+units stop.
+
+The backup holds passwords and private keys. Run every command on the server in
+one root shell with `umask 077`, so that only root can read the files. Do not
+print `globals.sql` or any env or settings file to the terminal.
+
+#### Dump the databases
+
+Check that `/var/backups` has room for the dumps and the file archive. Then stop
+everything that writes to a database, so that the row counts match the dumps.
+These are the application units, and the services of any other databases on the
+server:
+
+```bash
+sudo -i
+```
+
+```bash
+umask 077
+cd /
+systemctl stop mediacms celery_long celery_short celery_whisper celery_email celery_beat
+BACKUP=/var/backups/cinematacms-upgrade/$(date +%Y%m%d-%H%M)
+mkdir -p "$BACKUP"
+echo "$BACKUP"
+```
+
+Dump the roles, and then each database into a file of its own. The commands use
+the cluster on the default port. `pg_lsclusters` shows whether the server has
+another one.
+
+```bash
+sudo -u postgres pg_dumpall --globals-only > "$BACKUP/globals.sql"
+sudo -u postgres psql -Atc "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate" > "$BACKUP/databases.txt"
+cat "$BACKUP/databases.txt"
+while read -r db; do
+  sudo -u postgres pg_dump -Fc "$db" < /dev/null > "$BACKUP/$db.dump" || echo "FAILED: $db"
+done < "$BACKUP/databases.txt"
+```
+
+Count the rows of every table. The restore test compares against these counts.
+
+```bash
+cat > "$BACKUP/count-rows.sql" <<'SQL'
+SELECT format('SELECT %L, count(*) FROM %I.%I', schemaname || '.' || tablename, schemaname, tablename)
+FROM pg_tables
+WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
+\gexec
+SQL
+while read -r db; do
+  sudo -u postgres psql -At -v ON_ERROR_STOP=1 -d "$db" < "$BACKUP/count-rows.sql" \
+    | LC_ALL=C sort > "$BACKUP/$db.counts" || echo "FAILED: $db"
+done < "$BACKUP/databases.txt"
+```
+
+When the counts are done, start the units and the other services again. Before a
+hop, leave them stopped.
+
+```bash
+systemctl start mediacms celery_long celery_short celery_whisper celery_email celery_beat
+```
+
+#### Archive the configuration and programs
+
+The archive holds `/etc`, which includes the systemd units in
+`/etc/systemd/system`, `/etc/crontab`, the `/etc/cron.*` directories, and the apt
+sources and keyrings. It also holds `/opt`, every user's crontab, the apt
+keyrings outside `/etc`, and the CinemataCMS checkout without the media files.
+
+```bash
+paths=()
+for path in etc opt var/spool/cron/crontabs usr/share/keyrings usr/share/postgresql-common/pgdg home/cinemata/cinematacms; do
+  [ -e "/$path" ] && paths+=("$path")
+done
+tar --numeric-owner --exclude=home/cinemata/cinematacms/media_files --exclude=node_modules \
+  -czf "$BACKUP/files.tar.gz" -C / "${paths[@]}"
+dpkg --get-selections > "$BACKUP/packages.txt"
+```
+
+Check the archive by listing the file names. Do not extract or print the files.
+
+```bash
+tar -tzf "$BACKUP/files.tar.gz" > "$BACKUP/files.list" && wc -l < "$BACKUP/files.list"
+grep -E '^etc/(cinematacms|apt/sources\.list\.d|apt/keyrings|systemd/system)/[^/]+$|^var/spool/cron/' "$BACKUP/files.list"
+```
+
+#### Archive Docker projects
+
+Skip this if the server does not run Docker. A database inside a container is not
+in the dumps above and is not covered by the restore test. Its volume is archived
+here. Dump it with its own tools as well.
+
+Save each compose project directory, and list the host directories that
+containers mount:
+
+```bash
+docker ps -aq | xargs -r docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' \
+  | sed '/^$/d' | sort -u > "$BACKUP/compose-dirs.txt"
+tar --numeric-owner -czf "$BACKUP/compose.tar.gz" -T "$BACKUP/compose-dirs.txt"
+docker ps -aq | xargs -r docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' \
+  | sed '/^$/d' | sort -u
+```
+
+Add each listed directory that is outside the archived paths to your backup. Then
+stop the containers, archive every volume, and start the same containers again:
+
+```bash
+docker ps -q > "$BACKUP/running-containers.txt"
+xargs -r docker stop < "$BACKUP/running-containers.txt"
+docker volume ls -q > "$BACKUP/volumes.txt"
+while read -r volume; do
+  tar --numeric-owner -czf "$BACKUP/volume-$volume.tar.gz" \
+    -C "$(docker volume inspect -f '{{.Mountpoint}}' "$volume")" . || echo "FAILED: $volume"
+done < "$BACKUP/volumes.txt"
+xargs -r docker start < "$BACKUP/running-containers.txt"
+```
+
+#### Copy everything off the server
+
+Write the checksums, copy the backup to another machine, and check the copy
+there. Every line of the check must end in `OK`:
+
+```bash
+(cd "$BACKUP" && sha256sum -- * > SHA256SUMS)
+name=$(basename "$BACKUP")
+tar -C /var/backups/cinematacms-upgrade -cf - "$name" \
+  | ssh <user>@<backup-host> 'umask 077 && mkdir -p cinematacms-upgrade && tar -C cinematacms-upgrade -xpf -'
+ssh <user>@<backup-host> "cd cinematacms-upgrade/$name && sha256sum -c SHA256SUMS"
+```
+
+The media files are not in the archive. Copy them with your usual media sync and
+confirm that its last run finished without errors. With `rsync`, the exit status
+must be `0`:
+
+```bash
+rsync -a --numeric-ids /home/cinemata/cinematacms/media_files/ <user>@<backup-host>:cinemata-media/
+echo "rsync exit status: $?"
+```
+
+#### Test the restore
+
+A backup that you have not restored may not work. Before the upgrade window,
+restore the dumps on a test machine that has the same PostgreSQL major version.
+Copy the backup directory there. In a root shell, set `BACKUP` to that directory
+and `VERSION` to the PostgreSQL major version, and create an empty cluster for
+the test:
+
+```bash
+umask 077
+cd /
+BACKUP=<backup directory>
+VERSION=<PostgreSQL major version>
+pg_createcluster "$VERSION" restoretest --start
+```
+
+Restore the roles and every database. The roles file reports
+`role "postgres" already exists`, which is expected. Check that no line says
+`FAILED`:
+
+```bash
+sudo -u postgres psql --cluster "$VERSION/restoretest" -q -f - < "$BACKUP/globals.sql"
+while read -r db; do
+  create=--create
+  [ "$db" = postgres ] && create=
+  sudo -u postgres pg_restore --cluster "$VERSION/restoretest" --exit-on-error $create -d postgres \
+    < "$BACKUP/$db.dump" || echo "FAILED: $db"
+done < "$BACKUP/databases.txt"
+```
+
+Compare the row counts with the source. Every database must say `MATCH`:
+
+```bash
+while read -r db; do
+  sudo -u postgres psql --cluster "$VERSION/restoretest" -At -v ON_ERROR_STOP=1 -d "$db" < "$BACKUP/count-rows.sql" \
+    | LC_ALL=C sort | diff "$BACKUP/$db.counts" - && echo "MATCH: $db" || echo "DIFFERENT: $db"
+done < "$BACKUP/databases.txt"
+```
+
+Remove the test cluster:
+
+```bash
+pg_dropcluster "$VERSION" restoretest --stop
+```
 
 ### Before the first hop
 
@@ -428,15 +619,13 @@ Do these once, while the server still runs its old release.
    sudo systemctl stop mediacms celery_long celery_short celery_whisper celery_email celery_beat
    ```
 
-2. Copy the server so that you can restore it. Take a snapshot of the whole
-   disk from the hosting provider. A server with no provider snapshot, such as a
-   bare-metal server, needs a disk image instead. See
-   [Roll back a release upgrade](#roll-back-a-release-upgrade).
+2. [Back up what a rebuild needs](#back-up-what-a-rebuild-needs) again, and
+   leave the units stopped. The restore test does not need to run again.
 
-   Also copy these off the server: a database backup made with your usual backup
-   procedure, `/home/cinemata/cinematacms/media_files/`, `/etc/cinematacms/`,
-   `/etc/nginx/`, `/etc/letsencrypt/`, and `/etc/cinematacms-observability/`
-   when it exists.
+   Then copy the whole server. Take a snapshot of the disk from the hosting
+   provider. A server with no provider snapshot, such as a bare-metal server,
+   needs a disk image instead. See
+   [Roll back a release upgrade](#roll-back-a-release-upgrade).
 3. Bring the current release fully up to date, and reboot if the system asks for
    it. The application units start again after a reboot, so stop them again:
 
@@ -618,18 +807,18 @@ files before the hop.
 
 ### Roll back a release upgrade
 
-Restore the copy that you took before the hop. Content uploaded after the copy
-is lost unless you copy it out first. A newer Redis writes its dump file in a
-format that an older Redis cannot read, so do not copy `/var/lib/redis/dump.rdb`
-back to the restored server.
+Restore the snapshot or disk image that you took before the hop. Content
+uploaded after the copy is lost unless you copy it out first. A newer Redis
+writes its dump file in a format that an older Redis cannot read, so do not copy
+`/var/lib/redis/dump.rdb` back to the restored server.
 
 With a provider snapshot, restore the snapshot.
 
 A server with no provider snapshot restores from a disk image. Take the image
 before the hop:
 
-1. Take an off-server database dump and a copy of the media files. They protect
-   the data if the image turns out to be unusable.
+1. Finish [Back up what a rebuild needs](#back-up-what-a-rebuild-needs). Those
+   backups protect the server if the image turns out to be unusable.
 2. Boot the server into the hosting provider's rescue system. The image is only
    consistent when the server's disks are not mounted.
 3. List the disks with `lsblk -f`, and save the output with the image.
@@ -650,9 +839,20 @@ disk. This overwrites the disk:
 ssh <user>@<backup-host> 'cat server-disk.img.zst' | zstd -d | dd of=/dev/<disk> bs=4M status=progress
 ```
 
-Reboot. If you cannot write the image back, reinstall the old Ubuntu release
-from the rescue system, install CinemataCMS, and restore the database dump, the
-media files, and the configuration directories.
+Reboot. If you cannot write the image back, rebuild the server from
+[the backups](#back-up-what-a-rebuild-needs):
+
+1. Reinstall the old Ubuntu release from the rescue system, and install
+   CinemataCMS. The installer does not run on 22.04, so rebuild a 22.04 server
+   on 24.04. Stop the application units.
+2. Extract `files.tar.gz` into an empty directory, not over `/`:
+   `mkdir /root/restore && tar -xzpf files.tar.gz -C /root/restore`. Copy back
+   the configuration, settings, units, and crontabs that you need.
+3. Restore `globals.sql`, then each database dump, as in the restore test but
+   into the server's own cluster. Drop the empty database that the installer
+   created before you restore its dump.
+4. Copy the media files back, and restore the Docker projects and volumes.
+5. Start the application units.
 
 ## Nginx request handling
 
