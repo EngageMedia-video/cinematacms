@@ -321,7 +321,8 @@ USE_TZ = True
 SITE_ID = env_int("SITE_ID", 1)
 
 # Security improvements
-SESSION_COOKIE_AGE = 28800  # 8 hours without a request ends a session
+# Seconds without a request that end a signed-in session; 8 hours by default.
+SESSION_COOKIE_AGE = env_int("SESSION_COOKIE_AGE", 28800)
 CSRF_COOKIE_AGE = None  # Make CSRF token session-based
 SESSION_COOKIE_DOMAIN = env_optional_str("SESSION_COOKIE_DOMAIN")
 SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME", "sessionid")

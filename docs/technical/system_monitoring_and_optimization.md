@@ -107,7 +107,7 @@ This document outlines recommended procedures, tools, and practices to monitor a
 
 Configured in `settings.py`:
 - Celery soft time limit: 2 hours
-- Session cookie age: 8 hours, restarted at most once an hour by a signed-in request, so a session ends 7 to 8 hours after its last request
+- Session cookie age: `SESSION_COOKIE_AGE`, 8 hours by default. A signed-in request restarts it once an eighth of it has passed, so a session ends 7 to 8 hours after its last request
 - CSRF token session-based
 - HSTS enabled for security
 - Static file serving optimized
