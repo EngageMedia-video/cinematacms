@@ -412,10 +412,13 @@ Do these once, while the server still runs its old release.
    Python. It belongs to the previous virtualenv that
    `migrate-python-runtime.sh --rollback` returns to. The upgrade breaks that
    virtualenv, so after the upgrade the Python rollback has nothing to return to.
-2. [Upgrade PostgreSQL to 18](#upgrade-postgresql-to-18).
-3. Deploy a CinemataCMS release that supports Ubuntu 26.04. Its
+2. Deploy a CinemataCMS release that supports Ubuntu 26.04. Its
    `install.sh --check-platform` accepts both 24.04 and 26.04, and its
-   observability installer works with Python 3.14.
+   observability installer works with Python 3.14. A server on an older release
+   may first need the steps in
+   [Move an existing server to pnpm](#move-an-existing-server-to-pnpm).
+3. [Upgrade PostgreSQL to 18](#upgrade-postgresql-to-18). Do this after the
+   deploy, because an older checkout has no upgrade script.
 
 ### Before each hop
 
