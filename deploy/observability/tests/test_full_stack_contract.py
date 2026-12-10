@@ -2125,13 +2125,14 @@ class FullStackContractTests(unittest.TestCase):
             self.assertIn(f"{component}_AMD64_SHA256", manifest)
             self.assertIn(f"{component}_ARM64_SHA256", manifest)
 
-    def test_celery_exporter_supports_ubuntu_2404_python(self):
+    def test_celery_exporter_supports_ubuntu_system_python(self):
         manifest = (OBSERVABILITY / "manifest.env").read_text()
         installer = (OBSERVABILITY / "install.sh").read_text()
 
-        # The exporter venv uses the system python3, 3.12 on Ubuntu 24.04. 0.12.2 declares >=3.11,<3.14.
+        # The exporter venv uses the system python3, 3.12 on Ubuntu 24.04 and 3.14 on 26.04. The 0.12.2 tag declares
+        # >=3.11,<3.14, so the pin is a later commit of the same version that declares >=3.11,<3.15.
         self.assertIn('CELERY_EXPORTER_VERSION="0.12.2"', manifest)
-        self.assertIn('CELERY_EXPORTER_COMMIT="219ab3a1ce501b7153eb9825caa4558c0a74bc45"', manifest)
+        self.assertIn('CELERY_EXPORTER_COMMIT="0e0f4a04c2e1aab3a224a04263125856bd4aa7db"', manifest)
         self.assertIn("sed -n 's/^Version: //p' || true", installer)
 
     def test_celery_exporter_installs_the_redis_transport_dependencies(self):

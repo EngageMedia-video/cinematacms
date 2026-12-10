@@ -791,6 +791,15 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Supported platform: Ubuntu 24.04 (arm64)", result.stdout)
 
+    def test_platform_check_accepts_ubuntu_26_amd64(self):
+        result = self.run_installer(
+            "--check-platform",
+            env=self.platform_env(version="26.04"),
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Supported platform: Ubuntu 26.04 (amd64)", result.stdout)
+
     def test_platform_check_rejects_other_ubuntu_release(self):
         result = self.run_installer(
             "--check-platform",
@@ -798,7 +807,7 @@ class InstallScriptTests(unittest.TestCase):
         )
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Ubuntu 24.04 is required", result.stderr)
+        self.assertIn("Ubuntu 24.04 or 26.04 is required", result.stderr)
 
     def test_platform_check_rejects_unsupported_architecture(self):
         result = self.run_installer(
