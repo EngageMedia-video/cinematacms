@@ -472,7 +472,8 @@ Do these once, while the server still runs its old release.
 ### Run the hop
 
 1. Start the upgrade. Over SSH, the upgrader also starts a fallback SSH server
-   on port 1022:
+   on port 1022. A minimal image may not have the command. Install it with
+   `sudo apt-get install ubuntu-release-upgrader-core`.
 
    ```bash
    sudo do-release-upgrade
@@ -483,8 +484,9 @@ Do these once, while the server still runs its old release.
    its first point release.
 2. When the upgrader asks about a configuration file that you or CinemataCMS
    changed, such as `/etc/nginx/nginx.conf` or `/etc/redis/redis.conf`, keep
-   the installed version. `deploy/apply-release-config.sh` owns the nginx
-   files.
+   the installed version. `deploy/apply-release-config.sh` writes
+   `/etc/nginx/nginx.conf` only when the file is missing, so it does not bring
+   back a file that the upgrader replaced.
 3. Reboot when the upgrader finishes.
 
 ### After each hop
@@ -499,8 +501,17 @@ Do these once, while the server still runs its old release.
    hop and `Ubuntu 26.04` after the second. An `arm64` server prints `(arm64)`.
 2. Re-enable each third-party source that you recorded.
 
-   - PGDG: set the suite to the new release in
-     `/etc/apt/sources.list.d/pgdg.list`, as in the table above.
+   - PGDG: write the source again with the suite of the new release. The
+     upgrader may have renamed the file to `pgdg.list.distUpgrade` or commented
+     out its line:
+
+     ```bash
+     echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" \
+       | sudo tee /etc/apt/sources.list.d/pgdg.list
+     ```
+
+     If your recorded source used another key path in `signed-by`, keep that
+     path.
    - Grafana: its suite is `stable` on every release. Only re-enable the entry.
 
    Then update the packages from those sources:
@@ -509,21 +520,40 @@ Do these once, while the server still runs its old release.
    sudo apt-get update && sudo apt-get full-upgrade
    ```
 
-3. Apply the release configuration. It validates nginx with `nginx -t` and
+3. Rebuild the database indexes. The new release sorts text with a newer C
+   library, so PostgreSQL reports a collation version mismatch, and an index on
+   a text column can return wrong results until it is rebuilt. Stop the
+   application units first:
+
+   ```bash
+   sudo systemctl stop mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   sudo systemctl start postgresql@18-main
+   sudo -u postgres reindexdb --all
+   sudo -u postgres psql -Atc "SELECT format('ALTER DATABASE %I REFRESH COLLATION VERSION;', datname) FROM pg_database WHERE datallowconn" \
+     | sudo -u postgres psql
+   ```
+
+   Then check that this command prints nothing:
+
+   ```bash
+   sudo -u postgres psql -Atc "SELECT datname FROM pg_database WHERE datcollversion <> pg_database_collation_actual_version(oid)"
+   ```
+
+4. Apply the release configuration. It validates nginx with `nginx -t` and
    restarts the application units:
 
    ```bash
    sudo ./deploy/apply-release-config.sh
    ```
 
-4. Check that no unit failed:
+5. Check that no unit failed:
 
    ```bash
    systemctl --failed
    systemctl status nginx redis-server postgresql mediacms celery_long celery_short celery_whisper celery_email celery_beat
    ```
 
-5. Rebuild whisper.cpp with the new compiler and libraries:
+6. Rebuild whisper.cpp with the new compiler and libraries:
 
    ```bash
    cd /home/cinemata/whisper.cpp
@@ -533,7 +563,7 @@ Do these once, while the server still runs its old release.
    cd /home/cinemata/cinematacms
    ```
 
-6. If the full observability stack is installed, run its installer again with
+7. If the full observability stack is installed, run its installer again with
    the environment file that you installed it with. It rebuilds the Celery
    exporter virtualenv with the new release's `python3`, because the old
    virtualenv cannot run any more. Do not run this installer on Ubuntu 22.04:
@@ -545,7 +575,7 @@ Do these once, while the server still runs its old release.
    sudo deploy/observability/install.sh --env <environment file> --verify-only
    ```
 
-7. Check that the media tools still run:
+8. Check that the media tools still run:
 
    ```bash
    ffmpeg -version | head -1
@@ -554,10 +584,10 @@ Do these once, while the server still runs its old release.
    /home/cinemata/whisper.cpp/build/bin/whisper-cli --help | head -3
    ```
 
-8. Upload a short video with an audio track. Confirm that the encodings, the
+9. Upload a short video with an audio track. Confirm that the encodings, the
    poster, the sprite sheet, the animated preview, and HLS playback all
    complete, and that a transcription request produces subtitles.
-9. Check that Certbot can still renew the certificate:
+10. Check that Certbot can still renew the certificate:
 
    ```bash
    sudo certbot renew --dry-run
