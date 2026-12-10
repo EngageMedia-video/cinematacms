@@ -12,7 +12,7 @@ from notifications.event_handlers import comment_recipients, notify_comment_post
 from notifications.models import Notification, NotificationPreference
 from notifications.tests.helpers import create_media, run_on_commit
 
-PASSWORD = "testpass1234567890"  # noqa: S105
+PASSWORD = "testpass1234567890"
 
 
 def _user(username):
