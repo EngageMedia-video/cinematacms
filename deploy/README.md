@@ -397,63 +397,148 @@ finished [Back up what a rebuild needs](#back-up-what-a-rebuild-needs). See also
 ### Back up what a rebuild needs
 
 This is required. Do it all once before the upgrade window, including the
-restore test. Then take the backup again before each hop, after the application
-units stop.
+restore test. Then take the backup again before each hop.
+
+One run of this section is one backup generation: the database dumps, the file
+archive and the media copy, all taken while the application units are stopped.
+The newest complete generation replaces every older one, and a rollback restores
+the newest. The media copy is a single directory that each run adds to, so it
+matches the newest database dump only. Do not restore an older database dump
+against it. Keep the dumps and the file archive of each generation, because they
+are small.
 
 The backup holds passwords and private keys. Run every command on the server in
 one root shell with `umask 077`, so that only root can read the files. Do not
 print `globals.sql` or any env or settings file to the terminal.
 
-#### Dump the databases
+#### Stop new work and drain the queues
 
-Check that `/var/backups` has room for the dumps and the file archive. Then stop
-everything that writes to a database, so that the row counts match the dumps.
-These are the application units, and the services of any other databases on the
-server:
+The backup does not hold the Redis broker. A task that is still queued is gone
+after a rebuild, but the row of a queued encode stays pending and holds its
+uploader's encode slot. So let the workers finish every queued task before you
+stop them.
+
+Open a root shell:
 
 ```bash
 sudo -i
 ```
 
+In that shell, define `as_app` and `count_tasks` with the functions in
+[Switch an existing server to a broker database of its own](#switch-an-existing-server-to-a-broker-database-of-its-own).
+
+Let every management command that queues tasks, such as
+`backfill_video_sprites`, finish, or stop it. Then stop the scheduler and the web
+service, so that nothing new is queued. The site is down from here:
+
 ```bash
 umask 077
 cd /
-systemctl stop mediacms celery_long celery_short celery_whisper celery_email celery_beat
+systemctl stop celery_beat mediacms
+```
+
+Run these commands until each of the four workers, `long@`, `short@`, `whisper@`
+and `email@` followed by the host name, answers `- empty -` to each `inspect`,
+and each line of `count_tasks` ends in `holds 0 tasks`. A worker that does not
+answer is missing from the output, so wait until all four appear. An encode can
+take up to two hours.
+
+```bash
+for state in active reserved scheduled; do
+  as_app celery -A cms inspect "$state" --timeout 10
+done
+count_tasks
+```
+
+Then stop the workers. Stop the services of any other databases on the server
+too, so that the row counts match the dumps:
+
+```bash
+systemctl stop celery_long celery_short celery_whisper celery_email
+```
+
+A count can stay above zero while every worker is idle. A worker that died or
+was stopped still holds a task, and Redis delivers it again only after a day.
+Wait for that. If you cannot, or the queues cannot drain for another reason, the
+tasks that are left are lost in a rebuild. After such a rebuild,
+[mark the lost encodes failed](#mark-lost-encodes-failed-after-a-broker-purge).
+
+#### Dump the databases
+
+Check that `/var/backups` has room for the dumps and the file archive. `APP_DB`
+is the application's database: `DATABASE_NAME` in `/etc/cinematacms/app.env`.
+The commands use the cluster on the default port. `pg_lsclusters` shows whether
+the server has another one.
+
+```bash
+APP_DB=mediacms
 BACKUP=/var/backups/cinematacms-upgrade/$(date +%Y%m%d-%H%M)
 mkdir -p "$BACKUP"
 echo "$BACKUP"
 ```
 
-Dump the roles, and then each database into a file of its own. The commands use
-the cluster on the default port. `pg_lsclusters` shows whether the server has
-another one.
+Dump the roles, and then each database into a file of its own. Each block in
+parentheses stops at its first error and ends with an `OK` line. Go on only when
+you see that line.
 
 ```bash
+(
+set -euo pipefail
 sudo -u postgres pg_dumpall --globals-only > "$BACKUP/globals.sql"
 sudo -u postgres psql -Atc "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate" > "$BACKUP/databases.txt"
 cat "$BACKUP/databases.txt"
+grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
 while read -r db; do
-  sudo -u postgres pg_dump -Fc "$db" < /dev/null > "$BACKUP/$db.dump" || echo "FAILED: $db"
+  sudo -u postgres pg_dump -Fc "$db" < /dev/null > "$BACKUP/$db.dump"
 done < "$BACKUP/databases.txt"
+echo "DUMPS OK"
+)
 ```
 
 Count the rows of every table. The restore test compares against these counts.
+The first query writes the number of tables, so a database without tables still
+gets a count file that is not empty.
 
 ```bash
+(
+set -euo pipefail
 cat > "$BACKUP/count-rows.sql" <<'SQL'
+SELECT 'tables', count(*) FROM pg_tables
+WHERE schemaname NOT IN ('pg_catalog', 'information_schema');
 SELECT format('SELECT %L, count(*) FROM %I.%I', schemaname || '.' || tablename, schemaname, tablename)
 FROM pg_tables
 WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
 \gexec
 SQL
+grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
 while read -r db; do
   sudo -u postgres psql -At -v ON_ERROR_STOP=1 -d "$db" < "$BACKUP/count-rows.sql" \
-    | LC_ALL=C sort > "$BACKUP/$db.counts" || echo "FAILED: $db"
+    | LC_ALL=C sort > "$BACKUP/$db.counts"
+  [ -s "$BACKUP/$db.counts" ] || { echo "STOP: no counts for $db"; exit 1; }
 done < "$BACKUP/databases.txt"
+echo "COUNTS OK"
+)
 ```
 
-When the counts are done, start the units and the other services again. Before a
-hop, leave them stopped.
+#### Copy the media files
+
+The media files are not in the dumps or the file archive. Copy them to another
+machine now, while the units are stopped, so that they match the dumps. The first
+copy can take a long time, so run the same command once while the site is live.
+The run here then copies only the changes.
+
+```bash
+rsync -a --numeric-ids /home/cinemata/cinematacms/media_files/ <user>@<backup-host>:cinemata-media/
+echo "rsync exit status: $?"
+```
+
+The exit status must be `0`. The command adds and updates files and deletes
+none. Do not add `--delete`. If you use another media sync, run it here, make
+sure that it deletes nothing on the other machine, and confirm that it finished
+without errors.
+
+Before a hop, leave the units stopped. Otherwise start them and the other
+services again:
 
 ```bash
 systemctl start mediacms celery_long celery_short celery_whisper celery_email celery_beat
@@ -517,68 +602,92 @@ xargs -r docker start < "$BACKUP/running-containers.txt"
 #### Copy everything off the server
 
 Write the checksums, copy the backup to another machine, and check the copy
-there. Every line of the check must end in `OK`:
+there. Every line of the check must end in `OK`, and the last line must be
+`COPY OK`:
 
 ```bash
+(
+set -euo pipefail
+grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
 (cd "$BACKUP" && sha256sum -- * > SHA256SUMS)
 name=$(basename "$BACKUP")
 tar -C /var/backups/cinematacms-upgrade -cf - "$name" \
   | ssh <user>@<backup-host> 'umask 077 && mkdir -p cinematacms-upgrade && tar -C cinematacms-upgrade -xpf -'
 ssh <user>@<backup-host> "cd cinematacms-upgrade/$name && sha256sum -c SHA256SUMS"
-```
-
-The media files are not in the archive. Copy them with your usual media sync and
-confirm that its last run finished without errors. With `rsync`, the exit status
-must be `0`:
-
-```bash
-rsync -a --numeric-ids /home/cinemata/cinematacms/media_files/ <user>@<backup-host>:cinemata-media/
-echo "rsync exit status: $?"
+echo "COPY OK"
+)
 ```
 
 #### Test the restore
 
 A backup that you have not restored may not work. Before the upgrade window,
 restore the dumps on a test machine that has the same PostgreSQL major version.
-Copy the backup directory there. In a root shell, set `BACKUP` to that directory
-and `VERSION` to the PostgreSQL major version, and create an empty cluster for
-the test:
+Copy the backup directory there. In a root shell, set `BACKUP` to that directory,
+`VERSION` to the PostgreSQL major version and `APP_DB` as before, and create an
+empty cluster with a new name for the test:
 
 ```bash
 umask 077
 cd /
+APP_DB=mediacms
 BACKUP=<backup directory>
 VERSION=<PostgreSQL major version>
-pg_createcluster "$VERSION" restoretest --start
+CLUSTER=
+name=restoretest_$(date +%s)
+if pg_lsclusters --no-header | awk '{ print $2 }' | grep -qx "$name"; then
+  echo "STOP: a cluster named $name already exists"
+else
+  pg_createcluster "$VERSION" "$name" --start && CLUSTER=$name
+fi
+echo "test cluster: ${CLUSTER:-none}"
 ```
+
+`CLUSTER` is set only when this run created the cluster. The commands below
+refuse to run without it.
 
 Restore the roles and every database. The roles file reports
-`role "postgres" already exists`, which is expected. Check that no line says
-`FAILED`:
+`role "postgres" already exists`, which is expected. The last line must be
+`RESTORE OK`:
 
 ```bash
-sudo -u postgres psql --cluster "$VERSION/restoretest" -q -f - < "$BACKUP/globals.sql"
+(
+set -euo pipefail
+: "${CLUSTER:?create the test cluster first}"
+grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
+sudo -u postgres psql --cluster "$VERSION/$CLUSTER" -q -f - < "$BACKUP/globals.sql"
 while read -r db; do
   create=--create
-  [ "$db" = postgres ] && create=
-  sudo -u postgres pg_restore --cluster "$VERSION/restoretest" --exit-on-error $create -d postgres \
-    < "$BACKUP/$db.dump" || echo "FAILED: $db"
+  if [ "$db" = postgres ]; then create=; fi
+  sudo -u postgres pg_restore --cluster "$VERSION/$CLUSTER" --exit-on-error $create -d postgres \
+    < "$BACKUP/$db.dump"
 done < "$BACKUP/databases.txt"
+echo "RESTORE OK"
+)
 ```
 
-Compare the row counts with the source. Every database must say `MATCH`:
+Compare the row counts with the source. Every database must say `MATCH`, and the
+last line must be `COMPARE OK`:
 
 ```bash
+(
+set -euo pipefail
+: "${CLUSTER:?create the test cluster first}"
+grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
 while read -r db; do
-  sudo -u postgres psql --cluster "$VERSION/restoretest" -At -v ON_ERROR_STOP=1 -d "$db" < "$BACKUP/count-rows.sql" \
-    | LC_ALL=C sort | diff "$BACKUP/$db.counts" - && echo "MATCH: $db" || echo "DIFFERENT: $db"
+  [ -s "$BACKUP/$db.counts" ] || { echo "NO COUNTS: $db"; exit 1; }
+  restored=$(sudo -u postgres psql --cluster "$VERSION/$CLUSTER" -At -v ON_ERROR_STOP=1 -d "$db" \
+    < "$BACKUP/count-rows.sql" | LC_ALL=C sort)
+  diff "$BACKUP/$db.counts" - <<< "$restored" || { echo "DIFFERENT: $db"; exit 1; }
+  echo "MATCH: $db"
 done < "$BACKUP/databases.txt"
+echo "COMPARE OK"
+)
 ```
 
-Remove the test cluster:
+Remove the test cluster that this run created:
 
 ```bash
-pg_dropcluster "$VERSION" restoretest --stop
+pg_dropcluster "$VERSION" "${CLUSTER:?no test cluster from this run}" --stop && CLUSTER=
 ```
 
 ### Before the first hop
@@ -608,26 +717,47 @@ Do these once, while the server still runs its old release.
    observability installer works with Python 3.14. A server on an older release
    may first need the steps in
    [Move an existing server to pnpm](#move-an-existing-server-to-pnpm).
-3. [Upgrade PostgreSQL to 18](#upgrade-postgresql-to-18). Do this after the
+3. Check which PostgreSQL version CinemataCMS uses:
+
+   ```bash
+   pg_lsclusters
+   ```
+
+   The application's cluster is the `online` one on its database port, 5432
+   unless `DATABASE_PORT` in `/etc/cinematacms/app.env` names another. If its
+   `Ver` column says `18`, skip the rest of this step. The upgrade script stops
+   with an error on such a server. Otherwise,
+   [upgrade PostgreSQL to 18](#upgrade-postgresql-to-18). Do this after the
    deploy, because an older checkout has no upgrade script.
 
 ### Before each hop
 
-1. Stop the application units so that no upload or encode starts from now on:
+1. [Stop new work and drain the queues](#stop-new-work-and-drain-the-queues).
+   Then disable the application units, so that no reboot starts them before the
+   indexes are rebuilt after the hop:
 
    ```bash
-   sudo systemctl stop mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   sudo systemctl disable mediacms celery_long celery_short celery_whisper celery_email celery_beat
    ```
 
-2. [Back up what a rebuild needs](#back-up-what-a-rebuild-needs) again, and
-   leave the units stopped. The restore test does not need to run again.
+   Disable every other service that uses a database on this server too. With the
+   observability stack, that includes `postgres-exporter`:
+
+   ```bash
+   sudo systemctl disable --now postgres-exporter
+   ```
+
+2. [Back up what a rebuild needs](#back-up-what-a-rebuild-needs) again, from
+   [Dump the databases](#dump-the-databases) to
+   [Copy everything off the server](#copy-everything-off-the-server), and leave
+   the units stopped. The restore test does not need to run again.
 
    Then copy the whole server. Take a snapshot of the disk from the hosting
    provider. A server with no provider snapshot, such as a bare-metal server,
    needs a disk image instead. See
    [Roll back a release upgrade](#roll-back-a-release-upgrade).
 3. Bring the current release fully up to date, and reboot if the system asks for
-   it. The application units start again after a reboot, so stop them again:
+   it. The application units are disabled, so they stay stopped:
 
    ```bash
    sudo apt-get update && sudo apt-get full-upgrade
@@ -679,7 +809,14 @@ Do these once, while the server still runs its old release.
    the installed version. `deploy/apply-release-config.sh` writes
    `/etc/nginx/nginx.conf` only when the file is missing, so it does not bring
    back a file that the upgrader replaced.
-3. Reboot when the upgrader finishes.
+3. When the upgrader finishes, check that each application unit is still
+   disabled. This must print `disabled` six times:
+
+   ```bash
+   systemctl is-enabled mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   ```
+
+   Then reboot.
 
 ### After each hop
 
@@ -720,16 +857,25 @@ Do these once, while the server still runs its old release.
 
 3. Rebuild the database indexes. The new release sorts text with a newer C
    library, so PostgreSQL reports a collation version mismatch, and an index on
-   a text column can return wrong results until it is rebuilt. Stop the
-   application units first:
+   a text column can return wrong results until it is rebuilt. The application
+   units are still disabled and stopped. Keep them that way until this step
+   succeeds:
 
    ```bash
-   sudo systemctl stop mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   (
+   set -euo pipefail
    sudo systemctl start postgresql@18-main
    sudo -u postgres reindexdb --all
-   sudo -u postgres psql -Atc "SELECT format('ALTER DATABASE %I REFRESH COLLATION VERSION;', datname) FROM pg_database WHERE datallowconn" \
-     | sudo -u postgres psql
+   sudo -u postgres psql -v ON_ERROR_STOP=1 -Atc "SELECT format('ALTER DATABASE %I REFRESH COLLATION VERSION;', datname) FROM pg_database WHERE datallowconn" \
+     | sudo -u postgres psql -v ON_ERROR_STOP=1
+   echo "REINDEX OK"
+   )
    ```
+
+   `REFRESH COLLATION VERSION` records the new version and ends the warning. It
+   [does not check](https://www.postgresql.org/docs/18/sql-altercollation.html)
+   that the indexes were rebuilt. So the block stops before it when
+   `reindexdb` fails. Fix the cause and run the block again.
 
    Then check that this command prints nothing:
 
@@ -737,11 +883,19 @@ Do these once, while the server still runs its old release.
    sudo -u postgres psql -Atc "SELECT datname FROM pg_database WHERE datcollversion <> pg_database_collation_actual_version(oid)"
    ```
 
-4. Apply the release configuration. It validates nginx with `nginx -t` and
-   restarts the application units:
+4. Only after step 3 printed `REINDEX OK`, apply the release configuration. It
+   validates nginx with `nginx -t`, and enables and restarts the application
+   units:
 
    ```bash
    sudo ./deploy/apply-release-config.sh
+   ```
+
+   Then enable and start the other services that you disabled before the hop.
+   With the observability stack:
+
+   ```bash
+   sudo systemctl enable --now postgres-exporter
    ```
 
 5. Check that no unit failed. After a hop, `celery-exporter` from the
@@ -812,6 +966,13 @@ uploaded after the copy is lost unless you copy it out first. A newer Redis
 writes its dump file in a format that an older Redis cannot read, so do not copy
 `/var/lib/redis/dump.rdb` back to the restored server.
 
+The copy was taken with the application units disabled. After you restore it,
+enable and start them, and any other service that you disabled:
+
+```bash
+sudo systemctl enable --now mediacms celery_long celery_short celery_whisper celery_email celery_beat
+```
+
 With a provider snapshot, restore the snapshot.
 
 A server with no provider snapshot restores from a disk image. Take the image
@@ -823,24 +984,51 @@ before the hop:
    consistent when the server's disks are not mounted.
 3. List the disks with `lsblk -f`, and save the output with the image.
 4. Write an image of each system disk, the one that holds `/` and `/boot`, to
-   another machine. Replace `/dev/<disk>` and the destination:
+   another machine. Run these commands in `bash` once for each disk. Set the
+   disk, the hop and the destination:
 
    ```bash
-   dd if=/dev/<disk> bs=4M status=progress | zstd -T0 | ssh <user>@<backup-host> 'cat > server-disk.img.zst'
+   DISK=/dev/<disk>
+   HOP=<hop, such as 22.04-to-24.04>
+   BACKUP_HOST=<user>@<backup-host>
    ```
 
-5. Check the image on the other machine with `zstd -t server-disk.img.zst`.
-6. Reboot into the server's own system.
+   ```bash
+   (
+   set -euo pipefail
+   image=cinemata-disk-images/$(basename "$DISK")-$HOP-$(date +%Y%m%d-%H%M%S).img.zst
+   ssh "$BACKUP_HOST" 'umask 077 && mkdir -p cinemata-disk-images && chmod 700 cinemata-disk-images'
+   dd if="$DISK" bs=4M status=progress | zstd -T0 | ssh "$BACKUP_HOST" "umask 077 && set -C && cat > $image.partial"
+   size=$(blockdev --getsize64 "$DISK")
+   copied=$(ssh "$BACKUP_HOST" "bash -o pipefail -c 'zstd -dc $image.partial | wc -c'")
+   [ "$copied" -eq "$size" ] || { echo "BAD IMAGE: $copied bytes copied, $DISK has $size"; exit 1; }
+   ssh "$BACKUP_HOST" "mv -n $image.partial $image"
+   echo "IMAGE OK: $image"
+   )
+   ```
 
-To roll back, boot the rescue system again and write the image back to the same
-disk. This overwrites the disk:
+   The image holds passwords and private keys, so only the backup user can read
+   it. The last line must be `IMAGE OK` with the file name. Record that name.
+   Delete a `.partial` file, which is not a usable image.
+5. Reboot into the server's own system.
+
+To roll back, boot the rescue system again and write each disk's image from
+before the failed hop back to the same disk. This overwrites the disk:
 
 ```bash
-ssh <user>@<backup-host> 'cat server-disk.img.zst' | zstd -d | dd of=/dev/<disk> bs=4M status=progress
+(
+set -o pipefail
+ssh <user>@<backup-host> 'cat cinemata-disk-images/<image file>' | zstd -d | dd of=/dev/<disk> bs=4M status=progress \
+  && echo "WRITE OK"
+)
 ```
 
-Reboot. If you cannot write the image back, rebuild the server from
-[the backups](#back-up-what-a-rebuild-needs):
+Reboot, then enable and start the units as above.
+
+If you cannot write the image back, rebuild the server from
+[the backups](#back-up-what-a-rebuild-needs). Take the database dumps, the file
+archive and the media files from the newest backup generation. Do not restore an
+older database dump against the newer media copy.
 
 1. Reinstall the old Ubuntu release from the rescue system, and install
    CinemataCMS. The installer does not run on 22.04, so rebuild a 22.04 server
@@ -848,11 +1036,15 @@ Reboot. If you cannot write the image back, rebuild the server from
 2. Extract `files.tar.gz` into an empty directory, not over `/`:
    `mkdir /root/restore && tar -xzpf files.tar.gz -C /root/restore`. Copy back
    the configuration, settings, units, and crontabs that you need.
-3. Restore `globals.sql`, then each database dump, as in the restore test but
-   into the server's own cluster. Drop the empty database that the installer
-   created before you restore its dump.
+3. Restore `globals.sql`, then each database dump, with the commands of the
+   restore test, but into the server's own cluster: leave out each `--cluster`
+   option and the line that checks `CLUSTER`. Drop the empty database that the
+   installer created before you restore its dump.
 4. Copy the media files back, and restore the Docker projects and volumes.
-5. Start the application units.
+5. Start the application units. The Redis broker is not in the backups. If the
+   queues were not empty when you took the backup,
+   [mark the lost encodes failed](#mark-lost-encodes-failed-after-a-broker-purge)
+   and encode the listed media again.
 
 ## Nginx request handling
 
