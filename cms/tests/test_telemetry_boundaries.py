@@ -25,10 +25,13 @@ TELEMETRY_OWNERS = {
 }
 TELEMETRY_PACKAGES = ("opentelemetry", "prometheus_client")
 
-# Event names built from a list of literals on the lines above the call.
-SPREAD_EVENT_NAMES = {("files/views.py", "action_events")}
+# Positional arguments that carry a name, per helper signature in cms/analytics.py.
+NAME_ARGUMENTS = {
+    "action_events": slice(1, None),  # action_events(request, *names, media=None)
+    "queue_action": slice(1, 2),  # queue_action(request, name, media=None)
+    "allow_workflow_analytics": slice(1, 2),  # allow_workflow_analytics(request, name)
+}
 EVENT_HELPERS = {"action_events", "queue_action"}
-WORKFLOW_HELPER = "allow_workflow_analytics"
 
 
 def literal_values(node):
@@ -68,7 +71,6 @@ class TelemetryBoundaryTests(SimpleTestCase):
 
     def test_analytics_names_are_registered_literals(self):
         """The coverage contract reads names from the source, so a computed name escapes it."""
-        spreads = set()
         for path, tree in self.modules:
             if path == "cms/analytics.py":
                 continue
@@ -76,18 +78,13 @@ class TelemetryBoundaryTests(SimpleTestCase):
                 if not isinstance(node, ast.Call):
                     continue
                 helper = called_name(node).split(".")[-1]
-                if helper not in EVENT_HELPERS | {WORKFLOW_HELPER}:
+                if helper not in NAME_ARGUMENTS:
                     continue
-                for argument in node.args[1:]:
-                    if isinstance(argument, ast.Starred):
-                        self.assertIn((path, helper), SPREAD_EVENT_NAMES, f"{path}:{node.lineno}: list each event name")
-                        spreads.add((path, helper))
-                        continue
+                for argument in node.args[NAME_ARGUMENTS[helper]]:
                     names = literal_values(argument)
-                    self.assertIsNotNone(names, f"{path}:{node.lineno}: pass the name as a literal")
+                    self.assertIsNotNone(names, f"{path}:{node.lineno}: pass each name as a literal")
                     if helper in EVENT_HELPERS:
                         unregistered = set(names) - self.registered_events
                         self.assertEqual(
                             unregistered, set(), f"{path}:{node.lineno}: register in analytics-coverage.json"
                         )
-        self.assertEqual(SPREAD_EVENT_NAMES - spreads, set(), "remove fixed entries from SPREAD_EVENT_NAMES")

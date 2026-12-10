@@ -13,7 +13,8 @@ from pathlib import Path
 
 LINKED_DOCUMENTS = ("AGENTS.md", "CONTRIBUTING.md", "CODING_STANDARDS.md")
 BOOSTER = re.compile(r"\b(IMPORTANT|MUST|CRITICAL|NEVER|ALWAYS)\b")
-MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+# A link destination is <any text> or a run without spaces, optionally followed by a "title".
+MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(\s*(?:<([^>]*)>|([^)\s]+))(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
 
 
 def check(root: Path) -> list[str]:
@@ -22,13 +23,16 @@ def check(root: Path) -> list[str]:
     claude = root / "CLAUDE.md"
     if claude.is_file() and claude.read_text().strip() != "@AGENTS.md":
         errors.append("CLAUDE.md must contain only the @AGENTS.md import")
+    elif claude.is_file() and not (root / "AGENTS.md").is_file():
+        errors.append("CLAUDE.md imports AGENTS.md, which is missing")
 
     for name in LINKED_DOCUMENTS:
         document = root / name
         if not document.is_file():
             continue
         text = document.read_text()
-        for target in MARKDOWN_LINK.findall(text):
+        for bracketed, bare in MARKDOWN_LINK.findall(text):
+            target = bracketed or bare
             if target.startswith(("http://", "https://", "mailto:", "#")):
                 continue
             if not (document.parent / target.split("#", 1)[0]).exists():

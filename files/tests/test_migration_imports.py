@@ -10,9 +10,10 @@ def imports_current_models(tree, app_labels):
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             module = node.module or ""
-            if node.level and module.endswith("models"):
+            aliases = [alias.name for alias in node.names]
+            if node.level and (module.endswith("models") or "models" in aliases):
                 return True
-            names = [module]
+            names = [module] + [f"{module}.{alias}" for alias in aliases]
         elif isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
         else:

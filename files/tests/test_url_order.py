@@ -15,15 +15,14 @@ class SinglePatternConf:
         self.urlpatterns = [pattern]
 
 
-def sample_url(pattern):
+def sample_urls(pattern):
     names = list(pattern.pattern.regex.groupindex)
     conf = SinglePatternConf(pattern)
     for values in product(SAMPLE_VALUES, repeat=len(names)):
         try:
-            return reverse(pattern.name, urlconf=conf, kwargs=dict(zip(names, values, strict=True)))
+            yield reverse(pattern.name, urlconf=conf, kwargs=dict(zip(names, values, strict=True)))
         except NoReverseMatch:
             continue
-    return None
 
 
 class FilesUrlOrderTests(SimpleTestCase):
@@ -33,12 +32,14 @@ class FilesUrlOrderTests(SimpleTestCase):
         for pattern in urls.urlpatterns:
             if not isinstance(pattern, URLPattern) or pattern.name is None:
                 continue
-            url = sample_url(pattern)
-            if url is None:
-                continue
-            match = resolve(url, urlconf=urls)
-            if match.route == str(pattern.pattern):
-                checked += 1
-                continue
-            self.fail(f"{url} is meant for {pattern.pattern} but resolves to {match.route}")
+            urls_tried = list(sample_urls(pattern))
+            self.assertTrue(urls_tried, f"add a value matching {pattern.pattern} to SAMPLE_VALUES")
+            # A catch-all may share one sample with an earlier route; it only needs one URL of its own.
+            routes = [resolve(url, urlconf=urls).route for url in urls_tried]
+            self.assertIn(
+                str(pattern.pattern),
+                routes,
+                f"{urls_tried[0]} is meant for {pattern.pattern} but resolves to {routes[0]}",
+            )
+            checked += 1
         self.assertGreater(checked, 40)

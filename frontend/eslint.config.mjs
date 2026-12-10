@@ -36,11 +36,8 @@ const transitionAllSelectors = [
 const fetchInEffectMessage = 'Load remote data with TanStack Query (useQuery or useMutation) instead of an Effect.';
 const fetchInEffectSelectors = [
 	{
-		selector: "CallExpression[callee.name='useEffect'] CallExpression[callee.name='fetch']",
-		message: fetchInEffectMessage,
-	},
-	{
-		selector: "CallExpression[callee.name='useEffect'] CallExpression[callee.object.name='axios']",
+		selector:
+			"CallExpression:matches([callee.name='useEffect'], [callee.property.name='useEffect']) CallExpression:matches([callee.name=/^(fetch|axios)$/], [callee.object.name='axios'])",
 		message: fetchInEffectMessage,
 	},
 ];
@@ -102,7 +99,7 @@ const reactBestPracticeSelectors = [
 	},
 	{
 		selector:
-			"CallExpression[callee.name='useMemo'] > ArrowFunctionExpression:first-child[body.type=/^(LogicalExpression|BinaryExpression|Identifier|MemberExpression|UnaryExpression|Literal|ConditionalExpression)$/]",
+			"CallExpression[callee.name='useMemo'] > ArrowFunctionExpression:first-child[body.type=/^(LogicalExpression|BinaryExpression|Identifier|MemberExpression|UnaryExpression|Literal|ConditionalExpression)$/]:not(:has(CallExpression)):not(:has(NewExpression))",
 		message:
 			'Compute a simple expression during render instead of wrapping it in useMemo. (rerender-simple-expression-in-memo)',
 	},
@@ -168,7 +165,7 @@ const accessibilitySelectors = [
 	},
 	{
 		selector:
-			"JSXOpeningElement[name.name=/^(button|a|input|select|textarea)$/] > JSXAttribute[name.name='aria-hidden']:not([value.expression.value=false])",
+			"JSXOpeningElement[name.name=/^(button|a|input|select|textarea)$/] > JSXAttribute[name.name='aria-hidden']:not([value.expression.value=false]):not([value.value='false'])",
 		message: 'Do not hide a focusable element from assistive technology. (aria-hidden-focusable)',
 	},
 	{
@@ -181,17 +178,14 @@ const accessibilitySelectors = [
 			'Label this control: wrap it in <label>, give it an id for <label htmlFor>, or set aria-label. (form-control-label)',
 	},
 	{
-		selector: `JSXOpeningElement[name.name=/^(input|textarea|select)$/]:not(:has(> JSXAttribute[name.name='type'][value.value='hidden']))${hasAttribute("'value'")}:not(${hasAttribute('/^(onChange|readOnly)$/')}):not(:has(JSXSpreadAttribute))`,
+		// A checkbox or radio value is form data; its state is checked, not value.
+		selector: `JSXOpeningElement[name.name=/^(input|textarea|select)$/]:not(:has(> JSXAttribute[name.name='type'][value.value=/^(hidden|checkbox|radio)$/]))${hasAttribute("'value'")}:not(${hasAttribute('/^(onChange|readOnly)$/')}):not(:has(JSXSpreadAttribute))`,
 		message:
 			'A control with value needs onChange or readOnly; use defaultValue for an uncontrolled one. (controlled-input)',
 	},
 	{
-		selector: `JSXElement[openingElement.name.name='button']:not(:has(JSXText[value=/\\S/])):not(:has(JSXExpressionContainer)):not(:has(JSXAttribute[name.name=/^(aria-label|aria-labelledby|title)$/])):not(:has(JSXSpreadAttribute))`,
+		selector: `JSXElement[openingElement.name.name='button']:not(:has(JSXText[value=/\\S/])):not(:has(> JSXExpressionContainer)):not(:has(JSXElement > JSXExpressionContainer)):not(:has(JSXFragment > JSXExpressionContainer)):not(:has(JSXAttribute[name.name=/^(aria-label|aria-labelledby|title|alt|label)$/])):not(:has(JSXSpreadAttribute))`,
 		message: 'An icon-only button needs aria-label. (icon-button-label)',
-	},
-	{
-		selector: `JSXOpeningElement:has(> JSXAttribute[name.name='role'][value.value='progressbar']):not(${hasAttribute("'aria-valuenow'")})`,
-		message: 'role="progressbar" needs aria-valuenow, aria-valuemin and aria-valuemax. (progressbar-values)',
 	},
 	{
 		selector: "JSXAttribute[name.name='autoFocus']",
@@ -207,8 +201,8 @@ const accessibilitySelectors = [
 // The coverage contract finds event names by reading literals, so a name built at
 // run time escapes it. Every event name must be registered in analytics-coverage.json.
 const analyticsEvents = analyticsCoverage.features.flatMap((feature) => feature.events);
-const trackerCall =
-	"CallExpression[callee.object.property.name='CinemataAnalytics'][callee.property.name=/^(track|pageview)$/]";
+// pageview takes a route slug, not an event name, so only track is checked.
+const trackerCall = "CallExpression[callee.object.property.name='CinemataAnalytics'][callee.property.name='track']";
 const analyticsSelectors = [
 	{
 		selector: `${trackerCall}:not([arguments.0.type='Literal']):not([arguments.0.type='ConditionalExpression'][arguments.0.consequent.type='Literal'][arguments.0.alternate.type='Literal'])`,

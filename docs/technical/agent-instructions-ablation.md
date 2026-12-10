@@ -175,7 +175,10 @@ Any effect of the larger sets therefore came from always-loaded text: the old
 - **8 of 9 T2 runs** missed the same-start-date tie, so `.first()` on
   `FeaturedVideo` can return either row. `files/tests/test_model_ordering.py`
   now fails for a new model whose `Meta.ordering` has no unique tiebreaker.
-  The 15 existing models are listed there until a migration adds one.
+  The 15 existing models, `FeaturedVideo` included, are listed there until a
+  migration adds one. The check covers default `Meta.ordering` only: it does
+  not catch a tiebreaker removed from a query's own `order_by()`, such as the
+  featured-hero query in `files/methods.py`.
 - **7 of 9 T1 runs** missed a preference change that lands before the
   listener subscribes. The merged `MovieItem` tests already cover it, so no
   new check is needed.
@@ -195,7 +198,8 @@ Any effect of the larger sets therefore came from always-loaded text: the old
 
 ### Reproduce
 
-The harness (sandbox builder, runner, probes, audit and judge) is not
-committed. The setup above, the `claude -p` flags, and the probe tests at
-`a1fa1bb7` (`MovieItem.test.jsx` and `tests/test_index_page_featured.py`) are
-enough to rebuild it.
+The harness (sandbox builder, runner, probes, audit and judge) and its prompts
+are not committed, so the runs cannot be repeated exactly. The setup above, the
+`claude -p` flags, and the probe tests at `a1fa1bb7` (`MovieItem.test.jsx` and
+`tests/test_index_page_featured.py`) are enough to build a comparable harness;
+its task and judge prompts would differ from the original.

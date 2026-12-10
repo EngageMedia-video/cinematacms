@@ -96,11 +96,6 @@
 			"count": 3
 		}
 	},
-	"src/features/home/components/HeroSection.jsx": {
-		"no-restricted-syntax": {
-			"count": 2
-		}
-	},
 	"src/features/home/components/HeroVideoPlayer.jsx": {
 		"no-restricted-syntax": {
 			"count": 3
@@ -113,7 +108,7 @@
 	},
 	"src/features/home/components/SectionRow.jsx": {
 		"no-restricted-syntax": {
-			"count": 2
+			"count": 1
 		}
 	},
 	"src/features/layout/Sidebar/navigation/SidebarNavigationMenu.jsx": {

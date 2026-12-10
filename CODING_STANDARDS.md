@@ -20,8 +20,9 @@ contribution workflow. This file defines the rules for the change itself.
 import ordering and Django upgrade rules. `make agent-check` runs them.
 `config/ruff-ratchet.json` lists the stricter rules (naive datetimes, `print`,
 log formatting, bare `except`, model conventions) and each file's current
-violation count. A file may not gain violations; after a fix, run
-`python scripts/check_ruff_ratchet.py --prune`.
+violation count per rule. A file may not gain violations for a rule (the count
+is compared, so swapping one violation for another passes). After a fix, run
+`uv run --with ruff==0.15.2 python scripts/check_ruff_ratchet.py --prune`.
 `scripts/check_media_listing_writes.py` fails when a Media's `state`,
 `is_reviewed` or `encoding_status` changes outside `files/media_operations.py`
 (see [ADR 0002](docs/adr/0002-media-listing-changes-go-through-domain-operations.md)).
@@ -47,8 +48,10 @@ Follow the [Django 6.0 security guidance](https://docs.djangoproject.com/en/6.0/
   variables. Do not add them to source, fixtures, logs, or screenshots.
 
 `files/tests/test_django_practices.py` and `files/tests/test_template_markup.py`
-list each `csrf_exempt` view and each `|safe` value with its reason. A new one
-fails until it is listed, and so does SQL built with an f-string or `+`.
+list each `csrf_exempt` view (decorated, or through `method_decorator`) and each
+`|safe` value with its reason. A new one fails until it is listed. An f-string or
+`+` written directly in a `raw()`, `execute()` or `extra()` call also fails; SQL
+built in a variable first is not detected, so review it.
 
 ## Preserve Django data integrity
 
@@ -65,8 +68,11 @@ as a field option, `UniqueConstraint`, or `CheckConstraint`.
 - Test both the successful commit and the rollback path for a transactional
   operation.
 
-The Django practice test fails on a Celery task, `requests` or mail call inside
-`atomic()`, and on a database error caught inside the block that raised it.
+The Django practice test fails on a `.delay()` or `.apply_async()` task, a
+module-level `requests`, `httpx`, `urllib` or mail call inside `atomic()`, and
+on a database error caught inside the block that raised it. A callback passed
+to `on_commit()` is not counted. It does not follow calls through a
+`requests.Session` or a helper function.
 
 Read the [Django transaction documentation](https://docs.djangoproject.com/en/6.0/topics/db/transactions/)
 before changing a transaction boundary.
@@ -149,9 +155,11 @@ Register each feature's events, emitters, trigger, privacy boundary and tests in
 The CI contract check rejects missing emitters, missing tests and unregistered
 fixed event names. It does not prove that a new handler emits at the right time;
 tests must exercise that behavior, including failures and partial bulk success.
-ESLint and `cms/tests/test_telemetry_boundaries.py` also reject an event name
-that is not a string literal (or a ternary of literals) or is not registered,
-and a tracker call written without `window.CinemataAnalytics?.`.
+In `frontend/src` and the Django apps, ESLint and
+`cms/tests/test_telemetry_boundaries.py` also reject an event name that is not a
+string literal (or a ternary of literals) or is not registered, and a tracker
+call written without `window.CinemataAnalytics?.`. The media player package in
+`frontend/packages/` is not linted; review its analytics calls by hand.
 
 In the pull request, list the event names, their triggers, the verification and
 the coverage catalogue entry IDs.
@@ -273,7 +281,8 @@ For a new page:
 3. Use TanStack Query for remote state. Put `QueryClientProvider` at the page or
    feature root, not inside a reusable leaf component.
 4. Add `frontend/src/entries/<feature-name>.js` and its `rollupOptions.input`
-   key in `frontend/vite.config.js`. A test fails when either is missing or not
+   key in `frontend/vite.config.js`. A test fails when an entry file has no
+   matching input, when an input points at a missing file, or when a name is not
    kebab case.
 5. Add the Django template, view, and URL pattern.
 6. Use `PageLayout` from `frontend/src/static/js/pages/page.js` when the page
@@ -299,7 +308,8 @@ Choose the first layer that covers the case:
    component must match a legacy SCSS rule.
 
 - `docs/modern-track-color-system.md` lists the few bridges that keep a raw CSS
-  variable on purpose; extend that list in the same change if you add one.
+  variable on purpose. If you add one, extend that list and the file exemption
+  for raw colors in `frontend/eslint.config.mjs` in the same change.
 - Add a semantic token instead of reaching for the same raw palette step a
   second time for the same role.
 

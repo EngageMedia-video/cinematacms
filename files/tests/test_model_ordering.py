@@ -27,16 +27,30 @@ ORDERING_WITHOUT_TIEBREAKER = {
 }
 
 
+def ordering_key(model, name):
+    """The ordering entry that sorts by a field's own column.
+
+    A NULL never equals another NULL, so a nullable unique field can tie. Ordering
+    by a relation's name sorts by the related model's ordering, so only its
+    column name (user_id) orders by the unique value.
+    """
+    field = model._meta.get_field(name)
+    if field.null:
+        return None
+    return field.attname if field.is_relation else field.name
+
+
 def ordering_is_total(model):
     fields = {name.lstrip("-") for name in model._meta.ordering if isinstance(name, str)}
-    unique_fields = {field.name for field in model._meta.fields if field.unique} | {"pk"}
-    unique_sets = [set(group) for group in model._meta.unique_together]
+    unique_fields = {ordering_key(model, field.name) for field in model._meta.fields if field.unique} | {"pk"}
+    unique_sets = [list(group) for group in model._meta.unique_together]
     unique_sets += [
-        set(constraint.fields)
+        list(constraint.fields)
         for constraint in model._meta.constraints
         if isinstance(constraint, UniqueConstraint) and constraint.fields and constraint.condition is None
     ]
-    return bool(fields & unique_fields) or any(group <= fields for group in unique_sets)
+    keyed_sets = [{ordering_key(model, name) for name in group} for group in unique_sets]
+    return bool(fields & (unique_fields - {None})) or any(None not in group and group <= fields for group in keyed_sets)
 
 
 class ModelOrderingTests(SimpleTestCase):

@@ -52,6 +52,17 @@ def is_atomic_block(node):
     return False
 
 
+def immediate_nodes(statements):
+    """Walk statements without entering a lambda or nested function, which runs later if at all."""
+    pending = list(statements)
+    while pending:
+        node = pending.pop()
+        yield node
+        for child in ast.iter_child_nodes(node):
+            if not isinstance(child, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)):
+                pending.append(child)
+
+
 def python_modules(base):
     for directory, subdirectories, filenames in os.walk(base):
         subdirectories[:] = [name for name in subdirectories if name not in SKIPPED_PARTS]
@@ -82,8 +93,11 @@ class DjangoPracticeTests(SimpleTestCase):
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     for decorator in node.decorator_list:
-                        target = decorator.func if isinstance(decorator, ast.Call) else decorator
-                        if dotted_name(target).endswith("csrf_exempt"):
+                        # @csrf_exempt, or @method_decorator(csrf_exempt, ...) on a class view
+                        targets = [decorator]
+                        if isinstance(decorator, ast.Call):
+                            targets = [decorator.func, *decorator.args]
+                        if any(dotted_name(target).endswith("csrf_exempt") for target in targets):
                             key = (path, node.name)
                             self.assertIn(
                                 key, CSRF_EXEMPT_VIEWS, f"{path}:{node.lineno}: CSRF exemption needs a reason"
@@ -98,7 +112,7 @@ class DjangoPracticeTests(SimpleTestCase):
         found = set()
         for path, tree in self.modules:
             for block in filter(is_atomic_block, ast.walk(tree)):
-                for node in ast.walk(ast.Module(body=block.body, type_ignores=[])):
+                for node in immediate_nodes(block.body):
                     if not isinstance(node, ast.Call):
                         continue
                     name = called_name(node)
@@ -115,8 +129,9 @@ class DjangoPracticeTests(SimpleTestCase):
         """After an IntegrityError inside atomic(), every later query in that block fails."""
         for path, tree in self.modules:
             for block in filter(is_atomic_block, ast.walk(tree)):
-                for node in ast.walk(ast.Module(body=block.body, type_ignores=[])):
-                    if not isinstance(node, ast.Try) or any(map(is_atomic_block, node.body)):
+                for node in immediate_nodes(block.body):
+                    # A try whose whole body is an inner atomic() rolls back to a savepoint.
+                    if not isinstance(node, ast.Try) or all(map(is_atomic_block, node.body)):
                         continue
                     for handler in node.handlers:
                         if handler.type is not None and DATABASE_ERROR.search(ast.unparse(handler.type)):

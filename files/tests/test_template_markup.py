@@ -5,10 +5,11 @@ from django.conf import settings
 from django.test import SimpleTestCase
 
 SCRIPT_WITH_SRC = re.compile(r"<script\b[^>]*\bsrc=[^>]*>", re.IGNORECASE)
-NON_BLOCKING = re.compile(r"\b(defer|async)\b|type=[\"']module[\"']", re.IGNORECASE)
+# Attribute names only: "async" inside a file name such as app.async.js does not count.
+NON_BLOCKING = re.compile(r"\s(defer|async)(?=[\s>/=])|\stype\s*=\s*[\"']module[\"']", re.IGNORECASE)
 VIEWPORT_META = re.compile(r"<meta\b[^>]*name=[\"']viewport[\"'][^>]*>", re.IGNORECASE)
 BLOCKED_ZOOM = re.compile(r"user-scalable\s*=\s*(no|0)|maximum-scale\s*=\s*1(\.0*)?\b", re.IGNORECASE)
-UNESCAPED_OUTPUT = re.compile(r"\{\{\s*([^}|]+?)\s*\|\s*safe\b|\{%\s*autoescape\s+off\s*%\}")
+UNESCAPED_OUTPUT = re.compile(r"\{\{\s*([^}|]+?)\s*(?:\|[^}]*?)?\|\s*safe\b|\{%\s*autoescape\s+off\s*%\}")
 
 # Blocking scripts that predate this check. video.js must load before the inline
 # player setup in root.html, and the reCAPTCHA widget expects its callback first.

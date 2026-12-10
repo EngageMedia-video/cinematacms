@@ -100,7 +100,7 @@ jobs:
               return found
 
           changed = sorted(specs("pyproject.toml") - specs("/tmp/base_pyproject.toml"))
-          print(re.split(r"[\s\[<>=~!;]", changed[0], maxsplit=1)[0] if changed else "")
+          print(re.split(r"[\s\[(<>=~!;@]", changed[0], maxsplit=1)[0] if changed else "")
           PY
           )
           echo "changed_dep=${CHANGED_DEP}" >> $GITHUB_OUTPUT

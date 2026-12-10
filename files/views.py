@@ -1425,16 +1425,10 @@ def edit_media(request):
             if request.headers.get("x-requested-with") == "XMLHttpRequest":
                 from cms.analytics import action_events
 
-                names = ["media_submit" if is_first_submission else "media_update"]
+                events = action_events(request, "media_submit" if is_first_submission else "media_update", media=media)
                 if media_update_info.get("updated"):
-                    names.append("media_file_replace")
-                return JsonResponse(
-                    {
-                        "success": True,
-                        "url": media.get_absolute_url(),
-                        "analytics_events": action_events(request, *names, media=media),
-                    }
-                )
+                    events += action_events(request, "media_file_replace", media=media)
+                return JsonResponse({"success": True, "url": media.get_absolute_url(), "analytics_events": events})
 
             from cms.analytics import queue_action
 

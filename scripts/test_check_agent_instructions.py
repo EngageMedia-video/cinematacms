@@ -24,6 +24,17 @@ class CheckAgentInstructionsTests(unittest.TestCase):
     def test_accepts_a_consistent_tree(self):
         self.assertEqual(check(self.root), [])
 
+    def test_rejects_a_claude_adapter_whose_import_is_missing(self):
+        (self.root / "AGENTS.md").unlink()
+        self.assertEqual(check(self.root), ["CLAUDE.md imports AGENTS.md, which is missing"])
+
+    def test_reads_bracketed_destinations_and_ignores_titles(self):
+        write(
+            self.root / "AGENTS.md",
+            'See [standards](<CODING_STANDARDS.md>) and [guide](docs/missing.md "Guide").\n',
+        )
+        self.assertEqual(check(self.root), ["AGENTS.md: link target 'docs/missing.md' does not exist"])
+
     def test_rejects_rules_added_to_the_claude_adapter(self):
         write(self.root / "CLAUDE.md", "@AGENTS.md\n\nUse tabs.\n")
         self.assertEqual(check(self.root), ["CLAUDE.md must contain only the @AGENTS.md import"])
