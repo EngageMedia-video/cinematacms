@@ -63,6 +63,82 @@ const rulesOfReact = Object.fromEntries(
 	].map((rule) => [`react-hooks/${rule}`, 'error'])
 );
 
+// The checkable rules from Vercel's React skills (vercel-labs/agent-skills:
+// react-best-practices, composition-patterns). The id in each message names the rule.
+const componentFunction =
+	':matches(FunctionDeclaration[id.name=/^[A-Z]/], VariableDeclarator[id.name=/^[A-Z]/] > ArrowFunctionExpression, VariableDeclarator[id.name=/^[A-Z]/] > CallExpression > :matches(ArrowFunctionExpression, FunctionExpression))';
+const reactBestPracticeSelectors = [
+	{
+		selector: "ImportSpecifier[imported.name='forwardRef'], MemberExpression[property.name='forwardRef']",
+		message:
+			'React 19 passes ref as a regular prop. Accept ref in props instead of forwardRef. (react19-no-forwardref)',
+	},
+	{
+		selector: `${componentFunction} :matches(FunctionDeclaration[id.name=/^[A-Z]/], VariableDeclarator[id.name=/^[A-Z]/] > ArrowFunctionExpression)`,
+		message:
+			'A component defined inside another remounts on every render. Define it at module level and pass props. (rerender-no-inline-components)',
+	},
+	{
+		selector: `${componentFunction} > ObjectPattern > Property > AssignmentPattern[right.type=/^(ArrayExpression|ObjectExpression|ArrowFunctionExpression|FunctionExpression)$/]`,
+		message:
+			'A literal default prop is a new value on every render and breaks memo and Effect dependencies. Hoist it to a module-level constant. (rerender-memo-with-default-value)',
+	},
+	{
+		selector: "CallExpression[callee.name='useState'][arguments.0.type=/^(CallExpression|NewExpression)$/]",
+		message:
+			'This initial value is computed on every render. Pass a function: useState(() => value). (rerender-lazy-state-init)',
+	},
+	{
+		selector:
+			"CallExpression[callee.name='useMemo'] > ArrowFunctionExpression:first-child[body.type=/^(LogicalExpression|BinaryExpression|Identifier|MemberExpression|UnaryExpression|Literal|ConditionalExpression)$/]",
+		message:
+			'Compute a simple expression during render instead of wrapping it in useMemo. (rerender-simple-expression-in-memo)',
+	},
+	{
+		selector:
+			"JSXExpressionContainer > LogicalExpression[operator='&&'][left.type='MemberExpression'][left.property.name='length'], JSXExpressionContainer > LogicalExpression[operator='&&'][left.type='Identifier'][left.name=/^(count|total|length)$|(Count|Length)$/]",
+		message:
+			'A number on the left of && renders 0. Compare it: {items.length > 0 && ...}. (rendering-conditional-render)',
+	},
+	{
+		selector:
+			"CallExpression[callee.property.name=/^(sort|reverse)$/]:not([callee.object.type='ArrayExpression']):not([callee.object.callee.property.name=/^(slice|concat|map|filter|flatMap|from|keys|values|entries|split)$/])",
+		message:
+			'sort() and reverse() mutate the array, which may be props or state. Copy it first: [...items].sort(). (js-tosorted-immutable)',
+	},
+	{
+		selector:
+			"CallExpression[callee.property.name='addEventListener'][arguments.0.value=/^(touchstart|touchmove|wheel|mousewheel)$/][arguments.length=2]",
+		message:
+			'Pass { passive: true } to touch and wheel listeners that do not call preventDefault(). (client-passive-event-listeners)',
+	},
+	{
+		selector:
+			"MemberExpression[object.name=/^(localStorage|sessionStorage)$/]:not(TryStatement > BlockStatement *), MemberExpression[object.name='window'][property.name=/^(localStorage|sessionStorage)$/]:not(TryStatement > BlockStatement *)",
+		message:
+			'Storage access throws in private mode and when storage is full. Wrap it in try/catch. (client-localstorage-schema)',
+	},
+	{
+		selector:
+			"ImportExpression:not([source.type='Literal']):not([source.type='TemplateLiteral'][source.expressions.length=0])",
+		message:
+			'The bundler cannot follow an import() built from a variable. Map each case to a literal import(). (bundle-analyzable-paths)',
+	},
+	{
+		selector: `${componentFunction} Literal[regex]`,
+		message: 'This regex is recreated on every render. Hoist it to module scope. (js-hoist-regexp)',
+	},
+	{
+		selector: ":function NewExpression[callee.object.name='Intl']",
+		message: 'Intl formatters are expensive to create. Create it once at module scope. (js-hoist-intl)',
+	},
+	{
+		selector:
+			"CallExpression[callee.property.name='filter'][arguments.0.name='Boolean'][callee.object.callee.property.name='map']",
+		message: 'Use flatMap((x) => (keep ? [value] : [])) instead of map().filter(Boolean). (js-flatmap-filter)',
+	},
+];
+
 // tailwind.css carries a preflight reset that restyles the legacy SCSS around a legacy component.
 const legacyTailwindImport = {
 	selector: 'ImportDeclaration[source.value=/tailwind\\.css$/]',
@@ -140,7 +216,9 @@ export default [
 				...rawColorSelectors,
 				...transitionAllSelectors,
 				...fetchInEffectSelectors,
+				...reactBestPracticeSelectors,
 			],
+			'prefer-regex-literals': 'error',
 		},
 	},
 

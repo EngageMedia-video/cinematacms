@@ -187,8 +187,9 @@ its directory name.
 
 The modern track follows the [Rules of React](https://react.dev/reference/rules).
 The React Compiler lints in `eslint-plugin-react-hooks` check purity,
-immutability, refs, Effects, and Hook dependencies. Violations that predate
-them are listed in `frontend/eslint-suppressions.json`. A new violation fails
+immutability, refs, Effects, and Hook dependencies. `no-restricted-syntax`
+checks the mechanical rules from Vercel's React skills; each message names its
+rule. Violations that predate these lints are listed in `frontend/eslint-suppressions.json`. A new violation fails
 the lint. After you fix a listed one, run
 `npm --prefix frontend run lint:modern -- --prune-suppressions`.
 

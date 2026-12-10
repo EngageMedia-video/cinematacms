@@ -1,5 +1,8 @@
 {
 	"src/features/add-media/bulk-upload/components/BulkUploadInner.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		},
 		"react-hooks/exhaustive-deps": {
 			"count": 1
 		},
@@ -8,8 +11,31 @@
 		}
 	},
 	"src/features/add-media/bulk-upload/components/FileQuickPreview.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		},
 		"react-hooks/set-state-in-effect": {
 			"count": 1
+		}
+	},
+	"src/features/add-media/bulk-upload/components/step1/UploadedFilesList.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/add-media/bulk-upload/components/step2/EnterDetails.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/add-media/bulk-upload/components/step2/FileCard.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/add-media/bulk-upload/components/step3/PreviewSubmit.jsx": {
+		"no-restricted-syntax": {
+			"count": 4
 		}
 	},
 	"src/features/add-media/bulk-upload/hooks/useBulkUpload.js": {
@@ -22,8 +48,23 @@
 			"count": 1
 		}
 	},
+	"src/features/add-media/single-upload/components/MediaDetailsForm.jsx": {
+		"no-restricted-syntax": {
+			"count": 7
+		}
+	},
 	"src/features/add-media/single-upload/components/ThumbnailImageUpload.jsx": {
 		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/creator-analytics/CreatorAnalyticsPage.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
+	"src/features/edit-media/EditMediaPage.jsx": {
+		"no-restricted-syntax": {
 			"count": 1
 		}
 	},
@@ -33,21 +74,115 @@
 		}
 	},
 	"src/features/home/components/Carousel.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		},
 		"react-hooks/set-state-in-effect": {
 			"count": 3
 		}
 	},
-	"src/features/layout/components/TopMessageHost.jsx": {
+	"src/features/home/components/HeroSection.jsx": {
 		"no-restricted-syntax": {
 			"count": 2
 		}
 	},
+	"src/features/home/components/HeroVideoPlayer.jsx": {
+		"no-restricted-syntax": {
+			"count": 3
+		}
+	},
+	"src/features/home/components/MediaTile.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/home/components/SectionRow.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
+	"src/features/layout/Sidebar/navigation/SidebarNavigationMenu.jsx": {
+		"no-restricted-syntax": {
+			"count": 9
+		}
+	},
+	"src/features/layout/Sidebar/shell/Sidebar.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/layout/Sidebar/theme/hooks/useThemeSwitcher.js": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/layout/components/TopMessageHost.jsx": {
+		"no-restricted-syntax": {
+			"count": 14
+		}
+	},
+	"src/features/layout/topbar/TopbarIconButton.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/layout/topbar/TopbarMobileBar.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/notifications/components/NotificationPage.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
+	"src/features/playlist/components/FilmList.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/playlist/utils/playlist.js": {
+		"no-restricted-syntax": {
+			"count": 3
+		}
+	},
+	"src/features/profile/components/sections/AboutSection.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
+	"src/features/profile/utils/joinedDate.js": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/search/components/FilterCategory.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
+	"src/features/search/components/FilterPanel.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
 	"src/features/search/components/SearchPage.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		},
 		"react-hooks/use-memo": {
 			"count": 1
 		}
 	},
+	"src/features/search/components/SelectedFilters.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
 	"src/features/shared/components/Avatar/Avatar.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		},
 		"react-hooks/no-deriving-state-in-effects": {
 			"count": 1
 		},
@@ -55,12 +190,25 @@
 			"count": 1
 		}
 	},
+	"src/features/shared/components/CheckboxGroup/CheckboxGroup.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
 	"src/features/shared/components/Dialog/Dialog.jsx": {
 		"react-hooks/refs": {
 			"count": 7
 		}
 	},
+	"src/features/shared/components/Dropdown/Dropdown.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
 	"src/features/shared/components/EditorField/EditorField.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		},
 		"react-hooks/set-state-in-effect": {
 			"count": 1
 		}
@@ -70,7 +218,30 @@
 			"count": 1
 		}
 	},
+	"src/features/shared/components/MovieItem/MovieItem.jsx": {
+		"no-restricted-syntax": {
+			"count": 3
+		}
+	},
+	"src/features/shared/components/Popup/Popup.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/ResumeUploadDialog/ResumeUploadDialog.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/SegmentButton/SegmentButton.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
 	"src/features/shared/components/SquareImage/SquareImage.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		},
 		"react-hooks/no-deriving-state-in-effects": {
 			"count": 1
 		},
@@ -78,7 +249,15 @@
 			"count": 1
 		}
 	},
+	"src/features/shared/components/Switch/Switch.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
 	"src/features/shared/components/TextField/TextField.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		},
 		"react-hooks/set-state-in-effect": {
 			"count": 1
 		}
@@ -99,6 +278,11 @@
 			"count": 1
 		}
 	},
+	"src/features/shared/components/UploadMedia/fields/OtherFields.jsx": {
+		"no-restricted-syntax": {
+			"count": 10
+		}
+	},
 	"src/features/shared/components/UploadMedia/fields/ThumbnailUpload.jsx": {
 		"react-hooks/set-state-in-effect": {
 			"count": 1
@@ -115,7 +299,15 @@
 		}
 	},
 	"src/features/shared/components/YearChooserField/YearChooserField.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		},
 		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/shared/utils/formatRelativeTime.js": {
+		"no-restricted-syntax": {
 			"count": 1
 		}
 	},
@@ -129,7 +321,15 @@
 			"count": 1
 		}
 	},
+	"src/features/video-viewer/components/actions/MediaActions.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
 	"src/features/video-viewer/components/actions/MediaLikeIcon.jsx": {
+		"no-restricted-syntax": {
+			"count": 3
+		},
 		"react-hooks/exhaustive-deps": {
 			"count": 1
 		}
@@ -153,22 +353,61 @@
 		}
 	},
 	"src/features/video-viewer/components/community-impact/CommunityImpactSection.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		},
 		"react-hooks/set-state-in-effect": {
 			"count": 1
 		}
 	},
+	"src/features/video-viewer/components/community-impact/ImpactCard.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
+	"src/features/video-viewer/components/community-impact/ImpactDetailDialog.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/community-impact/utils/formatDate.js": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
 	"src/features/video-viewer/components/info/ViewerInfoContent.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		},
 		"react-hooks/exhaustive-deps": {
 			"count": 1
 		}
 	},
+	"src/features/video-viewer/components/sidebar/AutoPlay.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
+	"src/features/video-viewer/components/sidebar/RelatedMedia.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
 	"src/features/video-viewer/private-journal/PrivateJournalSection.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		},
 		"react-hooks/exhaustive-deps": {
 			"count": 1
 		}
 	},
 	"src/features/video-viewer/private-journal/components/JournalEntry.jsx": {
 		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/utils/mediaCardMetadata.js": {
+		"no-restricted-syntax": {
 			"count": 1
 		}
 	}
