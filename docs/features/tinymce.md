@@ -14,7 +14,9 @@ The configuration is defined in `cms/settings.py` under the `TINYMCE_DEFAULT_CON
 
 ### Key Features
 
-- Media upload support for both images and other media files
+- Image upload for staff with the `files.change_page` permission. The upload
+  accepts JPEG, PNG, GIF and WebP, and stores the file with the extension of
+  its decoded format
 - Custom upload handlers that store files in the `TinyMCEMedia` model
 - Automatic file management through Django Admin
 - User tracking for uploaded files
