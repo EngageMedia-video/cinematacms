@@ -31,6 +31,38 @@ const transitionAllSelectors = [
 	{ selector: 'TemplateElement[value.raw=/\\btransition-all\\b/]', message: transitionAllMessage },
 ];
 
+// Remote data goes through TanStack Query, which handles caching, races and cancellation.
+const fetchInEffectMessage = 'Load remote data with TanStack Query (useQuery or useMutation) instead of an Effect.';
+const fetchInEffectSelectors = [
+	{
+		selector: "CallExpression[callee.name='useEffect'] CallExpression[callee.name='fetch']",
+		message: fetchInEffectMessage,
+	},
+	{
+		selector: "CallExpression[callee.name='useEffect'] CallExpression[callee.object.name='axios']",
+		message: fetchInEffectMessage,
+	},
+];
+
+// React's Rules of React, checked by the React Compiler lints in eslint-plugin-react-hooks.
+// Existing violations are recorded in eslint-suppressions.json; new ones fail.
+const rulesOfReact = Object.fromEntries(
+	[
+		'exhaustive-deps',
+		'set-state-in-effect',
+		'no-deriving-state-in-effects',
+		'set-state-in-render',
+		'purity',
+		'immutability',
+		'refs',
+		'globals',
+		'static-components',
+		'use-memo',
+		'error-boundaries',
+		'component-hook-factories',
+	].map((rule) => [`react-hooks/${rule}`, 'error'])
+);
+
 // tailwind.css carries a preflight reset that restyles the legacy SCSS around a legacy component.
 const legacyTailwindImport = {
 	selector: 'ImportDeclaration[source.value=/tailwind\\.css$/]',
@@ -84,7 +116,7 @@ export default [
 		},
 		rules: {
 			'react-hooks/rules-of-hooks': 'error',
-			'react-hooks/exhaustive-deps': 'warn',
+			...rulesOfReact,
 			'no-restricted-imports': [
 				'error',
 				{
@@ -102,7 +134,13 @@ export default [
 					],
 				},
 			],
-			'no-restricted-syntax': ['error', legacyContextAccess, ...rawColorSelectors, ...transitionAllSelectors],
+			'no-restricted-syntax': [
+				'error',
+				legacyContextAccess,
+				...rawColorSelectors,
+				...transitionAllSelectors,
+				...fetchInEffectSelectors,
+			],
 		},
 	},
 

@@ -186,9 +186,12 @@ its directory name.
 ## Write predictable React components
 
 The modern track follows the [Rules of React](https://react.dev/reference/rules).
+The React Compiler lints in `eslint-plugin-react-hooks` check purity,
+immutability, refs, Effects, and Hook dependencies. Violations that predate
+them are listed in `frontend/eslint-suppressions.json`. A new violation fails
+the lint. After you fix a listed one, run
+`npm --prefix frontend run lint:modern -- --prune-suppressions`.
 
-- Keep rendering pure and idempotent. Run side effects outside render.
-- Treat props, state, context values, and Hook arguments as immutable snapshots.
 - Let React call component functions. Render a component with JSX instead of
   calling it as a regular function.
 - Use a stable identifier from the data as a list key. Use an array index only
@@ -211,15 +214,12 @@ when a component needs multiple related state values.
 ## Use Effects only for external synchronization
 
 - Handle an action caused by a user event in that event's handler.
-- Calculate derived render data during render. Do not copy it into state with an
-  Effect.
-- Use an Effect to synchronize with a browser API, subscription, timer, network
-  connection, or another system outside React.
+- Use an Effect to synchronize with a browser API, subscription, timer, or
+  another system outside React. Load remote data with TanStack Query.
 - Return cleanup for subscriptions, timers, object URLs, and asynchronous work
   that can outlive the Effect.
-- Include every reactive dependency. If a dependency causes a loop, fix the
-  state ownership or value identity instead of omitting the dependency.
-- Use TanStack Query for remote data instead of a manual fetch Effect.
+- If a dependency causes a loop, fix the state ownership or value identity
+  instead of omitting the dependency.
 
 Read [You Might Not Need an Effect](https://react.dev/learn/you-might-not-need-an-effect)
 before adding an Effect that only updates React state.

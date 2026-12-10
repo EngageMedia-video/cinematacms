@@ -1,0 +1,175 @@
+{
+	"src/features/add-media/bulk-upload/components/BulkUploadInner.jsx": {
+		"react-hooks/exhaustive-deps": {
+			"count": 1
+		},
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/add-media/bulk-upload/components/FileQuickPreview.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/add-media/bulk-upload/hooks/useBulkUpload.js": {
+		"react-hooks/exhaustive-deps": {
+			"count": 1
+		}
+	},
+	"src/features/add-media/single-upload/SingleUploadPage.jsx": {
+		"react-hooks/exhaustive-deps": {
+			"count": 1
+		}
+	},
+	"src/features/add-media/single-upload/components/ThumbnailImageUpload.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/edit-media/components/EditMediaQuickPreview.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/home/components/Carousel.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 3
+		}
+	},
+	"src/features/layout/components/TopMessageHost.jsx": {
+		"no-restricted-syntax": {
+			"count": 2
+		}
+	},
+	"src/features/search/components/SearchPage.jsx": {
+		"react-hooks/use-memo": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/Avatar/Avatar.jsx": {
+		"react-hooks/no-deriving-state-in-effects": {
+			"count": 1
+		},
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/Dialog/Dialog.jsx": {
+		"react-hooks/refs": {
+			"count": 7
+		}
+	},
+	"src/features/shared/components/EditorField/EditorField.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/Icon/Icon.jsx": {
+		"react-hooks/static-components": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/SquareImage/SquareImage.jsx": {
+		"react-hooks/no-deriving-state-in-effects": {
+			"count": 1
+		},
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/TextField/TextField.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/Tooltip/Tooltip.jsx": {
+		"react-hooks/exhaustive-deps": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/UploadMedia/ChooseFromVideo/FrameStrip.jsx": {
+		"react-hooks/immutability": {
+			"count": 2
+		},
+		"react-hooks/no-deriving-state-in-effects": {
+			"count": 1
+		},
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/UploadMedia/fields/ThumbnailUpload.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/UploadMedia/hooks/useSpriteFrames.js": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/UserRoleBadge/UserRoleBadge.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/YearChooserField/YearChooserField.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/user-settings/components/NotificationPreferencesForm.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/comments/components/CommentForm.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/actions/MediaLikeIcon.jsx": {
+		"react-hooks/exhaustive-deps": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/actions/MediaShareButton.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/actions/media-share/NavigationContentApp.jsx": {
+		"react-hooks/exhaustive-deps": {
+			"count": 2
+		},
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/community-impact/AddImpactDialog.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 2
+		}
+	},
+	"src/features/video-viewer/components/community-impact/CommunityImpactSection.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/info/ViewerInfoContent.jsx": {
+		"react-hooks/exhaustive-deps": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/private-journal/PrivateJournalSection.jsx": {
+		"react-hooks/exhaustive-deps": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/private-journal/components/JournalEntry.jsx": {
+		"react-hooks/set-state-in-effect": {
+			"count": 1
+		}
+	}
+}
