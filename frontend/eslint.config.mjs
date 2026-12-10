@@ -1,5 +1,6 @@
 import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
+import analyticsCoverage from '../docs/technical/analytics-coverage.json' with { type: 'json' };
 
 const legacyContextAccess = {
 	selector: 'MemberExpression[property.name="_currentValue"]',
@@ -203,6 +204,26 @@ const accessibilitySelectors = [
 	},
 ];
 
+// The coverage contract finds event names by reading literals, so a name built at
+// run time escapes it. Every event name must be registered in analytics-coverage.json.
+const analyticsEvents = analyticsCoverage.features.flatMap((feature) => feature.events);
+const trackerCall =
+	"CallExpression[callee.object.property.name='CinemataAnalytics'][callee.property.name=/^(track|pageview)$/]";
+const analyticsSelectors = [
+	{
+		selector: `${trackerCall}:not([arguments.0.type='Literal']):not([arguments.0.type='ConditionalExpression'][arguments.0.consequent.type='Literal'][arguments.0.alternate.type='Literal'])`,
+		message: 'Pass the analytics event name as a string literal, or a ternary of literals.',
+	},
+	{
+		selector: `:matches(${trackerCall} > Literal.arguments:first-child, ${trackerCall} > ConditionalExpression.arguments:first-child > Literal)[value!=/^(${analyticsEvents.join('|')})$/]`,
+		message: 'Register this analytics event in docs/technical/analytics-coverage.json.',
+	},
+	{
+		selector: "CallExpression > MemberExpression.callee[object.property.name='CinemataAnalytics'][optional=false]",
+		message: 'The tracker loads only when analytics is on. Call it as window.CinemataAnalytics?.track(...).',
+	},
+];
+
 // tailwind.css carries a preflight reset that restyles the legacy SCSS around a legacy component.
 const legacyTailwindImport = {
 	selector: 'ImportDeclaration[source.value=/tailwind\\.css$/]',
@@ -282,6 +303,7 @@ export default [
 				...fetchInEffectSelectors,
 				...reactBestPracticeSelectors,
 				...accessibilitySelectors,
+				...analyticsSelectors,
 			],
 			'prefer-regex-literals': 'error',
 		},
@@ -326,7 +348,7 @@ export default [
 					],
 				},
 			],
-			'no-restricted-syntax': ['error', legacyTailwindImport],
+			'no-restricted-syntax': ['error', legacyTailwindImport, ...analyticsSelectors],
 			'no-undef': 'error',
 			'no-unused-vars': [
 				'warn',

@@ -1184,7 +1184,7 @@ def edit_media(request):
                 temp_file_handle = None
                 try:
                     try:
-                        temp_file_handle = open(temp_file_path, "rb")  # noqa: SIM115
+                        temp_file_handle = open(temp_file_path, "rb")
                         myfile = File(temp_file_handle, name=os.path.basename(temp_file_path))
                         media.media_file = myfile
                         # File will be saved in the transaction below

@@ -1470,20 +1470,17 @@ class MediaPageStore extends EventEmitter {
 
 const mediaPageStore = exportStore(new MediaPageStore(), 'actions_handler');
 
-Object.entries({
-	liked_media: 'like',
-	unliked_media: 'unlike',
-	media_playlist_addition_completed: 'playlist_add',
-	media_playlist_removal_completed: 'playlist_remove',
-	copied_media_link: 'link_copy',
-	copied_embed_media_code: 'embed_copy',
-	community_impact_submit: 'community_impact_submit',
-	media_delete: 'media_delete',
-	playlist_creation_completed: 'playlist_create',
-	reported_media: 'media_report_success',
-	media_report_retracted: 'media_report_retract',
-}).forEach(([event, name]) => {
-	mediaPageStore.on(event, () => window.CinemataAnalytics?.track(name));
-});
+// Literal event names keep each one visible to the analytics coverage contract.
+mediaPageStore.on('liked_media', () => window.CinemataAnalytics?.track('like'));
+mediaPageStore.on('unliked_media', () => window.CinemataAnalytics?.track('unlike'));
+mediaPageStore.on('media_playlist_addition_completed', () => window.CinemataAnalytics?.track('playlist_add'));
+mediaPageStore.on('media_playlist_removal_completed', () => window.CinemataAnalytics?.track('playlist_remove'));
+mediaPageStore.on('copied_media_link', () => window.CinemataAnalytics?.track('link_copy'));
+mediaPageStore.on('copied_embed_media_code', () => window.CinemataAnalytics?.track('embed_copy'));
+mediaPageStore.on('community_impact_submit', () => window.CinemataAnalytics?.track('community_impact_submit'));
+mediaPageStore.on('media_delete', () => window.CinemataAnalytics?.track('media_delete'));
+mediaPageStore.on('playlist_creation_completed', () => window.CinemataAnalytics?.track('playlist_create'));
+mediaPageStore.on('reported_media', () => window.CinemataAnalytics?.track('media_report_success'));
+mediaPageStore.on('media_report_retracted', () => window.CinemataAnalytics?.track('media_report_retract'));
 
 export default mediaPageStore;

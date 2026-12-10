@@ -11,7 +11,7 @@ from notifications.models import Notification, NotificationChannel, Notification
 
 User = get_user_model()
 
-PASSWORD = "securepassword123"  # noqa: S105
+PASSWORD = "securepassword123"
 
 
 def _create_user(username, **kwargs):

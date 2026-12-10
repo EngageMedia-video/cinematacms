@@ -108,7 +108,7 @@
       "sources": [
         {
           "path": "frontend/src/static/js/pages/MediaPage/store.js",
-          "contains": "reported_media: 'media_report_success'"
+          "contains": "on('reported_media', () => window.CinemataAnalytics?.track('media_report_success'))"
         }
       ],
       "tests": [

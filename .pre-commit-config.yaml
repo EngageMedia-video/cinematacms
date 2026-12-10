@@ -81,3 +81,20 @@ repos:
         language: python
         pass_filenames: false
         always_run: true
+
+  # ── Ruff rules adopted with a baseline ─────────────────
+  - repo: local
+    hooks:
+      - id: ruff-ratchet
+        name: no new violations of the ratcheted Ruff rules
+        entry: python scripts/check_ruff_ratchet.py
+        language: python
+        additional_dependencies: ["ruff==0.15.2"]
+        pass_filenames: false
+        files: (\.py|pyproject\.toml|ruff-ratchet\.json)$
+      - id: script-tests
+        name: tests for the repository scripts
+        entry: python -m unittest discover -s scripts -t . -p test_*.py
+        language: python
+        pass_filenames: false
+        files: ^scripts/

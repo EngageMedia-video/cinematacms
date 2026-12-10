@@ -18,6 +18,10 @@ contribution workflow. This file defines the rules for the change itself.
 
 `pyproject.toml` and `.pre-commit-config.yaml` define Python formatting, lint,
 import ordering and Django upgrade rules. `make agent-check` runs them.
+`config/ruff-ratchet.json` lists the stricter rules (naive datetimes, `print`,
+log formatting, bare `except`, model conventions) and each file's current
+violation count. A file may not gain violations; after a fix, run
+`python scripts/check_ruff_ratchet.py --prune`.
 
 ## Protect Django request boundaries
 
@@ -39,6 +43,10 @@ Follow the [Django 5.2 security guidance](https://docs.djangoproject.com/en/5.2/
 - Keep credentials and private service details in local settings or environment
   variables. Do not add them to source, fixtures, logs, or screenshots.
 
+`files/tests/test_django_practices.py` and `files/tests/test_template_markup.py`
+list each `csrf_exempt` view and each `|safe` value with its reason. A new one
+fails until it is listed, and so does SQL built with an f-string or `+`.
+
 ## Preserve Django data integrity
 
 Use the database to enforce an invariant when Django can express the invariant
@@ -53,6 +61,9 @@ as a field option, `UniqueConstraint`, or `CheckConstraint`.
   with `transaction.on_commit()` when it depends on a successful commit.
 - Test both the successful commit and the rollback path for a transactional
   operation.
+
+The Django practice test fails on a Celery task, `requests` or mail call inside
+`atomic()`, and on a database error caught inside the block that raised it.
 
 Read the [Django transaction documentation](https://docs.djangoproject.com/en/5.2/topics/db/transactions/)
 before changing a transaction boundary.
@@ -82,6 +93,10 @@ defines the ORM behavior behind these rules.
 - For a large table, assess locks, transaction duration, and deployment order.
   Process data in bounded batches when one transaction would be unsafe.
 - Test the forward migration. Test the reverse migration when it is supported.
+
+CI fails a pull request that edits, renames or deletes a migration on its base
+branch. The Django practice test fails on `RunPython` without `reverse_code`;
+pass `migrations.RunPython.noop` when there is nothing to undo.
 
 Use the [Django migration guidance](https://docs.djangoproject.com/en/5.2/howto/writing-migrations/)
 for data migrations, non-atomic migrations, and migration ordering.
@@ -116,6 +131,9 @@ Register each feature's events, emitters, trigger, privacy boundary and tests in
 The CI contract check rejects missing emitters, missing tests and unregistered
 fixed event names. It does not prove that a new handler emits at the right time;
 tests must exercise that behavior, including failures and partial bulk success.
+ESLint and `cms/tests/test_telemetry_boundaries.py` also reject an event name
+that is not a string literal (or a ternary of literals) or is not registered,
+and a tracker call written without `window.CinemataAnalytics?.`.
 
 In the pull request, list the event names, their triggers, the verification and
 the coverage catalogue entry IDs.
@@ -144,6 +162,9 @@ media identifiers, IP addresses, hostnames, exception messages, or unrestricted
 task names in telemetry. Use operational identifiers only where the
 observability contract permits `trace_id`, `span_id`, `task_id`, a delivery
 UUID, or `recipient_ref`. Do not use these identifiers as metric labels.
+
+Only the modules in `TELEMETRY_OWNERS` in `cms/tests/test_telemetry_boundaries.py`
+import OpenTelemetry or `prometheus_client`. Other code records through them.
 
 Run the contract checks with the feature tests:
 
