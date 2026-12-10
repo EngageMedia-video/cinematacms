@@ -1,10 +1,10 @@
 # Deploy CinemataCMS
 
-Use `install.sh` for a new Ubuntu 24.04 server. Use
+Use `install.sh` for a new Ubuntu 24.04 or 26.04 server. Use
 `deploy/apply-release-config.sh` after an application upgrade. Both commands use
 the same nginx, systemd, and observability files. To move an existing Ubuntu
-22.04 server to 24.04, follow
-[Upgrade a server from Ubuntu 22.04 to 24.04](#upgrade-a-server-from-ubuntu-2204-to-2404).
+22.04 or 24.04 server to a newer release, follow
+[Upgrade a server to a newer Ubuntu release](#upgrade-a-server-to-a-newer-ubuntu-release).
 
 ## Runtime configuration
 
@@ -371,21 +371,32 @@ print(f"Queued {len(tokens)} media")
 PY
 ```
 
-## Upgrade a server from Ubuntu 22.04 to 24.04
+## Upgrade a server to a newer Ubuntu release
 
-This procedure moves an existing server to Ubuntu 24.04 with
-`do-release-upgrade`. It does not change the PostgreSQL cluster. Run it on a
-test copy of the server before you run it on a server that serves visitors.
+This procedure moves an existing server to a newer Ubuntu LTS release with
+`do-release-upgrade`. Run it on a test copy of the server before you run it on a
+server that serves visitors.
+
+Ubuntu upgrades one LTS release at a time. A 22.04 server goes to 24.04 first,
+and then to 26.04. Each hop follows the same steps. Finish and check one hop
+before you start the next.
+
+| Hop | PostgreSQL project suite (PGDG) before | PGDG suite after | `python3` after |
+| --- | --- | --- | --- |
+| 22.04 to 24.04 | `jammy-pgdg` | `noble-pgdg` | 3.12 |
+| 24.04 to 26.04 | `noble-pgdg` | `resolute-pgdg` | 3.14 |
 
 An in-place release upgrade cannot be undone. Ubuntu has no downgrade path, so
-the only rollback is to restore the whole server from the snapshot that you
-take in step 2.
+the only rollback is to restore the whole server from the copy that you take in
+step 2 of the preparation. See [Roll back a release upgrade](#roll-back-a-release-upgrade).
 
-### Before the upgrade
+### Before the first hop
 
-1. Check that the application does not run on Ubuntu's Python. Ubuntu 24.04
-   does not ship Python 3.10, so an application virtualenv built from
-   `/usr/bin/python3.10` stops working after the upgrade:
+Do these once, while the server still runs its old release.
+
+1. Check that the application does not run on Ubuntu's Python. Each release
+   ships a different Python, so an application virtualenv built from
+   `/usr/bin/python3` stops working after the upgrade:
 
    ```bash
    readlink -f /home/cinemata/venv/bin/python 2>/dev/null || readlink -f /home/cinemata/bin/python
@@ -393,20 +404,38 @@ take in step 2.
 
    The command shows the interpreter that the services run: the one behind
    the `/home/cinemata/venv` link, or the one in `/home/cinemata` on an install
-   that has no link yet. If the path starts with `/usr/bin/python3`, move the
-   application to the uv-managed interpreter first ([#1072](https://github.com/EngageMedia-video/cinematacms/issues/1072)).
-   Do not continue until the check shows no `/usr/bin` interpreter.
+   that has no link yet. If the path starts with `/usr/bin/python3`,
+   [move the application to the uv-managed interpreter](#move-to-another-python)
+   first. Do not continue until the check shows no `/usr/bin` interpreter.
 
-   After that move, `/home/cinemata/bin/python` still points at
-   `/usr/bin/python3.10`. It belongs to the previous virtualenv that
+   After that move, `/home/cinemata/bin/python` still points at Ubuntu's
+   Python. It belongs to the previous virtualenv that
    `migrate-python-runtime.sh --rollback` returns to. The upgrade breaks that
    virtualenv, so after the upgrade the Python rollback has nothing to return to.
-2. Take a snapshot of the whole server disk from the hosting provider. Also
-   copy these off the server: a database backup made with your usual backup
+2. [Upgrade PostgreSQL to 18](#upgrade-postgresql-to-18).
+3. Deploy a CinemataCMS release that supports Ubuntu 26.04. Its
+   `install.sh --check-platform` accepts both 24.04 and 26.04, and its
+   observability installer works with Python 3.14.
+
+### Before each hop
+
+1. Stop the application units so that no upload or encode starts from now on:
+
+   ```bash
+   sudo systemctl stop mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   ```
+
+2. Copy the server so that you can restore it. Take a snapshot of the whole
+   disk from the hosting provider. A server with no provider snapshot, such as a
+   bare-metal server, needs a disk image instead. See
+   [Roll back a release upgrade](#roll-back-a-release-upgrade).
+
+   Also copy these off the server: a database backup made with your usual backup
    procedure, `/home/cinemata/cinematacms/media_files/`, `/etc/cinematacms/`,
    `/etc/nginx/`, `/etc/letsencrypt/`, and `/etc/cinematacms-observability/`
    when it exists.
-3. Bring Ubuntu 22.04 fully up to date, and reboot if the system asks for it:
+3. Bring the current release fully up to date, and reboot if the system asks for
+   it. The application units start again after a reboot, so stop them again:
 
    ```bash
    sudo apt-get update && sudo apt-get full-upgrade
@@ -422,11 +451,11 @@ take in step 2.
    ```
 
 5. List the third-party apt sources. The upgrader disables them, and you
-   re-enable them in step 3 of the next section. Record each file and its
-   suite, such as the PostgreSQL project's repository (PGDG) or Grafana:
+   re-enable them after the hop. Record each file and its suite, such as PGDG or
+   Grafana:
 
    ```bash
-   grep -rh '^deb\|^Suites\|^URIs' /etc/apt/sources.list.d/
+   grep -r '^deb\|^Suites\|^URIs' /etc/apt/sources.list.d/
    ```
 
 6. Check the free space on `/` and `/boot`. The upgrader calculates the space
@@ -437,14 +466,7 @@ take in step 2.
    df -h / /boot
    ```
 
-7. Stop the application units so that no upload or encode starts during the
-   upgrade:
-
-   ```bash
-   sudo systemctl stop mediacms celery_long celery_short celery_whisper celery_email celery_beat
-   ```
-
-### Run the upgrade
+### Run the hop
 
 1. Start the upgrade. Over SSH, the upgrader also starts a fallback SSH server
    on port 1022:
@@ -453,13 +475,16 @@ take in step 2.
    sudo do-release-upgrade
    ```
 
+   It offers the next LTS release when `/etc/update-manager/release-upgrades`
+   has `Prompt=lts`. Ubuntu offers a new LTS release to an older LTS only after
+   its first point release.
 2. When the upgrader asks about a configuration file that you or CinemataCMS
    changed, such as `/etc/nginx/nginx.conf` or `/etc/redis/redis.conf`, keep
    the installed version. `deploy/apply-release-config.sh` owns the nginx
    files.
 3. Reboot when the upgrader finishes.
 
-### After the upgrade
+### After each hop
 
 1. Confirm the release:
 
@@ -467,59 +492,124 @@ take in step 2.
    cd /home/cinemata/cinematacms && sudo ./install.sh --check-platform
    ```
 
-   The command prints `Supported platform: Ubuntu 24.04 (amd64)` or `(arm64)`.
-2. Check that no unit failed:
+   The command prints `Supported platform: Ubuntu 24.04 (amd64)` after the first
+   hop and `Ubuntu 26.04` after the second. An `arm64` server prints `(arm64)`.
+2. Re-enable each third-party source that you recorded.
+
+   - PGDG: set the suite to the new release in
+     `/etc/apt/sources.list.d/pgdg.list`, as in the table above.
+   - Grafana: its suite is `stable` on every release. Only re-enable the entry.
+
+   Then update the packages from those sources:
 
    ```bash
-   systemctl --failed
-   systemctl status nginx redis-server postgresql mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   sudo apt-get update && sudo apt-get full-upgrade
    ```
 
-3. Re-enable each third-party source that you recorded, with its Ubuntu 24.04
-   (`noble`) suite where the source has one, then run `sudo apt-get update`.
-4. Apply the release configuration. It validates nginx with `nginx -t` and
+3. Apply the release configuration. It validates nginx with `nginx -t` and
    restarts the application units:
 
    ```bash
    sudo ./deploy/apply-release-config.sh
    ```
 
-5. If the full observability stack is installed, run its installer again with
+4. Check that no unit failed:
+
+   ```bash
+   systemctl --failed
+   systemctl status nginx redis-server postgresql mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   ```
+
+5. Rebuild whisper.cpp with the new compiler and libraries:
+
+   ```bash
+   cd /home/cinemata/whisper.cpp
+   sudo rm -rf build
+   sudo make
+   sudo chown -R www-data:www-data /home/cinemata/whisper.cpp
+   cd /home/cinemata/cinematacms
+   ```
+
+6. If the full observability stack is installed, run its installer again with
    the environment file that you installed it with. It rebuilds the Celery
-   exporter virtualenv with Ubuntu 24.04's `python3` (3.12), because the
-   virtualenv built with Python 3.10 cannot run any more. Do not run this
-   installer before the upgrade: the pinned exporter needs Python 3.11 or
-   later, and Ubuntu 22.04 has 3.10. Then verify the stack:
+   exporter virtualenv with the new release's `python3`, because the old
+   virtualenv cannot run any more. Do not run this installer on Ubuntu 22.04:
+   the pinned exporter needs Python 3.11 or later, and 22.04 has 3.10. Then
+   verify the stack:
 
    ```bash
    sudo deploy/observability/install.sh --env <environment file>
    sudo deploy/observability/install.sh --env <environment file> --verify-only
    ```
 
-6. Check that the media tools still run:
+7. Check that the media tools still run:
 
    ```bash
    ffmpeg -version | head -1
    convert -version | head -1
-   /opt/bento4/bin/mp4hls --help | head -1
-   /home/cinemata/whisper.cpp/build/bin/whisper-cli --help | head -1
+   /opt/bento4/bin/mp4hls --help | head -3
+   /home/cinemata/whisper.cpp/build/bin/whisper-cli --help | head -3
    ```
 
-7. Upload a short video with an audio track. Confirm that the encodings, the
+8. Upload a short video with an audio track. Confirm that the encodings, the
    poster, the sprite sheet, the animated preview, and HLS playback all
    complete, and that a transcription request produces subtitles.
-8. Check that Certbot can still renew the certificate:
+9. Check that Certbot can still renew the certificate:
 
    ```bash
    sudo certbot renew --dry-run
    ```
 
-### Roll back
+### Changes in Ubuntu 26.04
 
-Restore the snapshot from step 2 of the preparation. Content uploaded after the
-snapshot is lost unless you copy it out first. Redis 7 on Ubuntu 24.04 writes
-its dump file in a format that Redis 6 on Ubuntu 22.04 cannot read, so do not
-copy `/var/lib/redis/dump.rdb` back to the restored server.
+Ubuntu 26.04 replaces two basic tools. Check your own scripts and `sudoers`
+files before the hop.
+
+- `sudo` is [sudo-rs](https://github.com/trifectatechfoundation/sudo-rs). It
+  does not support every `sudoers` option of the original `sudo`.
+- The core utilities are
+  [uutils coreutils](https://github.com/uutils/coreutils). A few commands behave
+  differently from GNU coreutils. For example, `chown user: file` changes the
+  owner and leaves the group, where GNU `chown` also sets the user's login
+  group. Write `chown user:group` when the group matters.
+
+### Roll back a release upgrade
+
+Restore the copy that you took before the hop. Content uploaded after the copy
+is lost unless you copy it out first. A newer Redis writes its dump file in a
+format that an older Redis cannot read, so do not copy `/var/lib/redis/dump.rdb`
+back to the restored server.
+
+With a provider snapshot, restore the snapshot.
+
+A server with no provider snapshot restores from a disk image. Take the image
+before the hop:
+
+1. Take an off-server database dump and a copy of the media files. They protect
+   the data if the image turns out to be unusable.
+2. Boot the server into the hosting provider's rescue system. The image is only
+   consistent when the server's disks are not mounted.
+3. List the disks with `lsblk -f`, and save the output with the image.
+4. Write an image of each system disk, the one that holds `/` and `/boot`, to
+   another machine. Replace `/dev/<disk>` and the destination:
+
+   ```bash
+   dd if=/dev/<disk> bs=4M status=progress | zstd -T0 | ssh <user>@<backup-host> 'cat > server-disk.img.zst'
+   ```
+
+5. Check the image on the other machine with `zstd -t server-disk.img.zst`.
+6. Reboot into the server's own system.
+
+To roll back, boot the rescue system again and write the image back to the same
+disk. This overwrites the disk:
+
+```bash
+ssh <user>@<backup-host> 'cat server-disk.img.zst' | zstd -d | dd of=/dev/<disk> bs=4M status=progress
+```
+
+Reboot. If you cannot write the image back, reinstall the old Ubuntu release
+from the rescue system, install CinemataCMS, and restore the database dump, the
+media files, and the configuration directories.
 
 ## Nginx request handling
 
@@ -1187,12 +1277,12 @@ older PostgreSQL keeps that cluster until you upgrade it with
 `deploy/upgrade-postgresql.sh`. The script handles exactly one cluster older
 than 18 and refuses to run when it finds more than one.
 
-On an Ubuntu 22.04 server, upgrade PostgreSQL before you
-[upgrade the server to Ubuntu 24.04](#upgrade-a-server-from-ubuntu-2204-to-2404).
-The release upgrade then keeps the 18 cluster, and you re-enable PGDG for 24.04
-with the other third-party sources. If the release upgrade runs first, it can
-add a PostgreSQL 16 cluster beside 14, and this script will not choose between
-them.
+Upgrade PostgreSQL before you
+[upgrade the server to a newer Ubuntu release](#upgrade-a-server-to-a-newer-ubuntu-release).
+The release upgrade then keeps the 18 cluster, and you re-enable PGDG for the
+new release with the other third-party sources. If the release upgrade runs
+first, it can add the new release's own PostgreSQL cluster beside the old one,
+such as 16 beside 14, and this script will not choose between them.
 
 The upgrade uses `pg_upgradecluster` in copy mode. The old cluster's data
 directory is not changed, so you can roll back until the application writes to
