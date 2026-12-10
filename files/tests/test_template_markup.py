@@ -6,6 +6,8 @@ from django.test import SimpleTestCase
 
 SCRIPT_WITH_SRC = re.compile(r"<script\b[^>]*\bsrc=[^>]*>", re.IGNORECASE)
 NON_BLOCKING = re.compile(r"\b(defer|async)\b|type=[\"']module[\"']", re.IGNORECASE)
+VIEWPORT_META = re.compile(r"<meta\b[^>]*name=[\"']viewport[\"'][^>]*>", re.IGNORECASE)
+BLOCKED_ZOOM = re.compile(r"user-scalable\s*=\s*(no|0)|maximum-scale\s*=\s*1(\.0*)?\b", re.IGNORECASE)
 
 # Blocking scripts that predate this check. video.js must load before the inline
 # player setup in root.html, and the reCAPTCHA widget expects its callback first.
@@ -41,3 +43,10 @@ class TemplateScriptTests(SimpleTestCase):
                 else:
                     self.fail(f"{relative}: add defer or async to {tag}")
         self.assertEqual(BLOCKING_SCRIPTS - found, set(), "remove fixed entries from BLOCKING_SCRIPTS")
+
+    def test_viewport_allows_zoom(self):
+        """user-scalable=no or maximum-scale=1 stops low-vision visitors from zooming."""
+        base = Path(settings.BASE_DIR).resolve()
+        for path in template_files(base):
+            for tag in VIEWPORT_META.findall(path.read_text(encoding="utf-8")):
+                self.assertIsNone(BLOCKED_ZOOM.search(tag), f"{path.relative_to(base).as_posix()}: allow zoom in {tag}")

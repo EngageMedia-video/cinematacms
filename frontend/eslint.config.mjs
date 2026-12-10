@@ -3,7 +3,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 
 const legacyContextAccess = {
 	selector: 'MemberExpression[property.name="_currentValue"]',
-	message: 'Use useContext() instead of ._currentValue in modern track code.',
+	message: 'Use use(SomeContext) instead of ._currentValue in modern track code.',
 };
 
 // Tailwind color utility with an arbitrary value, such as bg-[var(--body-bg-color)]
@@ -68,6 +68,17 @@ const rulesOfReact = Object.fromEntries(
 const componentFunction =
 	':matches(FunctionDeclaration[id.name=/^[A-Z]/], VariableDeclarator[id.name=/^[A-Z]/] > ArrowFunctionExpression, VariableDeclarator[id.name=/^[A-Z]/] > CallExpression > :matches(ArrowFunctionExpression, FunctionExpression))';
 const reactBestPracticeSelectors = [
+	{
+		selector: "CallExpression[callee.name='useContext'], CallExpression[callee.property.name='useContext']",
+		message:
+			'React 19 reads context with use(SomeContext), which also works after an early return. (react19-no-forwardref)',
+	},
+	{
+		selector:
+			'JSXAttribute[name.name=/^render[A-Z]/] > JSXExpressionContainer > ArrowFunctionExpression[params.length=0]',
+		message:
+			'A render prop that takes no arguments is static structure. Pass it as children. (patterns-children-over-render-props)',
+	},
 	{
 		selector: "ImportSpecifier[imported.name='forwardRef'], MemberExpression[property.name='forwardRef']",
 		message:
@@ -136,6 +147,59 @@ const reactBestPracticeSelectors = [
 		selector:
 			"CallExpression[callee.property.name='filter'][arguments.0.name='Boolean'][callee.object.callee.property.name='map']",
 		message: 'Use flatMap((x) => (keep ? [value] : [])) instead of map().filter(Boolean). (js-flatmap-filter)',
+	},
+];
+
+// The checkable accessibility rules from Vercel's building-components and
+// web-design-guidelines skills.
+const hasAttribute = (name) => `:has(> JSXAttribute[name.name=${name}])`;
+const accessibilitySelectors = [
+	{
+		selector: `JSXOpeningElement[name.name=/^(div|span|li|p|td|section|article|img)$/]${hasAttribute("'onClick'")}:not(${hasAttribute("'role'")})`,
+		message:
+			'A clickable div or span cannot be reached by keyboard. Use <button> for actions and <a href> for navigation; give a backdrop role="presentation". (semantic-html-first)',
+	},
+	{
+		selector:
+			"JSXOpeningElement[name.name=/^(div|span|a)$/] > JSXAttribute[name.name='role'][value.value=/^(button|link)$/]",
+		message:
+			'Use <button> or <a href> instead of role="button" or role="link" on another element. (aria-semantic-html)',
+	},
+	{
+		selector:
+			"JSXOpeningElement[name.name=/^(button|a|input|select|textarea)$/] > JSXAttribute[name.name='aria-hidden']:not([value.expression.value=false])",
+		message: 'Do not hide a focusable element from assistive technology. (aria-hidden-focusable)',
+	},
+	{
+		selector: `JSXOpeningElement[name.name='img']:not(${hasAttribute("'alt'")}):not(:has(JSXSpreadAttribute))`,
+		message: 'Give every <img> an alt, or alt="" when it is decorative. (img-alt)',
+	},
+	{
+		selector: `JSXOpeningElement[name.name=/^(input|textarea|select)$/]:not(:has(> JSXAttribute[name.name='type'][value.value='hidden'])):not(:has(JSXSpreadAttribute)):not(${hasAttribute('/^(id|aria-label|aria-labelledby)$/')}):not(JSXElement[openingElement.name.name='label'] *)`,
+		message:
+			'Label this control: wrap it in <label>, give it an id for <label htmlFor>, or set aria-label. (form-control-label)',
+	},
+	{
+		selector: `JSXOpeningElement[name.name=/^(input|textarea|select)$/]:not(:has(> JSXAttribute[name.name='type'][value.value='hidden']))${hasAttribute("'value'")}:not(${hasAttribute('/^(onChange|readOnly)$/')}):not(:has(JSXSpreadAttribute))`,
+		message:
+			'A control with value needs onChange or readOnly; use defaultValue for an uncontrolled one. (controlled-input)',
+	},
+	{
+		selector: `JSXElement[openingElement.name.name='button']:not(:has(JSXText[value=/\\S/])):not(:has(JSXExpressionContainer)):not(:has(JSXAttribute[name.name=/^(aria-label|aria-labelledby|title)$/])):not(:has(JSXSpreadAttribute))`,
+		message: 'An icon-only button needs aria-label. (icon-button-label)',
+	},
+	{
+		selector: `JSXOpeningElement:has(> JSXAttribute[name.name='role'][value.value='progressbar']):not(${hasAttribute("'aria-valuenow'")})`,
+		message: 'role="progressbar" needs aria-valuenow, aria-valuemin and aria-valuemax. (progressbar-values)',
+	},
+	{
+		selector: "JSXAttribute[name.name='autoFocus']",
+		message:
+			'autoFocus moves screen readers and mobile keyboards unexpectedly. Focus from an Effect or event when needed. (autofocus)',
+	},
+	{
+		selector: "JSXAttribute[name.name='onPaste'] CallExpression[callee.property.name='preventDefault']",
+		message: 'Do not block paste. (never-block-paste)',
 	},
 ];
 
@@ -217,6 +281,7 @@ export default [
 				...transitionAllSelectors,
 				...fetchInEffectSelectors,
 				...reactBestPracticeSelectors,
+				...accessibilitySelectors,
 			],
 			'prefer-regex-literals': 'error',
 		},

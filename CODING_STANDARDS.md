@@ -178,7 +178,7 @@ modern frontend. The directory determines which rules apply.
 | Client state | React state or Zustand | Flux stores and `EventEmitter` |
 | Server state | TanStack Query | Existing request and store patterns |
 | Styling | Tailwind CSS utilities | Existing SCSS |
-| React context | `useContext(SomeContext)` | Existing access patterns, including `_currentValue` |
+| React context | `use(SomeContext)` | Existing access patterns, including `_currentValue` |
 
 `frontend/src/static/js/components/-NEW-/` belongs to the legacy track despite
 its directory name.
