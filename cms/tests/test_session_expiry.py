@@ -44,6 +44,15 @@ class SessionExpiryTests(TestCase):
         self.assertEqual(response.cookies["sessionid"]["max-age"], SESSION_AGE)
         self.assertEqual(response.cookies["sessionid"].value, self.session_key)
 
+    def test_a_shorter_configured_age_applies_to_sessions_from_before_the_change(self):
+        self.age_session_to(60)
+
+        with override_settings(SESSION_COOKIE_AGE=3600):
+            response = self.client.get("/")
+
+        self.assertLessEqual(cache.ttl(SessionStore(self.session_key).cache_key), 3600)
+        self.assertEqual(response.cookies["sessionid"]["max-age"], 3600)
+
     def test_restarting_the_age_keeps_what_a_concurrent_request_saved(self):
         self.age_session_to(60)
 
