@@ -5,7 +5,7 @@ import warnings
 
 from django.utils.deprecation import RemovedAfterNextVersionWarning, RemovedInNextVersionWarning
 
-from .settings import *  # noqa: F401,F403
+from .settings import *  # noqa: F403
 
 # A Django deprecation fails the run, so the next upgrade does not start with a backlog.
 for django_deprecation in (RemovedInNextVersionWarning, RemovedAfterNextVersionWarning):

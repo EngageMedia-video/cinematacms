@@ -1,0 +1,138 @@
+{
+  "baseline": {
+    "actions/models.py": {
+      "DJ001": 2,
+      "DJ012": 2
+    },
+    "cms/celery.py": {
+      "T201": 1
+    },
+    "cms/db_backend/telemetry.py": {
+      "S110": 3
+    },
+    "cms/observability.py": {
+      "S110": 1
+    },
+    "cms/observability_middleware.py": {
+      "S110": 1
+    },
+    "cms/widgets.py": {
+      "S308": 1
+    },
+    "email_delivery/models.py": {
+      "DJ008": 1
+    },
+    "events/tests/test_registry.py": {
+      "DTZ001": 1
+    },
+    "files/admin.py": {
+      "DJ007": 2
+    },
+    "files/backends.py": {
+      "E722": 1,
+      "G004": 1
+    },
+    "files/forms.py": {
+      "DTZ005": 2
+    },
+    "files/helpers.py": {
+      "E722": 5,
+      "G004": 5,
+      "LOG014": 2,
+      "S110": 1
+    },
+    "files/methods.py": {
+      "DTZ005": 1,
+      "E722": 5,
+      "S110": 5
+    },
+    "files/metrics.py": {
+      "S110": 1
+    },
+    "files/migrations/0008_fix_invalid_state_and_country.py": {
+      "T201": 3
+    },
+    "files/migrations/0009_backfill_filename_fields.py": {
+      "T201": 8
+    },
+    "files/migrations/0010_fix_absolute_preview_paths.py": {
+      "G004": 4
+    },
+    "files/migrations/0040_backfill_media_published.py": {
+      "T201": 1
+    },
+    "files/models.py": {
+      "DJ001": 20,
+      "DJ008": 4,
+      "DJ012": 21,
+      "E722": 3,
+      "G004": 13,
+      "S608": 1,
+      "T201": 3
+    },
+    "files/query_cache.py": {
+      "G004": 16
+    },
+    "files/secure_media_views.py": {
+      "G004": 52
+    },
+    "files/tasks.py": {
+      "DTZ005": 2,
+      "E722": 5,
+      "G001": 1,
+      "G002": 3,
+      "G004": 65,
+      "G201": 1
+    },
+    "files/tests/test_race_conditions.py": {
+      "T201": 32
+    },
+    "files/tests/test_token_utils.py": {
+      "S110": 1
+    },
+    "files/tests/test_visibility_schedule_task.py": {
+      "DTZ001": 2
+    },
+    "files/views.py": {
+      "DTZ001": 2,
+      "DTZ005": 5,
+      "E722": 7,
+      "G004": 17,
+      "G201": 9,
+      "T201": 1
+    },
+    "notifications/models.py": {
+      "DJ001": 1
+    },
+    "tests/test_profile_share_card.py": {
+      "DTZ001": 1
+    },
+    "uploader/views.py": {
+      "DTZ005": 1,
+      "G004": 2,
+      "G201": 3
+    },
+    "users/forms.py": {
+      "G004": 1,
+      "G202": 1
+    },
+    "users/models.py": {
+      "DJ001": 1,
+      "DJ012": 2
+    }
+  },
+  "rules": [
+    "DTZ",
+    "T20",
+    "G",
+    "LOG",
+    "E722",
+    "S110",
+    "S308",
+    "S608",
+    "DJ001",
+    "DJ007",
+    "DJ008",
+    "DJ012"
+  ]
+}

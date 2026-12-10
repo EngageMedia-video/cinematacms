@@ -116,6 +116,15 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # A migration on the base branch may have run in a shared database already.
+      - name: Check that existing migrations are unchanged
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 scripts/check_migrations_append_only.py "origin/$BASE_REF"
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4

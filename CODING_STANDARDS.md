@@ -16,19 +16,16 @@ contribution workflow. This file defines the rules for the change itself.
 
 ## Follow the Python and Django configuration
 
-Treat `pyproject.toml` and `.pre-commit-config.yaml` as the sources for Python
-formatting, lint, import ordering, and Django upgrade rules. Run
-`make agent-check` instead of reproducing those rules by hand.
-
-Apply these project rules:
-
-- Put a new `files/urls.py` route above the catch-all slug pattern.
-- Change a Media's `state`, `is_reviewed` or `encoding_status` only through
-  `files/media_operations.py`, passing the Actor (`None` for the system).
-  The operations record Published. `scripts/check_media_listing_writes.py`
-  fails on any other write outside migrations and tests, including
-  `QuerySet.update()`; loop over the operation instead. See
-  [ADR 0002](docs/adr/0002-media-listing-changes-go-through-domain-operations.md).
+`pyproject.toml` and `.pre-commit-config.yaml` define Python formatting, lint,
+import ordering and Django upgrade rules. `make agent-check` runs them.
+`config/ruff-ratchet.json` lists the stricter rules (naive datetimes, `print`,
+log formatting, bare `except`, model conventions) and each file's current
+violation count per rule. A file may not gain violations for a rule (the count
+is compared, so swapping one violation for another passes). After a fix, run
+`uv run --with ruff==0.15.2 python scripts/check_ruff_ratchet.py --prune`.
+`scripts/check_media_listing_writes.py` fails when a Media's `state`,
+`is_reviewed` or `encoding_status` changes outside `files/media_operations.py`
+(see [ADR 0002](docs/adr/0002-media-listing-changes-go-through-domain-operations.md)).
 
 ## Protect Django request boundaries
 
@@ -50,6 +47,12 @@ Follow the [Django 6.0 security guidance](https://docs.djangoproject.com/en/6.0/
 - Keep credentials and private service details in local settings or environment
   variables. Do not add them to source, fixtures, logs, or screenshots.
 
+`files/tests/test_django_practices.py` and `files/tests/test_template_markup.py`
+list each `csrf_exempt` view (decorated, or through `method_decorator`) and each
+`|safe` value with its reason. A new one fails until it is listed. An f-string or
+`+` written directly in a `raw()`, `execute()` or `extra()` call also fails; SQL
+built in a variable first is not detected, so review it.
+
 ## Preserve Django data integrity
 
 Use the database to enforce an invariant when Django can express the invariant
@@ -64,6 +67,12 @@ as a field option, `UniqueConstraint`, or `CheckConstraint`.
   with `transaction.on_commit()` when it depends on a successful commit.
 - Test both the successful commit and the rollback path for a transactional
   operation.
+
+The Django practice test fails on a `.delay()` or `.apply_async()` task, a
+module-level `requests`, `httpx`, `urllib` or mail call inside `atomic()`, and
+on a database error caught inside the block that raised it. A callback passed
+to `on_commit()` is not counted. It does not follow calls through a
+`requests.Session` or a helper function.
 
 Read the [Django transaction documentation](https://docs.djangoproject.com/en/6.0/topics/db/transactions/)
 before changing a transaction boundary.
@@ -87,11 +96,8 @@ defines the ORM behavior behind these rules.
 
 ## Write safe Django migrations
 
-- Commit a migration for every model change.
 - Do not edit a migration that has run in a shared environment. Add a new
   migration.
-- In a data migration, load historical models with `apps.get_model()`. Do not
-  import the current model class.
 - Add a reverse operation when the data transformation has a safe inverse.
 - For a large table, assess locks, transaction duration, and deployment order.
   Process data in bounded batches when one transaction would be unsafe.
@@ -112,6 +118,10 @@ defines the ORM behavior behind these rules.
   unpopulated.
 - Test the forward migration. Test the reverse migration when it is supported.
 
+CI fails a pull request that edits, renames or deletes a migration on its base
+branch. The Django practice test fails on `RunPython` without `reverse_code`;
+pass `migrations.RunPython.noop` when there is nothing to undo.
+
 Use the [Django migration guidance](https://docs.djangoproject.com/en/6.0/howto/writing-migrations/)
 for data migrations, non-atomic migrations, and migration ordering.
 
@@ -124,8 +134,6 @@ for data migrations, non-atomic migrations, and migration ordering.
 - Keep a focused test deterministic. Fix or isolate a flaky dependency before
   treating the result as evidence.
 - Do not weaken, skip, or delete a valid test to make a change pass.
-
-Use the `tdd` repository skill when the work requires a test-first cycle.
 
 ## Track new visitor features
 
@@ -147,6 +155,11 @@ Register each feature's events, emitters, trigger, privacy boundary and tests in
 The CI contract check rejects missing emitters, missing tests and unregistered
 fixed event names. It does not prove that a new handler emits at the right time;
 tests must exercise that behavior, including failures and partial bulk success.
+In `frontend/src` and the Django apps, ESLint and
+`cms/tests/test_telemetry_boundaries.py` also reject an event name that is not a
+string literal (or a ternary of literals) or is not registered, and a tracker
+call written without `window.CinemataAnalytics?.`. The media player package in
+`frontend/packages/` is not linted; review its analytics calls by hand.
 
 In the pull request, list the event names, their triggers, the verification and
 the coverage catalogue entry IDs.
@@ -175,6 +188,9 @@ media identifiers, IP addresses, hostnames, exception messages, or unrestricted
 task names in telemetry. Use operational identifiers only where the
 observability contract permits `trace_id`, `span_id`, `task_id`, a delivery
 UUID, or `recipient_ref`. Do not use these identifiers as metric labels.
+
+Only the modules in `TELEMETRY_OWNERS` in `cms/tests/test_telemetry_boundaries.py`
+import OpenTelemetry or `prometheus_client`. Other code records through them.
 
 Run the contract checks with the feature tests:
 
@@ -209,23 +225,21 @@ modern frontend. The directory determines which rules apply.
 | Client state | React state or Zustand | Flux stores and `EventEmitter` |
 | Server state | TanStack Query | Existing request and store patterns |
 | Styling | Tailwind CSS utilities | Existing SCSS |
-| React context | `useContext(SomeContext)` | Existing access patterns, including `_currentValue` |
+| React context | `use(SomeContext)` | Existing access patterns, including `_currentValue` |
 
 `frontend/src/static/js/components/-NEW-/` belongs to the legacy track despite
 its directory name.
 
-`frontend/eslint.config.mjs` enforces the track boundary. Modern code cannot
-import Flux or a legacy store. A legacy file that imports Zustand or TanStack
-Query produces a warning.
-
 ## Write predictable React components
 
 The modern track follows the [Rules of React](https://react.dev/reference/rules).
+The React Compiler lints in `eslint-plugin-react-hooks` check purity,
+immutability, refs, Effects, and Hook dependencies. `no-restricted-syntax`
+checks the mechanical rules from Vercel's React skills; each message names its
+rule. Violations that predate these lints are listed in `frontend/eslint-suppressions.json`. A new violation fails
+the lint. After you fix a listed one, run
+`pnpm --dir frontend run lint:modern --prune-suppressions`.
 
-- Keep rendering pure and idempotent. Run side effects outside render.
-- Treat props, state, context values, and Hook arguments as immutable snapshots.
-- Call Hooks at the top level of a React component or a custom Hook. Do not call
-  Hooks after a conditional return, inside a loop, or from a regular function.
 - Let React call component functions. Render a component with JSX instead of
   calling it as a regular function.
 - Use a stable identifier from the data as a list key. Use an array index only
@@ -245,21 +259,15 @@ Do not store redundant, duplicated, contradictory, or deeply nested state. Read
 [Choosing the State Structure](https://react.dev/learn/choosing-the-state-structure)
 when a component needs multiple related state values.
 
-`eslint-plugin-react-hooks` enforces Hook call order in the modern track and
-reports incomplete Effect dependency lists.
-
 ## Use Effects only for external synchronization
 
 - Handle an action caused by a user event in that event's handler.
-- Calculate derived render data during render. Do not copy it into state with an
-  Effect.
-- Use an Effect to synchronize with a browser API, subscription, timer, network
-  connection, or another system outside React.
+- Use an Effect to synchronize with a browser API, subscription, timer, or
+  another system outside React. Load remote data with TanStack Query.
 - Return cleanup for subscriptions, timers, object URLs, and asynchronous work
   that can outlive the Effect.
-- Include every reactive dependency. If a dependency causes a loop, fix the
-  state ownership or value identity instead of omitting the dependency.
-- Use TanStack Query for remote data instead of a manual fetch Effect.
+- If a dependency causes a loop, fix the state ownership or value identity
+  instead of omitting the dependency.
 
 Read [You Might Not Need an Effect](https://react.dev/learn/you-might-not-need-an-effect)
 before adding an Effect that only updates React state.
@@ -272,14 +280,15 @@ For a new page:
 2. Choose the state owner with the React state rules in this document.
 3. Use TanStack Query for remote state. Put `QueryClientProvider` at the page or
    feature root, not inside a reusable leaf component.
-4. Add `frontend/src/entries/<feature-name>.js`.
-5. Add the entry to `rollupOptions.input` in `frontend/vite.config.js`.
-6. Add the Django template, view, and URL pattern.
-7. Use `PageLayout` from `frontend/src/static/js/pages/page.js` when the page
+4. Add `frontend/src/entries/<feature-name>.js` and its `rollupOptions.input`
+   key in `frontend/vite.config.js`. A test fails when an entry file has no
+   matching input, when an input points at a missing file, or when a name is not
+   kebab case.
+5. Add the Django template, view, and URL pattern.
+6. Use `PageLayout` from `frontend/src/static/js/pages/page.js` when the page
    uses the existing application shell.
 
-Use `kebab-case` for feature directories and entry files. Name a Zustand store
-`useFooStore.js`. Use `snake_case` for Django templates.
+Name a Zustand store `useFooStore.js`. Use `snake_case` for Django templates.
 
 Read `docs/technical/FRONTEND_WORKFLOW.md` before choosing an application shell
 or changing a frontend entry point.
@@ -298,17 +307,12 @@ Choose the first layer that covers the case:
 3. A legacy alias, such as `bg-brand-primary` or `text-content-body`, when the
    component must match a legacy SCSS rule.
 
-- Do not write a raw CSS custom property into a modern component, either as an
-  arbitrary utility such as `bg-[var(--body-bg-color)]` or as an inline
-  `style` value. `docs/modern-track-color-system.md` lists the few bridges that
-  keep one on purpose; extend that list in the same change if you add one.
-- Do not write a hex, `rgb()`, or `hsl()` literal for a themed color.
+- `docs/modern-track-color-system.md` lists the few bridges that keep a raw CSS
+  variable on purpose. If you add one, extend that list and the bridge block in
+  `frontend/eslint.config.mjs`, which skips only the raw-color selectors, in the
+  same change.
 - Add a semantic token instead of reaching for the same raw palette step a
   second time for the same role.
-
-`frontend/eslint.config.mjs` fails a modern file that puts a raw CSS variable
-or a color literal in a utility class or an inline `style` color. Test files
-and the sidebar bridge are the configured exceptions.
 
 `frontend/src/static/css/tokens.json` holds the canonical token list. Edit it,
 then run `uv run python scripts/generate_color_tokens.py` to regenerate the
@@ -323,8 +327,6 @@ token format, the palette, the token layers, and the deliberate exceptions. When
 
 - Do not add an SCSS file for a modern feature.
 - Write complete Tailwind class strings. Do not build class names at runtime.
-- Do not import `tailwind.css` into a legacy component.
-- Do not use `transition-all`.
 
 For a UI change, verify semantic controls, accessible names, keyboard
 operation, visible focus, image dimensions, alternative text, and
@@ -357,6 +359,5 @@ reduced-motion behavior. Check each affected viewport and theme.
 
 ## Verify the applicable standards
 
-Run the commands in `CONTRIBUTING.md` that cover every changed area. Use the
-`verify-change` repository skill to map a mixed diff to the relevant checks.
+Run the commands in `CONTRIBUTING.md` that cover every changed area.
 Record passed, failed, blocked, and unrun checks accurately in the pull request.

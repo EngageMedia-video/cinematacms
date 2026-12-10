@@ -11,13 +11,10 @@ venv/
 .env*
 !.env.example
 pyvenv.cfg
-.claude/*
-!.claude/skills
+.claude/
 .serena/
 CLAUDE.local.md
-.agents/*
-!.agents/skills/
-!.agents/skills/**
+.agents/
 
 Bento4-SDK-1-6-0-632.x86_64-unknown-linux/
 DB_DUMPS/

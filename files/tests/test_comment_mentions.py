@@ -13,7 +13,7 @@ from notifications.tests.helpers import run_on_commit
 
 User = get_user_model()
 
-PASSWORD = "securepassword123"  # noqa: S105
+PASSWORD = "securepassword123"
 
 
 def _create_user(username, **kwargs):
