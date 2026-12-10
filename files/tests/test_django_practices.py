@@ -17,7 +17,10 @@ CSRF_EXEMPT_VIEWS = {
     ("cms/urls.py", "error_tracking_diagnostic"): "staging-only diagnostic behind a source allowlist and a token",
     ("cms/urls.py", "observability_reference_lookup"): "operator lookup behind a source allowlist and a bearer token",
     ("users/views.py", "contact_user"): "predates this check; DRF session auth enforces CSRF anyway",
-    ("files/tinymce_handlers.py", "upload_image"): "predates this check; review whether the exemption is needed",
+    (
+        "files/tinymce_handlers.py",
+        "upload_image",
+    ): "TinyMCE images_upload_url posts without a CSRF token; staff with change_page only",
 }
 
 # Task calls inside transaction.atomic() that predate this check.
