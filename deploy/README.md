@@ -471,7 +471,10 @@ Do these once, while the server still runs its old release.
 
 ### Run the hop
 
-1. Start the upgrade. Over SSH, the upgrader also starts a fallback SSH server
+1. Open a root shell with `sudo -i` and keep it open until the reboot. The
+   `sudo` command can be missing for a while during the upgrade to 26.04.
+
+   Start the upgrade. Over SSH, the upgrader also starts a fallback SSH server
    on port 1022. A minimal image may not have the command. Install it with
    `sudo apt-get install ubuntu-release-upgrader-core`.
 
