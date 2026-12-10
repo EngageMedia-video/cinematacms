@@ -53,14 +53,20 @@ def is_atomic_block(node):
 
 
 def immediate_nodes(statements):
-    """Walk statements without entering a lambda or nested function, which runs later if at all."""
+    """Walk statements without entering a lambda or function body, which runs later if at all.
+
+    Defaults and decorators still run when the lambda or function is created.
+    """
     pending = list(statements)
     while pending:
         node = pending.pop()
         yield node
-        for child in ast.iter_child_nodes(node):
-            if not isinstance(child, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)):
-                pending.append(child)
+        if isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)):
+            pending.extend(node.args.defaults)
+            pending.extend(default for default in node.args.kw_defaults if default is not None)
+            pending.extend(getattr(node, "decorator_list", []))
+            continue
+        pending.extend(ast.iter_child_nodes(node))
 
 
 def python_modules(base):

@@ -111,6 +111,11 @@
 			"count": 1
 		}
 	},
+	"src/features/layout/Sidebar/navigation/NavigationMenuList.jsx": {
+		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
 	"src/features/layout/Sidebar/navigation/SidebarNavigationMenu.jsx": {
 		"no-restricted-syntax": {
 			"count": 12

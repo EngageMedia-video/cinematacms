@@ -184,7 +184,7 @@ const accessibilitySelectors = [
 			'A control with value needs onChange or readOnly; use defaultValue for an uncontrolled one. (controlled-input)',
 	},
 	{
-		selector: `JSXElement[openingElement.name.name='button']:not(:has(JSXText[value=/\\S/])):not(:has(> JSXExpressionContainer)):not(:has(JSXElement > JSXExpressionContainer)):not(:has(JSXFragment > JSXExpressionContainer)):not(:has(JSXAttribute[name.name=/^(aria-label|aria-labelledby|title|alt|label)$/])):not(:has(JSXSpreadAttribute))`,
+		selector: `JSXElement[openingElement.name.name='button']:not(:has(JSXText[value=/\\S/])):not(:has(> JSXExpressionContainer)):not(:has(JSXElement > JSXExpressionContainer)):not(:has(JSXFragment > JSXExpressionContainer)):not(:has(JSXAttribute[name.name=/^(aria-label|aria-labelledby|title|label)$/])):not(:has(JSXAttribute[name.name='alt'][value.value=/\\S/])):not(:has(JSXSpreadAttribute))`,
 		message: 'An icon-only button needs aria-label. (icon-button-label)',
 	},
 	{
@@ -219,6 +219,15 @@ const analyticsSelectors = [
 ];
 
 // tailwind.css carries a preflight reset that restyles the legacy SCSS around a legacy component.
+const featureSelectorsExceptRawColor = [
+	legacyContextAccess,
+	...transitionAllSelectors,
+	...fetchInEffectSelectors,
+	...reactBestPracticeSelectors,
+	...accessibilitySelectors,
+	...analyticsSelectors,
+];
+
 const legacyTailwindImport = {
 	selector: 'ImportDeclaration[source.value=/tailwind\\.css$/]',
 	message: 'A legacy component must not import tailwind.css. Build the component under features/ instead.',
@@ -290,27 +299,25 @@ export default [
 					],
 				},
 			],
-			'no-restricted-syntax': [
-				'error',
-				legacyContextAccess,
-				...rawColorSelectors,
-				...transitionAllSelectors,
-				...fetchInEffectSelectors,
-				...reactBestPracticeSelectors,
-				...accessibilitySelectors,
-				...analyticsSelectors,
-			],
+			'no-restricted-syntax': ['error', ...rawColorSelectors, ...featureSelectorsExceptRawColor],
 			'prefer-regex-literals': 'error',
 		},
 	},
 
 	// Test files assert on class strings instead of styling an interface.
-	// NavigationMenuList is the documented sidebar bridge into legacy SCSS
-	// variables; see docs/modern-track-color-system.md.
 	{
-		files: ['src/features/**/*.test.{js,jsx}', 'src/features/layout/Sidebar/navigation/NavigationMenuList.jsx'],
+		files: ['src/features/**/*.test.{js,jsx}'],
 		rules: {
 			'no-restricted-syntax': ['error', legacyContextAccess],
+		},
+	},
+
+	// Bridges into legacy SCSS variables skip only the raw-color selectors;
+	// see docs/modern-track-color-system.md.
+	{
+		files: ['src/features/layout/Sidebar/navigation/NavigationMenuList.jsx'],
+		rules: {
+			'no-restricted-syntax': ['error', ...featureSelectorsExceptRawColor],
 		},
 	},
 

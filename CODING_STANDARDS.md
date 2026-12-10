@@ -308,8 +308,9 @@ Choose the first layer that covers the case:
    component must match a legacy SCSS rule.
 
 - `docs/modern-track-color-system.md` lists the few bridges that keep a raw CSS
-  variable on purpose. If you add one, extend that list and the file exemption
-  for raw colors in `frontend/eslint.config.mjs` in the same change.
+  variable on purpose. If you add one, extend that list and the bridge block in
+  `frontend/eslint.config.mjs`, which skips only the raw-color selectors, in the
+  same change.
 - Add a semantic token instead of reaching for the same raw palette step a
   second time for the same role.
 
