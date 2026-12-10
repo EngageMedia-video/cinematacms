@@ -109,6 +109,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "cms.middleware.SessionRefreshMiddleware",
     "cms.observability_middleware.ObservabilityActorMiddleware",
     "cms.observability_middleware.ObservabilityMetricsMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
@@ -320,7 +321,7 @@ USE_TZ = True
 SITE_ID = env_int("SITE_ID", 1)
 
 # Security improvements
-SESSION_COOKIE_AGE = 28800  # 8 hours in seconds
+SESSION_COOKIE_AGE = 28800  # 8 hours without a request ends a session
 CSRF_COOKIE_AGE = None  # Make CSRF token session-based
 SESSION_COOKIE_DOMAIN = env_optional_str("SESSION_COOKIE_DOMAIN")
 SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME", "sessionid")

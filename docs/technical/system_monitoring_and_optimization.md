@@ -107,7 +107,7 @@ This document outlines recommended procedures, tools, and practices to monitor a
 
 Configured in `settings.py`:
 - Celery soft time limit: 2 hours
-- Session cookie age: 8 hours
+- Session cookie age: 8 hours since the last request
 - CSRF token session-based
 - HSTS enabled for security
 - Static file serving optimized

@@ -169,3 +169,22 @@ class MaintenanceTimingMiddleware(MiddlewareMixin):
         if os.path.exists(lock_file):
             with contextlib.suppress(OSError):
                 os.remove(lock_file)
+
+
+class SessionRefreshMiddleware:
+    """Restart a signed-in session's age, so it ends that long after the user's last request, not after login.
+
+    It saves the session at most once every eighth of its age, so concurrent requests rarely overwrite each other's session writes.
+    """
+
+    REFRESHED_AT = "_session_refreshed_at"
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.user.is_authenticated:
+            now = time.time()
+            if now - request.session.get(self.REFRESHED_AT, 0) >= request.session.get_expiry_age() / 8:
+                request.session[self.REFRESHED_AT] = now
+        return self.get_response(request)
