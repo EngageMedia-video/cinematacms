@@ -403,10 +403,11 @@ One run of this section is one backup generation: the database dumps, the file
 archive and the media copy, all taken while the application units are stopped.
 Sync the media only after the database dumps, the row counts and the file archive
 of the same run are on the other machine and passed `COPY OK`. A generation is
-complete when its media sync has succeeded too, and a rollback restores the
-newest complete generation. The media copy is a single directory that each sync
-updates, even a sync that fails part way. Each sync moves the files that it replaces into a directory named for
-its generation, so you can still
+complete when its media sync has succeeded too and the list of its media files
+is on the other machine. A rollback restores the newest complete generation.
+The media copy is a single directory that each sync updates, even a sync that
+fails part way. Each sync moves the files that it replaces into a directory named
+for its generation, so you can still
 [rebuild the media of an older generation](#copy-the-media-files). Keep the
 dumps, the file archive and the replaced media of each generation.
 
@@ -655,35 +656,60 @@ rsync -a --numeric-ids /home/cinemata/cinematacms/media_files/ <user>@<backup-ho
 
 For each backup generation, run this in the shell where `BACKUP` is set. It moves
 each file that it replaces on the other machine into
-`cinemata-media-replaced/<generation>/`:
+`cinemata-media-replaced/<generation>/`. Then it writes the list of the media
+files of this generation, and copies it into the generation's backup directory on
+the other machine. The last line must be `MEDIA SYNC OK`:
 
 ```bash
-: "${BACKUP:?}" && rsync -a --numeric-ids --backup --backup-dir="../cinemata-media-replaced/${BACKUP##*/}" \
-  /home/cinemata/cinematacms/media_files/ <user>@<backup-host>:cinemata-media/
-echo "rsync exit status: $?"
+(
+set -euo pipefail
+: "${BACKUP:?}"
+generation=${BACKUP##*/}
+media=/home/cinemata/cinematacms/media_files
+rsync -a --numeric-ids --backup --backup-dir="../cinemata-media-replaced/$generation" \
+  "$media/" <user>@<backup-host>:cinemata-media/ || { echo "STOP: the media sync failed"; exit 1; }
+find "$media/" ! -type d -printf '%P\0' > "$BACKUP/media-files.list"
+rsync "$BACKUP/media-files.list" "<user>@<backup-host>:cinematacms-upgrade/$generation/media-files.list" \
+  || { echo "STOP: the list of media files was not copied"; exit 1; }
+echo "MEDIA SYNC OK"
+)
 ```
 
-The exit status must be `0`. The command adds and updates files and deletes
-none. Do not add `--delete`. If you use another media sync, run it here, make
-sure that it deletes nothing and keeps the files that it replaces, and confirm
-that it finished without errors.
+The command adds and updates files and deletes none. Do not add `--delete`. If
+you use another media sync, run it in place of the first `rsync`, and make sure
+that it deletes nothing and keeps the files that it replaces.
 
 To rebuild the media of an older generation, run this on the other machine. It
 copies the media into the new directory `media-restore`, and then puts back the
-files that later generations replaced, the newest first. The generation is the
-name of its backup directory. The last line must be `MEDIA OK`:
+files that later generations replaced, the newest first. Then it removes from
+`media-restore` each file that is not in the generation's list, such as a later
+upload. The generation is the name of its backup directory. The last line must be
+`MEDIA OK`:
 
 ```bash
 (
 set -euo pipefail
 generation=<generation>
 [ -d "cinematacms-upgrade/$generation" ] || { echo "STOP: no backup generation $generation"; exit 1; }
+list=cinematacms-upgrade/$generation/media-files.list
+[ -s "$list" ] || { echo "STOP: no list of media files for $generation"; exit 1; }
 mkdir media-restore
 rsync -a cinemata-media/ media-restore/
 for later in $(ls -r cinemata-media-replaced); do
   [[ $later > $generation ]] || continue
   rsync -a "cinemata-media-replaced/$later/" media-restore/
 done
+work=$(mktemp -d)
+LC_ALL=C sort -z "$list" > "$work/wanted"
+find media-restore/ ! -type d -printf '%P\0' | LC_ALL=C sort -z > "$work/found"
+LC_ALL=C comm -z -13 "$work/found" "$work/wanted" > "$work/missing"
+if [ -s "$work/missing" ]; then
+  echo "STOP: media-restore lacks these files of $generation:"
+  tr '\0' '\n' < "$work/missing"
+  exit 1
+fi
+LC_ALL=C comm -z -23 "$work/found" "$work/wanted" | (cd media-restore && xargs -0 -r rm -f --)
+rm -rf "$work"
 echo "MEDIA OK"
 )
 ```

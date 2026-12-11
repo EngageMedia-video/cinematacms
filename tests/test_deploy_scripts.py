@@ -1483,6 +1483,102 @@ done
 """
 
 
+def has_gnu_find_and_rsync():
+    find = shutil.which("find")
+    if not find or not shutil.which("rsync"):
+        return False
+    return "GNU" in subprocess.run([find, "--version"], capture_output=True, text=True).stdout
+
+
+@unittest.skipUnless(has_gnu_find_and_rsync(), "the README's commands target the GNU tools of Ubuntu")
+class MediaRollbackRunbookTests(unittest.TestCase):
+    """Run the media sync and media restore blocks of deploy/README.md, with local directories as the two machines."""
+
+    FIRST = "20260101-0100"
+    SECOND = "20260102-0100"
+
+    def setUp(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.media = directory / "server" / "media_files"
+        self.backups = directory / "server" / "backups"
+        self.other_machine = directory / "other-machine"
+        self.media.mkdir(parents=True)
+        self.other_machine.mkdir()
+        section = DEPLOY_README.read_text().split("#### Copy the media files\n")[1].split("\n#### ")[0]
+        blocks = re.findall(r"^```bash\n(.*?)^```$", section, re.M | re.S)
+        self.sync_block = next(block for block in blocks if "--backup-dir" in block)
+        self.restore_block = next(block for block in blocks if "media-restore" in block)
+
+    def write(self, name, content):
+        path = self.media / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def back_up_media(self, generation):
+        # "Copy everything off the server" creates the generation's directory on the other machine.
+        (self.backups / generation).mkdir(parents=True)
+        (self.other_machine / "cinematacms-upgrade" / generation).mkdir(parents=True)
+        script = self.sync_block.replace("/home/cinemata/cinematacms/media_files", str(self.media))
+        script = script.replace("<user>@<backup-host>:", f"{self.other_machine}/")
+        result = subprocess.run(
+            ["bash", "-c", script],
+            env={**os.environ, "BACKUP": str(self.backups / generation)},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "MEDIA SYNC OK")
+
+    def restore_media(self, generation):
+        script = self.restore_block.replace("<generation>", generation)
+        return subprocess.run(["bash", "-c", script], cwd=self.other_machine, capture_output=True, text=True)
+
+    def restored_files(self):
+        root = self.other_machine / "media-restore"
+        return {str(path.relative_to(root)): path.read_text() for path in root.rglob("*") if path.is_file()}
+
+    def test_a_restore_holds_the_files_of_its_generation_and_no_later_upload(self):
+        self.write("original/film.mp4", "first cut")
+        self.write("original/name with spaces\nand a newline.vtt", "subtitles")
+        self.back_up_media(self.FIRST)
+        self.write("original/film.mp4", "the second, longer cut")
+        self.write("original/later upload.mp4", "added after the first generation")
+        self.write("hls/new/segment.ts", "added after the first generation")
+        self.back_up_media(self.SECOND)
+
+        result = self.restore_media(self.FIRST)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "MEDIA OK")
+        self.assertEqual(
+            self.restored_files(),
+            {"original/film.mp4": "first cut", "original/name with spaces\nand a newline.vtt": "subtitles"},
+        )
+
+    def test_a_restore_without_the_list_of_media_files_stops(self):
+        self.write("original/film.mp4", "first cut")
+        self.back_up_media(self.FIRST)
+        (self.other_machine / "cinematacms-upgrade" / self.FIRST / "media-files.list").unlink()
+
+        result = self.restore_media(self.FIRST)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"STOP: no list of media files for {self.FIRST}", result.stdout)
+        self.assertNotIn("MEDIA OK", result.stdout)
+        self.assertFalse((self.other_machine / "media-restore").exists())
+
+    def test_a_restore_that_lacks_a_listed_file_stops(self):
+        self.write("original/film.mp4", "first cut")
+        self.back_up_media(self.FIRST)
+        (self.other_machine / "cinemata-media" / "original" / "film.mp4").unlink()
+
+        result = self.restore_media(self.FIRST)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("original/film.mp4", result.stdout)
+        self.assertNotIn("MEDIA OK", result.stdout)
+
+
 class BrokerSwitchRunbookTests(unittest.TestCase):
     """Tie "Switch an existing server to a broker database of its own" in deploy/README.md to the worker units."""
 
