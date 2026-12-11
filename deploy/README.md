@@ -471,13 +471,13 @@ tasks that are left are lost in a rebuild. After such a rebuild,
 A server can run more than one PostgreSQL cluster. The commands that back up,
 check and reindex the database need the port of the application's cluster in
 `PGPORT`. Run this in each new shell before them. It reads `DATABASE_PORT` from
-`/etc/cinematacms/app.env`. Without that setting, it takes the port of the only
-online cluster:
+`/etc/cinematacms/app.env`. Without that setting, the application uses 5432,
+so the command does too:
 
 ```bash
 unset PGPORT
 port=$(sudo sed -n 's/^DATABASE_PORT=//p' /etc/cinematacms/app.env | tail -n 1 | tr -d "\"'")
-[ -n "$port" ] || port=$(pg_lsclusters --no-header | awk '$4 ~ /^online/ { n++; p = $3 } END { if (n == 1) print p }')
+[ -n "$port" ] || port=5432
 cluster=$(pg_lsclusters --no-header | awk -v port="$port" '$3 == port && $4 ~ /^online/ { print $1 "/" $2 }')
 if [ -n "$cluster" ]; then
   export PGPORT="$port"
@@ -1116,17 +1116,20 @@ dumps.
    the units still stopped and Redis running, list those encodes:
 
    ```bash
-   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
-   cd /home/cinemata/cinematacms
-   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py fail_lost_encodings --web-beat-and-workers-stopped'
+   sudo systemd-run --quiet --collect --pipe --wait -p User=www-data -p Group=www-data \
+     -p WorkingDirectory=/home/cinemata/cinematacms -p EnvironmentFile=/etc/cinematacms/app.env \
+     /home/cinemata/venv/bin/python manage.py fail_lost_encodings --web-beat-and-workers-stopped
    ```
+
+   systemd loads `app.env` here as it does for the services, so a broker URL
+   with `&` reads the same as in the services. A shell `source` would split it.
 
    Then mark them failed:
 
    ```bash
-   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
-   cd /home/cinemata/cinematacms
-   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py fail_lost_encodings --web-beat-and-workers-stopped --apply'
+   sudo systemd-run --quiet --collect --pipe --wait -p User=www-data -p Group=www-data \
+     -p WorkingDirectory=/home/cinemata/cinematacms -p EnvironmentFile=/etc/cinematacms/app.env \
+     /home/cinemata/venv/bin/python manage.py fail_lost_encodings --web-beat-and-workers-stopped --apply
    ```
 
    If the command refuses, do not start the web application. Fix the cause as
