@@ -525,8 +525,12 @@ copy `/var/lib/redis/dump.rdb` back to the restored server.
 
 The deployment files split nginx ownership as follows:
 
-- `deploy/nginx.conf` owns the complete nginx template, the `5800M` request-body
-  limit, and the default `compression` access log.
+- `deploy/nginx.conf` owns the complete nginx template and the default
+  `compression` access log. A fresh install keeps the distribution's
+  `/etc/nginx/nginx.conf`, so this file is not installed there.
+- `deploy/nginx/cinematacms-proxy.conf` owns the `5800M` request-body limit and
+  the headers for every location that passes to gunicorn. The release updater
+  installs it on new and existing servers.
 - `deploy/nginx/cinematacms-http.conf` owns settings that the release updater
   installs into `/etc/nginx/conf.d/` on both new and existing servers. It defines
   the public-site log format and waits up to 300 seconds between reads from a

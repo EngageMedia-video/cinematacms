@@ -372,8 +372,12 @@ class NginxConfigTests(unittest.TestCase):
             )
         ]
         directives = re.findall(r"\bclient_max_body_size\s+\S+;", "\n".join(configs))
+        proxy = (PROJECT_ROOT / "deploy/nginx/cinematacms-proxy.conf").read_text()
 
-        self.assertEqual(directives, ["client_max_body_size 5800M;"])
+        # The distribution's nginx.conf stays on a fresh server, so the limit
+        # must live in a snippet every release installs.
+        self.assertEqual(directives, [])
+        self.assertEqual(re.findall(r"\bclient_max_body_size\s+\S+;", proxy), ["client_max_body_size 5800M;"])
 
 
 class GunicornConfigTests(unittest.TestCase):
