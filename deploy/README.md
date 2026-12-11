@@ -443,11 +443,12 @@ systemctl stop celery_beat mediacms
 Run these commands until each of the four workers, `long@`, `short@`, `whisper@`
 and `email@` followed by the host name, answers `- empty -` to each `inspect`,
 and each line of `count_tasks` ends in `holds 0 tasks`. A worker that does not
-answer is missing from the output, so wait until all four appear. An encode can
-take up to two hours.
+answer is missing from the output, so wait until all four appear. The loop asks
+in the order that a task moves, so a task that moves between two questions shows
+in a later answer. An encode can take up to two hours.
 
 ```bash
-for state in active reserved scheduled; do
+for state in scheduled reserved active; do
   as_app celery -A cms inspect "$state" --timeout 10
 done
 count_tasks
@@ -557,21 +558,27 @@ The archive holds `/etc`, which includes the systemd units in
 sources and keyrings. It also holds `/opt`, every user's crontab, the apt
 keyrings outside `/etc`, and the CinemataCMS checkout without the media files.
 
+The block checks the archive by listing the file names. Do not extract or print
+the files. The last line must be `ARCHIVE OK`. The copy step refuses a backup
+without it:
+
 ```bash
+(
+set -euo pipefail
+rm -f "$BACKUP/files.ok"
 paths=()
 for path in etc opt var/spool/cron/crontabs usr/share/keyrings usr/share/postgresql-common/pgdg home/cinemata/cinematacms; do
-  [ -e "/$path" ] && paths+=("$path")
+  if [ -e "/$path" ]; then paths+=("$path"); fi
 done
 tar --numeric-owner --exclude=home/cinemata/cinematacms/media_files --exclude=node_modules \
   -czf "$BACKUP/files.tar.gz" -C / "${paths[@]}"
 dpkg --get-selections > "$BACKUP/packages.txt"
-```
-
-Check the archive by listing the file names. Do not extract or print the files.
-
-```bash
-tar -tzf "$BACKUP/files.tar.gz" > "$BACKUP/files.list" && wc -l < "$BACKUP/files.list"
+tar -tzf "$BACKUP/files.tar.gz" > "$BACKUP/files.list"
+wc -l < "$BACKUP/files.list"
 grep -E '^etc/(cinematacms|apt/sources\.list\.d|apt/keyrings|systemd/system)/[^/]+$|^var/spool/cron/' "$BACKUP/files.list"
+touch "$BACKUP/files.ok"
+echo "ARCHIVE OK"
+)
 ```
 
 #### Archive Docker projects
@@ -592,7 +599,9 @@ docker ps -aq | xargs -r docker inspect -f '{{range .Mounts}}{{if eq .Type "bind
 ```
 
 Add each listed directory that is outside the archived paths to your backup. Then
-stop the containers, archive every volume, and start the same containers again:
+stop the containers, archive every volume, and start the same containers again.
+A volume that fails to archive is recorded in `FAILED`. The copy step refuses
+the backup until you fix the cause, delete `FAILED` and archive the volumes again:
 
 ```bash
 docker ps -q > "$BACKUP/running-containers.txt"
@@ -600,7 +609,8 @@ xargs -r docker stop < "$BACKUP/running-containers.txt"
 docker volume ls -q > "$BACKUP/volumes.txt"
 while read -r volume; do
   tar --numeric-owner -czf "$BACKUP/volume-$volume.tar.gz" \
-    -C "$(docker volume inspect -f '{{.Mountpoint}}' "$volume")" . || echo "FAILED: $volume"
+    -C "$(docker volume inspect -f '{{.Mountpoint}}' "$volume")" . \
+    || { echo "FAILED: $volume"; echo "$volume" >> "$BACKUP/FAILED"; }
 done < "$BACKUP/volumes.txt"
 xargs -r docker start < "$BACKUP/running-containers.txt"
 ```
@@ -615,7 +625,10 @@ there. Every line of the check must end in `OK`, and the last line must be
 (
 set -euo pipefail
 grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
-(cd "$BACKUP" && sha256sum -- * > SHA256SUMS)
+[ -e "$BACKUP/files.ok" ] || { echo "STOP: the file archive did not finish"; exit 1; }
+[ ! -e "$BACKUP/FAILED" ] || { echo "STOP: these volumes failed to archive:"; cat "$BACKUP/FAILED"; exit 1; }
+(cd "$BACKUP" && find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name SHA256SUMS.new -printf '%P\0' \
+  | sort -z | xargs -0 sha256sum -- > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS)
 name=$(basename "$BACKUP")
 tar -C /var/backups/cinematacms-upgrade -cf - "$name" \
   | ssh <user>@<backup-host> 'umask 077 && mkdir -p cinematacms-upgrade && tar -C cinematacms-upgrade -xpf -'
@@ -710,15 +723,20 @@ echo "test cluster: ${CLUSTER:-none}"
 refuse to run without it.
 
 Restore the roles and every database. The roles file reports
-`role "postgres" already exists`, which is expected. The last line must be
-`RESTORE OK`:
+`role "postgres" already exists`, which is expected. Any other error in the roles
+file stops the block. The last line must be `RESTORE OK`:
 
 ```bash
 (
 set -euo pipefail
 : "${CLUSTER:?create the test cluster first}"
 grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
-sudo -u postgres psql --cluster "$VERSION/$CLUSTER" -q -f - < "$BACKUP/globals.sql"
+errors=$(mktemp)
+sudo -u postgres psql --cluster "$VERSION/$CLUSTER" -q -f - < "$BACKUP/globals.sql" 2> "$errors"
+if grep -v 'role "postgres" already exists' "$errors" | grep -q .; then
+  echo "STOP: the roles did not restore:"; cat "$errors"; rm -f "$errors"; exit 1
+fi
+rm -f "$errors"
 while read -r db; do
   create=--create
   if [ "$db" = postgres ]; then create=; fi
@@ -946,7 +964,18 @@ Do these once, while the server still runs its old release.
    sudo -u postgres psql -p "${PGPORT:?}" -Atc "SELECT datname FROM pg_database WHERE datcollversion <> pg_database_collation_actual_version(oid)"
    ```
 
-4. Only after step 3 printed `REINDEX OK`, apply the release configuration. It
+4. Rebuild whisper.cpp with the new compiler and libraries, before step 5
+   starts the transcription worker:
+
+   ```bash
+   cd /home/cinemata/whisper.cpp
+   sudo rm -rf build
+   sudo make
+   sudo chown -R www-data:www-data /home/cinemata/whisper.cpp
+   cd /home/cinemata/cinematacms
+   ```
+
+5. Only after step 3 printed `REINDEX OK`, apply the release configuration. It
    validates nginx with `nginx -t`, and enables and restarts the application
    units:
 
@@ -961,22 +990,12 @@ Do these once, while the server still runs its old release.
    sudo systemctl enable --now postgres-exporter
    ```
 
-5. Check that no unit failed. After a hop, `celery-exporter` from the
+6. Check that no unit failed. After a hop, `celery-exporter` from the
    observability stack stays failed until step 7 rebuilds it:
 
    ```bash
    systemctl --failed
    systemctl status nginx redis-server postgresql mediacms celery_long celery_short celery_whisper celery_email celery_beat
-   ```
-
-6. Rebuild whisper.cpp with the new compiler and libraries:
-
-   ```bash
-   cd /home/cinemata/whisper.cpp
-   sudo rm -rf build
-   sudo make
-   sudo chown -R www-data:www-data /home/cinemata/whisper.cpp
-   cd /home/cinemata/cinematacms
    ```
 
 7. If the full observability stack is installed, run its installer again with
@@ -1479,7 +1498,7 @@ pgrep -af 'manage\.py'
    up to two hours.
 
    ```bash
-   for state in active reserved scheduled; do
+   for state in scheduled reserved active; do
      as_app celery -A cms inspect "$state" --timeout 10
    done
    count_tasks
