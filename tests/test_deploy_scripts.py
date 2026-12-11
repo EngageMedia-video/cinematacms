@@ -2705,6 +2705,27 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertEqual(len(targets), 2)
         self.assertEqual({upstreams[target] for target in targets}, {gunicorn_bind()})
 
+    def test_apply_drops_hand_set_body_limits_only_from_locations_that_pass_to_the_app(self):
+        site_path = self.apply_new_site()
+        released_site = site_path.read_text()
+        static = "    location /static/ {\n"
+        self.assertEqual(released_site.count("    location / {\n"), 2)
+        self.assertEqual(released_site.count(static), 2)
+        edited_site = (
+            released_site.replace("    location / {\n", "    location / {\n        client_max_body_size 100M;\n")
+            .replace(static, static + "        client_max_body_size 1M;\n")
+            .replace("    server_name ", "    client_max_body_size 50M;\n    server_name ")
+        )
+        site_path.write_text(edited_site)
+
+        result = self.run_updater("--no-restart")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            site_path.read_text(),
+            edited_site.replace("    location / {\n        client_max_body_size 100M;\n", "    location / {\n"),
+        )
+
     def test_apply_stops_at_a_uwsgi_pass_to_another_server_before_it_reloads_anything(self):
         site_path = self.apply_new_site()
         foreign_site = site_path.read_text().replace(

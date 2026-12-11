@@ -311,6 +311,48 @@ if ! grep -q 'cinematacms-rate-limits\.conf' "$NGINX_SITE"; then
     include_before_root_locations "/etc/nginx/snippets/cinematacms-rate-limits.conf"
 fi
 
+# cinematacms-proxy.conf sets the request body limit for every location that
+# passes to the application server. A limit set by hand inside such a location
+# would duplicate it and fail nginx -t, so it goes. Limits elsewhere stay.
+rendered_site="$(mktemp)"
+awk '
+    function flush(i) {
+        for (i = 1; i <= held; i++) {
+            if (!(passes && held_line[i] ~ /^[[:space:]]*client_max_body_size[[:space:]][^;]*;[[:space:]]*$/)) {
+                print held_line[i]
+            }
+        }
+        held = 0
+        passes = 0
+    }
+    !depth && /^[[:space:]]*location[[:space:]][^{]*\{[[:space:]]*$/ {
+        depth = 0
+        in_location = 1
+    }
+    in_location {
+        held_line[++held] = $0
+        copy = $0
+        depth += gsub(/\{/, "", copy)
+        copy = $0
+        depth -= gsub(/\}/, "", copy)
+        if ($0 ~ /^[[:space:]]*(uwsgi_pass[[:space:]]+127\.0\.0\.1:9000|proxy_pass[[:space:]]+http:\/\/cinematacms_app);[[:space:]]*$/) {
+            passes = 1
+        }
+        if (depth <= 0) {
+            flush()
+            depth = 0
+            in_location = 0
+        }
+        next
+    }
+    { print }
+    END { passes = 0; flush() }
+' "$NGINX_SITE" > "$rendered_site"
+if ! cmp -s "$NGINX_SITE" "$rendered_site"; then
+    install_managed_file "$rendered_site" "$NGINX_SITE"
+fi
+rm -f "$rendered_site"
+
 # Each location that passes to the application server ends in the same five
 # lines. The policy lines held before a pass are replaced by them, and the
 # comments and blank lines held among them are printed above them. The policy
