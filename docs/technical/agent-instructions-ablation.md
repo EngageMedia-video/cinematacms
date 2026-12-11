@@ -127,6 +127,9 @@ order). The largest order flip for any run was 1 point.
   so Skills and Process are deleted: `.agents/skills/` (28 skills, about
   270 KB), `.claude/skills`, `docs/technical/agentic-workflow.md` and
   `docs/agents/`.
+  - The skills were restored afterwards. This ablation ran two tasks on one
+    contributor's setup, so it cannot show whether other contributors use a
+    skill. Removing a skill is the team's decision.
 - **B against C (Domain, current `AGENTS.md`).** T1: +1.00. T2: −0.12. B never
   beats C by 2, so C's `AGENTS.md` becomes the root. `AGENTS.md` no longer
   routes to `CODING_STANDARDS.md`, `CONTRIBUTING.md`, `FRONTEND_WORKFLOW.md`,
