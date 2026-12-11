@@ -401,11 +401,14 @@ restore test. Then take the backup again before each hop.
 
 One run of this section is one backup generation: the database dumps, the file
 archive and the media copy, all taken while the application units are stopped.
-The newest complete generation replaces every older one, and a rollback restores
-the newest. The media copy is a single directory that each run adds to, so it
-matches the newest database dump only. Do not restore an older database dump
-against it. Keep the dumps and the file archive of each generation, because they
-are small.
+Sync the media only after the database dumps, the row counts and the file archive
+of the same run are on the other machine and passed `COPY OK`. A generation is
+complete when its media sync has succeeded too, and a rollback restores the
+newest complete generation. The media copy is a single directory that each sync
+updates, even a sync that fails part way. Each sync moves the files that it replaces into a directory named for
+its generation, so you can still
+[rebuild the media of an older generation](#copy-the-media-files). Keep the
+dumps, the file archive and the replaced media of each generation.
 
 The backup holds passwords and private keys. Run every command on the server in
 one root shell with `umask 077`, so that only root can read the files. Do not
@@ -463,12 +466,37 @@ Wait for that. If you cannot, or the queues cannot drain for another reason, the
 tasks that are left are lost in a rebuild. After such a rebuild,
 [mark the lost encodes failed](#mark-lost-encodes-failed-after-a-broker-purge).
 
+#### Find the application's database cluster
+
+A server can run more than one PostgreSQL cluster. The commands that back up,
+check and reindex the database need the port of the application's cluster in
+`PGPORT`. Run this in each new shell before them. It reads `DATABASE_PORT` from
+`/etc/cinematacms/app.env`. Without that setting, it takes the port of the only
+online cluster:
+
+```bash
+unset PGPORT
+port=$(sudo sed -n 's/^DATABASE_PORT=//p' /etc/cinematacms/app.env | tail -n 1 | tr -d "\"'")
+[ -n "$port" ] || port=$(pg_lsclusters --no-header | awk '$4 ~ /^online/ { n++; p = $3 } END { if (n == 1) print p }')
+cluster=$(pg_lsclusters --no-header | awk -v port="$port" '$3 == port && $4 ~ /^online/ { print $1 "/" $2 }')
+if [ -n "$cluster" ]; then
+  export PGPORT="$port"
+  echo "application cluster: $cluster on port $PGPORT"
+else
+  echo "STOP: no online cluster on the application's port '$port'"
+  pg_lsclusters
+fi
+```
+
+Go on only when it prints the `application cluster` line. `sudo` does not pass
+`PGPORT` on, so each command names the port with `-p`.
+
 #### Dump the databases
 
 Check that `/var/backups` has room for the dumps and the file archive. `APP_DB`
 is the application's database: `DATABASE_NAME` in `/etc/cinematacms/app.env`.
-The commands use the cluster on the default port. `pg_lsclusters` shows whether
-the server has another one.
+The commands back up the
+[application's cluster](#find-the-applications-database-cluster) only.
 
 ```bash
 APP_DB=mediacms
@@ -484,12 +512,13 @@ you see that line.
 ```bash
 (
 set -euo pipefail
-sudo -u postgres pg_dumpall --globals-only > "$BACKUP/globals.sql"
-sudo -u postgres psql -Atc "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate" > "$BACKUP/databases.txt"
+: "${PGPORT:?find the application cluster first}"
+sudo -u postgres pg_dumpall -p "$PGPORT" --globals-only > "$BACKUP/globals.sql"
+sudo -u postgres psql -p "$PGPORT" -Atc "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate" > "$BACKUP/databases.txt"
 cat "$BACKUP/databases.txt"
 grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
 while read -r db; do
-  sudo -u postgres pg_dump -Fc "$db" < /dev/null > "$BACKUP/$db.dump"
+  sudo -u postgres pg_dump -p "$PGPORT" -Fc "$db" < /dev/null > "$BACKUP/$db.dump"
 done < "$BACKUP/databases.txt"
 echo "DUMPS OK"
 )
@@ -502,6 +531,7 @@ gets a count file that is not empty.
 ```bash
 (
 set -euo pipefail
+: "${PGPORT:?find the application cluster first}"
 cat > "$BACKUP/count-rows.sql" <<'SQL'
 SELECT 'tables', count(*) FROM pg_tables
 WHERE schemaname NOT IN ('pg_catalog', 'information_schema');
@@ -512,36 +542,12 @@ WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
 SQL
 grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
 while read -r db; do
-  sudo -u postgres psql -At -v ON_ERROR_STOP=1 -d "$db" < "$BACKUP/count-rows.sql" \
+  sudo -u postgres psql -p "$PGPORT" -At -v ON_ERROR_STOP=1 -d "$db" < "$BACKUP/count-rows.sql" \
     | LC_ALL=C sort > "$BACKUP/$db.counts"
   [ -s "$BACKUP/$db.counts" ] || { echo "STOP: no counts for $db"; exit 1; }
 done < "$BACKUP/databases.txt"
 echo "COUNTS OK"
 )
-```
-
-#### Copy the media files
-
-The media files are not in the dumps or the file archive. Copy them to another
-machine now, while the units are stopped, so that they match the dumps. The first
-copy can take a long time, so run the same command once while the site is live.
-The run here then copies only the changes.
-
-```bash
-rsync -a --numeric-ids /home/cinemata/cinematacms/media_files/ <user>@<backup-host>:cinemata-media/
-echo "rsync exit status: $?"
-```
-
-The exit status must be `0`. The command adds and updates files and deletes
-none. Do not add `--delete`. If you use another media sync, run it here, make
-sure that it deletes nothing on the other machine, and confirm that it finished
-without errors.
-
-Before a hop, leave the units stopped. Otherwise start them and the other
-services again:
-
-```bash
-systemctl start mediacms celery_long celery_short celery_whisper celery_email celery_beat
 ```
 
 #### Archive the configuration and programs
@@ -616,6 +622,64 @@ tar -C /var/backups/cinematacms-upgrade -cf - "$name" \
 ssh <user>@<backup-host> "cd cinematacms-upgrade/$name && sha256sum -c SHA256SUMS"
 echo "COPY OK"
 )
+```
+
+#### Copy the media files
+
+The media files are not in the dumps or the file archive. Copy them to the other
+machine after `COPY OK`, while the units are still stopped, so that they match
+the dumps.
+
+The first copy can take a long time. Before your first backup generation, while
+the other machine has no `cinemata-media` directory yet, you can run this once
+with the site live, so that the run with the units stopped copies only the
+changes. Do not run it later, because it changes the media copy with no dump to
+match:
+
+```bash
+rsync -a --numeric-ids /home/cinemata/cinematacms/media_files/ <user>@<backup-host>:cinemata-media/
+```
+
+For each backup generation, run this in the shell where `BACKUP` is set. It moves
+each file that it replaces on the other machine into
+`cinemata-media-replaced/<generation>/`:
+
+```bash
+: "${BACKUP:?}" && rsync -a --numeric-ids --backup --backup-dir="../cinemata-media-replaced/${BACKUP##*/}" \
+  /home/cinemata/cinematacms/media_files/ <user>@<backup-host>:cinemata-media/
+echo "rsync exit status: $?"
+```
+
+The exit status must be `0`. The command adds and updates files and deletes
+none. Do not add `--delete`. If you use another media sync, run it here, make
+sure that it deletes nothing and keeps the files that it replaces, and confirm
+that it finished without errors.
+
+To rebuild the media of an older generation, run this on the other machine. It
+copies the media into the new directory `media-restore`, and then puts back the
+files that later generations replaced, the newest first. The generation is the
+name of its backup directory. The last line must be `MEDIA OK`:
+
+```bash
+(
+set -euo pipefail
+generation=<generation>
+[ -d "cinematacms-upgrade/$generation" ] || { echo "STOP: no backup generation $generation"; exit 1; }
+mkdir media-restore
+rsync -a cinemata-media/ media-restore/
+for later in $(ls -r cinemata-media-replaced); do
+  [[ $later > $generation ]] || continue
+  rsync -a "cinemata-media-replaced/$later/" media-restore/
+done
+echo "MEDIA OK"
+)
+```
+
+Before a hop, leave the units stopped. Otherwise start them and the other
+services again:
+
+```bash
+systemctl start mediacms celery_long celery_short celery_whisper celery_email celery_beat
 ```
 
 #### Test the restore
@@ -718,15 +782,9 @@ Do these once, while the server still runs its old release.
    may first need the steps in
    [Move an existing server to pnpm](#move-an-existing-server-to-pnpm).
 3. Check which PostgreSQL version CinemataCMS uses:
-
-   ```bash
-   pg_lsclusters
-   ```
-
-   The application's cluster is the `online` one on its database port, 5432
-   unless `DATABASE_PORT` in `/etc/cinematacms/app.env` names another. If its
-   `Ver` column says `18`, skip the rest of this step. The upgrade script stops
-   with an error on such a server. Otherwise,
+   [find the application's database cluster](#find-the-applications-database-cluster).
+   If the cluster that it prints starts with `18/`, skip the rest of this step.
+   The upgrade script stops with an error on such a server. Otherwise,
    [upgrade PostgreSQL to 18](#upgrade-postgresql-to-18). Do this after the
    deploy, because an older checkout has no upgrade script.
 
@@ -748,9 +806,9 @@ Do these once, while the server still runs its old release.
    ```
 
 2. [Back up what a rebuild needs](#back-up-what-a-rebuild-needs) again, from
-   [Dump the databases](#dump-the-databases) to
-   [Copy everything off the server](#copy-everything-off-the-server), and leave
-   the units stopped. The restore test does not need to run again.
+   [Find the application's database cluster](#find-the-applications-database-cluster)
+   to [Copy the media files](#copy-the-media-files), and leave the units
+   stopped. The restore test does not need to run again.
 
    Then copy the whole server. Take a snapshot of the disk from the hosting
    provider. A server with no provider snapshot, such as a bare-metal server,
@@ -859,15 +917,20 @@ Do these once, while the server still runs its old release.
    library, so PostgreSQL reports a collation version mismatch, and an index on
    a text column can return wrong results until it is rebuilt. The application
    units are still disabled and stopped. Keep them that way until this step
-   succeeds:
+   succeeds.
+
+   First [find the application's database cluster](#find-the-applications-database-cluster)
+   again. If it stops because that cluster is `down`, start it with
+   `sudo systemctl start postgresql@18-<cluster name>` and run it again. Then
+   rebuild:
 
    ```bash
    (
    set -euo pipefail
-   sudo systemctl start postgresql@18-main
-   sudo -u postgres reindexdb --all
-   sudo -u postgres psql -v ON_ERROR_STOP=1 -Atc "SELECT format('ALTER DATABASE %I REFRESH COLLATION VERSION;', datname) FROM pg_database WHERE datallowconn" \
-     | sudo -u postgres psql -v ON_ERROR_STOP=1
+   : "${PGPORT:?find the application cluster first}"
+   sudo -u postgres reindexdb -p "$PGPORT" --all
+   sudo -u postgres psql -p "$PGPORT" -v ON_ERROR_STOP=1 -Atc "SELECT format('ALTER DATABASE %I REFRESH COLLATION VERSION;', datname) FROM pg_database WHERE datallowconn" \
+     | sudo -u postgres psql -p "$PGPORT" -v ON_ERROR_STOP=1
    echo "REINDEX OK"
    )
    ```
@@ -880,7 +943,7 @@ Do these once, while the server still runs its old release.
    Then check that this command prints nothing:
 
    ```bash
-   sudo -u postgres psql -Atc "SELECT datname FROM pg_database WHERE datcollversion <> pg_database_collation_actual_version(oid)"
+   sudo -u postgres psql -p "${PGPORT:?}" -Atc "SELECT datname FROM pg_database WHERE datcollversion <> pg_database_collation_actual_version(oid)"
    ```
 
 4. Only after step 3 printed `REINDEX OK`, apply the release configuration. It
@@ -1027,8 +1090,10 @@ Reboot, then enable and start the units as above.
 
 If you cannot write the image back, rebuild the server from
 [the backups](#back-up-what-a-rebuild-needs). Take the database dumps, the file
-archive and the media files from the newest backup generation. Do not restore an
-older database dump against the newer media copy.
+archive and the media files from the newest complete backup generation. If a
+later media sync ran, even one that failed, or you need an older generation,
+[rebuild that generation's media](#copy-the-media-files) and use it with its
+dumps.
 
 1. Reinstall the old Ubuntu release from the rescue system, and install
    CinemataCMS. The installer does not run on 22.04, so rebuild a 22.04 server
@@ -1037,14 +1102,39 @@ older database dump against the newer media copy.
    `mkdir /root/restore && tar -xzpf files.tar.gz -C /root/restore`. Copy back
    the configuration, settings, units, and crontabs that you need.
 3. Restore `globals.sql`, then each database dump, with the commands of the
-   restore test, but into the server's own cluster: leave out each `--cluster`
-   option and the line that checks `CLUSTER`. Drop the empty database that the
-   installer created before you restore its dump.
+   restore test, but into the application's cluster.
+   [Find it](#find-the-applications-database-cluster), write `-p "$PGPORT"` in
+   place of each `--cluster` option, and leave out the line that checks
+   `CLUSTER`. If no cluster is on that port, give the new cluster the port with
+   `sudo pg_conftool <version> main set port <port>`, restart it, and find it
+   again. Drop the empty database that the installer created before you restore
+   its dump.
 4. Copy the media files back, and restore the Docker projects and volumes.
-5. Start the application units. The Redis broker is not in the backups. If the
-   queues were not empty when you took the backup,
-   [mark the lost encodes failed](#mark-lost-encodes-failed-after-a-broker-purge)
-   and encode the listed media again.
+5. Before you start the application units, mark failed the encodes whose
+   message is lost. The Redis broker is not in the backups, so a restored encode
+   that was waiting has no message and holds its uploader's encode slot. With
+   the units still stopped and Redis running, list those encodes:
+
+   ```bash
+   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
+   cd /home/cinemata/cinematacms
+   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py fail_lost_encodings --web-beat-and-workers-stopped'
+   ```
+
+   Then mark them failed:
+
+   ```bash
+   sudo bash -c 'set -a; source /etc/cinematacms/app.env; set +a
+   cd /home/cinemata/cinematacms
+   runuser -u www-data -- /home/cinemata/venv/bin/python manage.py fail_lost_encodings --web-beat-and-workers-stopped --apply'
+   ```
+
+   If the command refuses, do not start the web application. Fix the cause as
+   [the guide](../docs/admin-guides/fail-lost-encodes.md) describes, and run it
+   again.
+6. Start the application units. Then encode the listed media again, as step 7
+   of [the guide](../docs/admin-guides/fail-lost-encodes.md#procedure)
+   describes.
 
 ## Nginx request handling
 
@@ -1274,6 +1364,8 @@ the services, so a value such as `redis://...?heartbeat=5&login_method=AMQPLAIN`
 reads the same as in the services, where a shell would split it at the `&`.
 `count_tasks` asks the application for every broker URL that it reads tasks
 from or sends them to, and prints the tasks in each, as Celery reads its lists.
+It counts `long_tasks`, `short_tasks`, `whisper_tasks` and `email_tasks`, the
+only four queues that CinemataCMS defines, one for each Celery worker unit.
 `count_new_broker_keys` counts the keys in the database that the application
 connects to for `NEW_BROKER`. `worker_tasks` asks the four workers which
 queues they consume and which tasks they schedule, reserve and run. It names
