@@ -318,7 +318,7 @@ rendered_site="$(mktemp)"
 awk '
     function flush(i) {
         for (i = 1; i <= held; i++) {
-            if (!(passes && held_line[i] ~ /^[[:space:]]*client_max_body_size[[:space:]][^;]*;[[:space:]]*$/)) {
+            if (!(passes && held_line[i] ~ /^[[:space:]]*client_max_body_size[[:space:]][^;]*;[[:space:]]*(#.*)?$/)) {
                 print held_line[i]
             }
         }

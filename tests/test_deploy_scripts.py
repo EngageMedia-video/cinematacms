@@ -2712,7 +2712,9 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertEqual(released_site.count("    location / {\n"), 2)
         self.assertEqual(released_site.count(static), 2)
         edited_site = (
-            released_site.replace("    location / {\n", "    location / {\n        client_max_body_size 100M;\n")
+            released_site.replace(
+                "    location / {\n", "    location / {\n        client_max_body_size 100M; # upload limit\n"
+            )
             .replace(static, static + "        client_max_body_size 1M;\n")
             .replace("    server_name ", "    client_max_body_size 50M;\n    server_name ")
         )
@@ -2723,7 +2725,9 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             site_path.read_text(),
-            edited_site.replace("    location / {\n        client_max_body_size 100M;\n", "    location / {\n"),
+            edited_site.replace(
+                "    location / {\n        client_max_body_size 100M; # upload limit\n", "    location / {\n"
+            ),
         )
 
     def test_apply_stops_at_a_uwsgi_pass_to_another_server_before_it_reloads_anything(self):
