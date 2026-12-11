@@ -59,6 +59,16 @@ class RuntimeConfigTests(unittest.TestCase):
             self.assertIsNone(env_optional_bool("CSRF_COOKIE_SECURE", False))
             self.assertIsNone(env_optional_csv("CSRF_TRUSTED_ORIGINS", []))
 
+    def test_a_legacy_session_age_carries_over(self):
+        migrate = runpy.run_path(ROOT / "deploy/render-app-env.py")["migrate_local_settings"]
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = Path(directory) / "local_settings.py"
+            legacy.write_text("SESSION_COOKIE_AGE = 3600\n")
+
+            migrated = migrate(legacy)
+
+        self.assertEqual(migrated["SESSION_COOKIE_AGE"], "3600")
+
     def test_legacy_cookie_name_and_exempt_paths_carry_over(self):
         migrate = runpy.run_path(ROOT / "deploy/render-app-env.py")["migrate_local_settings"]
         with tempfile.TemporaryDirectory() as directory:
