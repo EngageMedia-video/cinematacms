@@ -1,10 +1,10 @@
 # Deploy CinemataCMS
 
-Use `install.sh` for a new Ubuntu 24.04 server. Use
+Use `install.sh` for a new Ubuntu 24.04 or 26.04 server. Use
 `deploy/apply-release-config.sh` after an application upgrade. Both commands use
 the same nginx, systemd, and observability files. To move an existing Ubuntu
-22.04 server to 24.04, follow
-[Upgrade a server from Ubuntu 22.04 to 24.04](#upgrade-a-server-from-ubuntu-2204-to-2404).
+22.04 or 24.04 server to a newer release, follow
+[Upgrade a server to a newer Ubuntu release](#upgrade-a-server-to-a-newer-ubuntu-release).
 
 ## Runtime configuration
 
@@ -371,21 +371,440 @@ print(f"Queued {len(tokens)} media")
 PY
 ```
 
-## Upgrade a server from Ubuntu 22.04 to 24.04
+## Upgrade a server to a newer Ubuntu release
 
-This procedure moves an existing server to Ubuntu 24.04 with
-`do-release-upgrade`. It does not change the PostgreSQL cluster. Run it on a
-test copy of the server before you run it on a server that serves visitors.
+This procedure moves an existing server to a newer Ubuntu LTS release with
+`do-release-upgrade`. Run it on a test copy of the server before you run it on a
+server that serves visitors.
+
+Ubuntu upgrades one LTS release at a time. A 22.04 server goes to 24.04 first,
+and then to 26.04. Each hop follows the same steps. Finish and check one hop
+before you start the next.
+
+| Hop | PostgreSQL project suite (PGDG) before | PGDG suite after | `python3` after |
+| --- | --- | --- | --- |
+| 22.04 to 24.04 | `jammy-pgdg` | `noble-pgdg` | 3.12 |
+| 24.04 to 26.04 | `noble-pgdg` | `resolute-pgdg` | 3.14 |
 
 An in-place release upgrade cannot be undone. Ubuntu has no downgrade path, so
-the only rollback is to restore the whole server from the snapshot that you
-take in step 2.
+the only rollback is to restore the server from a copy. That copy is a provider
+snapshot or a disk image. If neither can be restored, you rebuild the server from
+your backups, so on a server with no provider snapshot, such as a bare-metal
+server, the backups are the rollback. Do not start the first hop until you have
+finished [Back up what a rebuild needs](#back-up-what-a-rebuild-needs). See also
+[Roll back a release upgrade](#roll-back-a-release-upgrade).
 
-### Before the upgrade
+### Back up what a rebuild needs
 
-1. Check that the application does not run on Ubuntu's Python. Ubuntu 24.04
-   does not ship Python 3.10, so an application virtualenv built from
-   `/usr/bin/python3.10` stops working after the upgrade:
+This is required. Do it all once before the upgrade window, including the
+restore test. Then take the backup again before each hop.
+
+One run of this section is one backup generation: the database dumps, the file
+archive and the media copy, all taken while the application units are stopped.
+Sync the media only after the database dumps, the row counts and the file archive
+of the same run are on the other machine and passed `COPY OK`. A generation is
+complete when its media sync has succeeded too and the list of its media files
+is on the other machine. A rollback restores the newest complete generation.
+The media copy is a single directory that each sync updates, even a sync that
+fails part way. Each sync moves the files that it replaces into a directory named
+for its generation, so you can still
+[rebuild the media of an older generation](#copy-the-media-files). Keep the
+dumps, the file archive and the replaced media of each generation.
+
+The backup holds passwords and private keys. Run every command on the server in
+one root shell with `umask 077`, so that only root can read the files. Do not
+print `globals.sql` or any env or settings file to the terminal.
+
+#### Stop new work and drain the queues
+
+The backup does not hold the Redis broker. A task that is still queued is gone
+after a rebuild, but the row of a queued encode stays pending and holds its
+uploader's encode slot. So let the workers finish every queued task before you
+stop them.
+
+Open a root shell:
+
+```bash
+sudo -i
+```
+
+In that shell, define `as_app` and `count_tasks` with the functions in
+[Switch an existing server to a broker database of its own](#switch-an-existing-server-to-a-broker-database-of-its-own).
+
+Let every management command that queues tasks, such as
+`backfill_video_sprites`, finish, or stop it. Then stop the scheduler and the web
+service, so that nothing new is queued. The site is down from here:
+
+```bash
+umask 077
+cd /
+systemctl stop celery_beat mediacms
+```
+
+Run these commands until each of the four workers, `long@`, `short@`, `whisper@`
+and `email@` followed by the host name, answers `- empty -` to each `inspect`,
+and each line of `count_tasks` ends in `holds 0 tasks`. A worker that does not
+answer is missing from the output, so wait until all four appear. The loop asks
+in the order that a task moves, so a task that moves between two questions shows
+in a later answer. An encode can take up to two hours.
+
+```bash
+for state in scheduled reserved active; do
+  as_app celery -A cms inspect "$state" --timeout 10
+done
+count_tasks
+```
+
+Then stop the workers. Stop the services of any other databases on the server
+too, so that the row counts match the dumps:
+
+```bash
+systemctl stop celery_long celery_short celery_whisper celery_email
+```
+
+A count can stay above zero while every worker is idle. A worker that died or
+was stopped still holds a task, and Redis delivers it again only after a day.
+Wait for that. If you cannot, or the queues cannot drain for another reason, the
+tasks that are left are lost in a rebuild. After such a rebuild,
+[mark the lost encodes failed](#mark-lost-encodes-failed-after-a-broker-purge).
+
+#### Find the application's database cluster
+
+A server can run more than one PostgreSQL cluster. The commands that back up,
+check and reindex the database need the port of the application's cluster in
+`PGPORT`. Run this in each new shell before them. It reads `DATABASE_PORT` from
+`/etc/cinematacms/app.env`. Without that setting, the application uses 5432,
+so the command does too:
+
+```bash
+unset PGPORT
+port=$(sudo sed -n 's/^DATABASE_PORT=//p' /etc/cinematacms/app.env | tail -n 1 | tr -d "\"'")
+[ -n "$port" ] || port=5432
+cluster=$(pg_lsclusters --no-header | awk -v port="$port" '$3 == port && $4 ~ /^online/ { print $1 "/" $2 }')
+if [ -n "$cluster" ]; then
+  export PGPORT="$port"
+  echo "application cluster: $cluster on port $PGPORT"
+else
+  echo "STOP: no online cluster on the application's port '$port'"
+  pg_lsclusters
+fi
+```
+
+Go on only when it prints the `application cluster` line. `sudo` does not pass
+`PGPORT` on, so each command names the port with `-p`.
+
+#### Dump the databases
+
+Check that `/var/backups` has room for the dumps and the file archive. `APP_DB`
+is the application's database: `DATABASE_NAME` in `/etc/cinematacms/app.env`.
+The commands back up the
+[application's cluster](#find-the-applications-database-cluster) only.
+
+```bash
+APP_DB=mediacms
+BACKUP=/var/backups/cinematacms-upgrade/$(date +%Y%m%d-%H%M)
+mkdir -p "$BACKUP"
+echo "$BACKUP"
+```
+
+Dump the roles, and then each database into a file of its own. Each block in
+parentheses stops at its first error and ends with an `OK` line. Go on only when
+you see that line.
+
+```bash
+(
+set -euo pipefail
+: "${PGPORT:?find the application cluster first}"
+sudo -u postgres pg_dumpall -p "$PGPORT" --globals-only > "$BACKUP/globals.sql"
+sudo -u postgres psql -p "$PGPORT" -Atc "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate" > "$BACKUP/databases.txt"
+cat "$BACKUP/databases.txt"
+grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
+while read -r db; do
+  sudo -u postgres pg_dump -p "$PGPORT" -Fc "$db" < /dev/null > "$BACKUP/$db.dump"
+done < "$BACKUP/databases.txt"
+echo "DUMPS OK"
+)
+```
+
+Count the rows of every table. The restore test compares against these counts.
+The first query writes the number of tables, so a database without tables still
+gets a count file that is not empty.
+
+```bash
+(
+set -euo pipefail
+: "${PGPORT:?find the application cluster first}"
+cat > "$BACKUP/count-rows.sql" <<'SQL'
+SELECT 'tables', count(*) FROM pg_tables
+WHERE schemaname NOT IN ('pg_catalog', 'information_schema');
+SELECT format('SELECT %L, count(*) FROM %I.%I', schemaname || '.' || tablename, schemaname, tablename)
+FROM pg_tables
+WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
+\gexec
+SQL
+grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
+while read -r db; do
+  sudo -u postgres psql -p "$PGPORT" -At -v ON_ERROR_STOP=1 -d "$db" < "$BACKUP/count-rows.sql" \
+    | LC_ALL=C sort > "$BACKUP/$db.counts"
+  [ -s "$BACKUP/$db.counts" ] || { echo "STOP: no counts for $db"; exit 1; }
+done < "$BACKUP/databases.txt"
+echo "COUNTS OK"
+)
+```
+
+#### Archive the configuration and programs
+
+The archive holds `/etc`, which includes the systemd units in
+`/etc/systemd/system`, `/etc/crontab`, the `/etc/cron.*` directories, and the apt
+sources and keyrings. It also holds `/opt`, every user's crontab, the apt
+keyrings outside `/etc`, and the CinemataCMS checkout without the media files.
+
+The block checks the archive by listing the file names. Do not extract or print
+the files. The last line must be `ARCHIVE OK`. The copy step refuses a backup
+without it:
+
+```bash
+(
+set -euo pipefail
+rm -f "$BACKUP/files.ok"
+paths=()
+for path in etc opt var/spool/cron/crontabs usr/share/keyrings usr/share/postgresql-common/pgdg home/cinemata/cinematacms; do
+  if [ -e "/$path" ]; then paths+=("$path"); fi
+done
+tar --numeric-owner --exclude=home/cinemata/cinematacms/media_files --exclude=node_modules \
+  -czf "$BACKUP/files.tar.gz" -C / "${paths[@]}"
+dpkg --get-selections > "$BACKUP/packages.txt"
+tar -tzf "$BACKUP/files.tar.gz" > "$BACKUP/files.list"
+wc -l < "$BACKUP/files.list"
+grep -E '^etc/(cinematacms|apt/sources\.list\.d|apt/keyrings|systemd/system)/[^/]+$|^var/spool/cron/' "$BACKUP/files.list"
+touch "$BACKUP/files.ok"
+echo "ARCHIVE OK"
+)
+```
+
+#### Archive Docker projects
+
+Skip this if the server does not run Docker. A database inside a container is not
+in the dumps above and is not covered by the restore test. Its volume is archived
+here. Dump it with its own tools as well.
+
+Save each compose project directory, and list the host directories that
+containers mount:
+
+```bash
+docker ps -aq | xargs -r docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' \
+  | sed '/^$/d' | sort -u > "$BACKUP/compose-dirs.txt"
+tar --numeric-owner -czf "$BACKUP/compose.tar.gz" -T "$BACKUP/compose-dirs.txt"
+docker ps -aq | xargs -r docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' \
+  | sed '/^$/d' | sort -u
+```
+
+Add each listed directory that is outside the archived paths to your backup. Then
+stop the containers, archive every volume, and start the same containers again.
+A volume that fails to archive is recorded in `FAILED`. The copy step refuses
+the backup until you fix the cause, delete `FAILED` and archive the volumes again:
+
+```bash
+docker ps -q > "$BACKUP/running-containers.txt"
+xargs -r docker stop < "$BACKUP/running-containers.txt"
+docker volume ls -q > "$BACKUP/volumes.txt"
+while read -r volume; do
+  tar --numeric-owner -czf "$BACKUP/volume-$volume.tar.gz" \
+    -C "$(docker volume inspect -f '{{.Mountpoint}}' "$volume")" . \
+    || { echo "FAILED: $volume"; echo "$volume" >> "$BACKUP/FAILED"; }
+done < "$BACKUP/volumes.txt"
+xargs -r docker start < "$BACKUP/running-containers.txt"
+```
+
+#### Copy everything off the server
+
+Write the checksums, copy the backup to another machine, and check the copy
+there. Every line of the check must end in `OK`, and the last line must be
+`COPY OK`:
+
+```bash
+(
+set -euo pipefail
+grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
+[ -e "$BACKUP/files.ok" ] || { echo "STOP: the file archive did not finish"; exit 1; }
+[ ! -e "$BACKUP/FAILED" ] || { echo "STOP: these volumes failed to archive:"; cat "$BACKUP/FAILED"; exit 1; }
+(cd "$BACKUP" && find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name SHA256SUMS.new -printf '%P\0' \
+  | sort -z | xargs -0 sha256sum -- > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS)
+name=$(basename "$BACKUP")
+tar -C /var/backups/cinematacms-upgrade -cf - "$name" \
+  | ssh <user>@<backup-host> 'umask 077 && mkdir -p cinematacms-upgrade && tar -C cinematacms-upgrade -xpf -'
+ssh <user>@<backup-host> "cd cinematacms-upgrade/$name && sha256sum -c SHA256SUMS"
+echo "COPY OK"
+)
+```
+
+#### Copy the media files
+
+The media files are not in the dumps or the file archive. Copy them to the other
+machine after `COPY OK`, while the units are still stopped, so that they match
+the dumps.
+
+The first copy can take a long time. Before your first backup generation, while
+the other machine has no `cinemata-media` directory yet, you can run this once
+with the site live, so that the run with the units stopped copies only the
+changes. Do not run it later, because it changes the media copy with no dump to
+match:
+
+```bash
+rsync -a --numeric-ids /home/cinemata/cinematacms/media_files/ <user>@<backup-host>:cinemata-media/
+```
+
+For each backup generation, run this in the shell where `BACKUP` is set. It moves
+each file that it replaces on the other machine into
+`cinemata-media-replaced/<generation>/`. Then it writes the list of the media
+files of this generation, and copies it into the generation's backup directory on
+the other machine. The last line must be `MEDIA SYNC OK`:
+
+```bash
+(
+set -euo pipefail
+: "${BACKUP:?}"
+generation=${BACKUP##*/}
+media=/home/cinemata/cinematacms/media_files
+rsync -a --numeric-ids --backup --backup-dir="../cinemata-media-replaced/$generation" \
+  "$media/" <user>@<backup-host>:cinemata-media/ || { echo "STOP: the media sync failed"; exit 1; }
+find "$media/" ! -type d -printf '%P\0' > "$BACKUP/media-files.list"
+rsync "$BACKUP/media-files.list" "<user>@<backup-host>:cinematacms-upgrade/$generation/media-files.list" \
+  || { echo "STOP: the list of media files was not copied"; exit 1; }
+echo "MEDIA SYNC OK"
+)
+```
+
+The command adds and updates files and deletes none. Do not add `--delete`. If
+you use another media sync, run it in place of the first `rsync`, and make sure
+that it deletes nothing and keeps the files that it replaces.
+
+To rebuild the media of an older generation, run this on the other machine. It
+copies the media into the new directory `media-restore`, and then puts back the
+files that later generations replaced, the newest first. Then it removes from
+`media-restore` each file that is not in the generation's list, such as a later
+upload. The generation is the name of its backup directory. The last line must be
+`MEDIA OK`:
+
+```bash
+(
+set -euo pipefail
+generation=<generation>
+[ -d "cinematacms-upgrade/$generation" ] || { echo "STOP: no backup generation $generation"; exit 1; }
+list=cinematacms-upgrade/$generation/media-files.list
+[ -s "$list" ] || { echo "STOP: no list of media files for $generation"; exit 1; }
+mkdir media-restore
+rsync -a cinemata-media/ media-restore/
+for later in $(ls -r cinemata-media-replaced); do
+  [[ $later > $generation ]] || continue
+  rsync -a "cinemata-media-replaced/$later/" media-restore/
+done
+work=$(mktemp -d)
+LC_ALL=C sort -z "$list" > "$work/wanted"
+find media-restore/ ! -type d -printf '%P\0' | LC_ALL=C sort -z > "$work/found"
+LC_ALL=C comm -z -13 "$work/found" "$work/wanted" > "$work/missing"
+if [ -s "$work/missing" ]; then
+  echo "STOP: media-restore lacks these files of $generation:"
+  tr '\0' '\n' < "$work/missing"
+  exit 1
+fi
+LC_ALL=C comm -z -23 "$work/found" "$work/wanted" | (cd media-restore && xargs -0 -r rm -f --)
+rm -rf "$work"
+echo "MEDIA OK"
+)
+```
+
+Before a hop, leave the units stopped. Otherwise start them and the other
+services again:
+
+```bash
+systemctl start mediacms celery_long celery_short celery_whisper celery_email celery_beat
+```
+
+#### Test the restore
+
+A backup that you have not restored may not work. Before the upgrade window,
+restore the dumps on a test machine that has the same PostgreSQL major version.
+Copy the backup directory there. In a root shell, set `BACKUP` to that directory,
+`VERSION` to the PostgreSQL major version and `APP_DB` as before, and create an
+empty cluster with a new name for the test:
+
+```bash
+umask 077
+cd /
+APP_DB=mediacms
+BACKUP=<backup directory>
+VERSION=<PostgreSQL major version>
+CLUSTER=
+name=restoretest_$(date +%s)
+if pg_lsclusters --no-header | awk '{ print $2 }' | grep -qx "$name"; then
+  echo "STOP: a cluster named $name already exists"
+else
+  pg_createcluster "$VERSION" "$name" --start && CLUSTER=$name
+fi
+echo "test cluster: ${CLUSTER:-none}"
+```
+
+`CLUSTER` is set only when this run created the cluster. The commands below
+refuse to run without it.
+
+Restore the roles and every database. The roles file reports
+`role "postgres" already exists`, which is expected. Any other error in the roles
+file stops the block. The last line must be `RESTORE OK`:
+
+```bash
+(
+set -euo pipefail
+: "${CLUSTER:?create the test cluster first}"
+grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
+errors=$(mktemp)
+sudo -u postgres psql --cluster "$VERSION/$CLUSTER" -q -f - < "$BACKUP/globals.sql" 2> "$errors"
+if grep -v 'role "postgres" already exists' "$errors" | grep -q .; then
+  echo "STOP: the roles did not restore:"; cat "$errors"; rm -f "$errors"; exit 1
+fi
+rm -f "$errors"
+while read -r db; do
+  create=--create
+  if [ "$db" = postgres ]; then create=; fi
+  sudo -u postgres pg_restore --cluster "$VERSION/$CLUSTER" --exit-on-error $create -d postgres \
+    < "$BACKUP/$db.dump"
+done < "$BACKUP/databases.txt"
+echo "RESTORE OK"
+)
+```
+
+Compare the row counts with the source. Every database must say `MATCH`, and the
+last line must be `COMPARE OK`:
+
+```bash
+(
+set -euo pipefail
+: "${CLUSTER:?create the test cluster first}"
+grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in the database list"; exit 1; }
+while read -r db; do
+  [ -s "$BACKUP/$db.counts" ] || { echo "NO COUNTS: $db"; exit 1; }
+  restored=$(sudo -u postgres psql --cluster "$VERSION/$CLUSTER" -At -v ON_ERROR_STOP=1 -d "$db" \
+    < "$BACKUP/count-rows.sql" | LC_ALL=C sort)
+  diff "$BACKUP/$db.counts" - <<< "$restored" || { echo "DIFFERENT: $db"; exit 1; }
+  echo "MATCH: $db"
+done < "$BACKUP/databases.txt"
+echo "COMPARE OK"
+)
+```
+
+Remove the test cluster that this run created:
+
+```bash
+pg_dropcluster "$VERSION" "${CLUSTER:?no test cluster from this run}" --stop && CLUSTER=
+```
+
+### Before the first hop
+
+Do these once, while the server still runs its old release.
+
+1. Check that the application does not run on Ubuntu's Python. Each release
+   ships a different Python, so an application virtualenv built from
+   `/usr/bin/python3` stops working after the upgrade:
 
    ```bash
    readlink -f /home/cinemata/venv/bin/python 2>/dev/null || readlink -f /home/cinemata/bin/python
@@ -393,20 +812,54 @@ take in step 2.
 
    The command shows the interpreter that the services run: the one behind
    the `/home/cinemata/venv` link, or the one in `/home/cinemata` on an install
-   that has no link yet. If the path starts with `/usr/bin/python3`, move the
-   application to the uv-managed interpreter first ([#1072](https://github.com/EngageMedia-video/cinematacms/issues/1072)).
-   Do not continue until the check shows no `/usr/bin` interpreter.
+   that has no link yet. If the path starts with `/usr/bin/python3`,
+   [move the application to the uv-managed interpreter](#move-to-another-python)
+   first. Do not continue until the check shows no `/usr/bin` interpreter.
 
-   After that move, `/home/cinemata/bin/python` still points at
-   `/usr/bin/python3.10`. It belongs to the previous virtualenv that
+   After that move, `/home/cinemata/bin/python` still points at Ubuntu's
+   Python. It belongs to the previous virtualenv that
    `migrate-python-runtime.sh --rollback` returns to. The upgrade breaks that
    virtualenv, so after the upgrade the Python rollback has nothing to return to.
-2. Take a snapshot of the whole server disk from the hosting provider. Also
-   copy these off the server: a database backup made with your usual backup
-   procedure, `/home/cinemata/cinematacms/media_files/`, `/etc/cinematacms/`,
-   `/etc/nginx/`, `/etc/letsencrypt/`, and `/etc/cinematacms-observability/`
-   when it exists.
-3. Bring Ubuntu 22.04 fully up to date, and reboot if the system asks for it:
+2. Deploy a CinemataCMS release that supports Ubuntu 26.04. Its
+   `install.sh --check-platform` accepts both 24.04 and 26.04, and its
+   observability installer works with Python 3.14. A server on an older release
+   may first need the steps in
+   [Move an existing server to pnpm](#move-an-existing-server-to-pnpm).
+3. Check which PostgreSQL version CinemataCMS uses:
+   [find the application's database cluster](#find-the-applications-database-cluster).
+   If the cluster that it prints starts with `18/`, skip the rest of this step.
+   The upgrade script stops with an error on such a server. Otherwise,
+   [upgrade PostgreSQL to 18](#upgrade-postgresql-to-18). Do this after the
+   deploy, because an older checkout has no upgrade script.
+
+### Before each hop
+
+1. [Stop new work and drain the queues](#stop-new-work-and-drain-the-queues).
+   Then disable the application units, so that no reboot starts them before the
+   indexes are rebuilt after the hop:
+
+   ```bash
+   sudo systemctl disable mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   ```
+
+   Disable every other service that uses a database on this server too. With the
+   observability stack, that includes `postgres-exporter`:
+
+   ```bash
+   sudo systemctl disable --now postgres-exporter
+   ```
+
+2. [Back up what a rebuild needs](#back-up-what-a-rebuild-needs) again, from
+   [Find the application's database cluster](#find-the-applications-database-cluster)
+   to [Copy the media files](#copy-the-media-files), and leave the units
+   stopped. The restore test does not need to run again.
+
+   Then copy the whole server. Take a snapshot of the disk from the hosting
+   provider. A server with no provider snapshot, such as a bare-metal server,
+   needs a disk image instead. See
+   [Roll back a release upgrade](#roll-back-a-release-upgrade).
+3. Bring the current release fully up to date, and reboot if the system asks for
+   it. The application units are disabled, so they stay stopped:
 
    ```bash
    sudo apt-get update && sudo apt-get full-upgrade
@@ -422,11 +875,11 @@ take in step 2.
    ```
 
 5. List the third-party apt sources. The upgrader disables them, and you
-   re-enable them in step 3 of the next section. Record each file and its
-   suite, such as the PostgreSQL project's repository (PGDG) or Grafana:
+   re-enable them after the hop. Record each file and its suite, such as PGDG or
+   Grafana:
 
    ```bash
-   grep -rh '^deb\|^Suites\|^URIs' /etc/apt/sources.list.d/
+   grep -r '^deb\|^Suites\|^URIs' /etc/apt/sources.list.d/
    ```
 
 6. Check the free space on `/` and `/boot`. The upgrader calculates the space
@@ -437,29 +890,37 @@ take in step 2.
    df -h / /boot
    ```
 
-7. Stop the application units so that no upload or encode starts during the
-   upgrade:
+### Run the hop
 
-   ```bash
-   sudo systemctl stop mediacms celery_long celery_short celery_whisper celery_email celery_beat
-   ```
+1. Open a root shell with `sudo -i` and keep it open until the reboot. The
+   `sudo` command can be missing for a while during the upgrade to 26.04.
 
-### Run the upgrade
-
-1. Start the upgrade. Over SSH, the upgrader also starts a fallback SSH server
-   on port 1022:
+   Start the upgrade. Over SSH, the upgrader also starts a fallback SSH server
+   on port 1022. A minimal image may not have the command. Install it with
+   `sudo apt-get install ubuntu-release-upgrader-core`.
 
    ```bash
    sudo do-release-upgrade
    ```
 
+   It offers the next LTS release when `/etc/update-manager/release-upgrades`
+   has `Prompt=lts`. Ubuntu offers a new LTS release to an older LTS only after
+   its first point release.
 2. When the upgrader asks about a configuration file that you or CinemataCMS
    changed, such as `/etc/nginx/nginx.conf` or `/etc/redis/redis.conf`, keep
-   the installed version. `deploy/apply-release-config.sh` owns the nginx
-   files.
-3. Reboot when the upgrader finishes.
+   the installed version. `deploy/apply-release-config.sh` writes
+   `/etc/nginx/nginx.conf` only when the file is missing, so it does not bring
+   back a file that the upgrader replaced.
+3. When the upgrader finishes, check that each application unit is still
+   disabled. This must print `disabled` six times:
 
-### After the upgrade
+   ```bash
+   systemctl is-enabled mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   ```
+
+   Then reboot.
+
+### After each hop
 
 1. Confirm the release:
 
@@ -467,59 +928,261 @@ take in step 2.
    cd /home/cinemata/cinematacms && sudo ./install.sh --check-platform
    ```
 
-   The command prints `Supported platform: Ubuntu 24.04 (amd64)` or `(arm64)`.
-2. Check that no unit failed:
+   The command prints `Supported platform: Ubuntu 24.04 (amd64)` after the first
+   hop and `Ubuntu 26.04` after the second. An `arm64` server prints `(arm64)`.
+2. Re-enable each third-party source that you recorded.
+
+   - PGDG: write the source again with the suite of the new release. The
+     upgrader renames the file, such as to `pgdg.list.distUpgrade` or
+     `pgdg.list.disabled`:
+
+     ```bash
+     echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" \
+       | sudo tee /etc/apt/sources.list.d/pgdg.list
+     ```
+
+     If your recorded source used another key path in `signed-by`, keep that
+     path.
+   - Grafana: its suite is `stable` on every release. Write the entry that you
+     recorded again. For a Grafana that CinemataCMS installed:
+
+     ```bash
+     echo "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" \
+       | sudo tee /etc/apt/sources.list.d/grafana.list
+     ```
+
+   Then update the packages from those sources:
+
+   ```bash
+   sudo apt-get update && sudo apt-get full-upgrade
+   ```
+
+3. Rebuild the database indexes. The new release sorts text with a newer C
+   library, so PostgreSQL reports a collation version mismatch, and an index on
+   a text column can return wrong results until it is rebuilt. The application
+   units are still disabled and stopped. Keep them that way until this step
+   succeeds.
+
+   First [find the application's database cluster](#find-the-applications-database-cluster)
+   again. If it stops because that cluster is `down`, start it with
+   `sudo systemctl start postgresql@18-<cluster name>` and run it again. Then
+   rebuild:
+
+   ```bash
+   (
+   set -euo pipefail
+   : "${PGPORT:?find the application cluster first}"
+   sudo -u postgres reindexdb -p "$PGPORT" --all
+   sudo -u postgres psql -p "$PGPORT" -v ON_ERROR_STOP=1 -Atc "SELECT format('ALTER DATABASE %I REFRESH COLLATION VERSION;', datname) FROM pg_database WHERE datallowconn" \
+     | sudo -u postgres psql -p "$PGPORT" -v ON_ERROR_STOP=1
+   echo "REINDEX OK"
+   )
+   ```
+
+   `REFRESH COLLATION VERSION` records the new version and ends the warning. It
+   [does not check](https://www.postgresql.org/docs/18/sql-altercollation.html)
+   that the indexes were rebuilt. So the block stops before it when
+   `reindexdb` fails. Fix the cause and run the block again.
+
+   Then check that this command prints nothing:
+
+   ```bash
+   sudo -u postgres psql -p "${PGPORT:?}" -Atc "SELECT datname FROM pg_database WHERE datcollversion <> pg_database_collation_actual_version(oid)"
+   ```
+
+4. Rebuild whisper.cpp with the new compiler and libraries, before step 5
+   starts the transcription worker:
+
+   ```bash
+   cd /home/cinemata/whisper.cpp
+   sudo rm -rf build
+   sudo make
+   sudo chown -R www-data:www-data /home/cinemata/whisper.cpp
+   cd /home/cinemata/cinematacms
+   ```
+
+5. Only after step 3 printed `REINDEX OK`, apply the release configuration. It
+   validates nginx with `nginx -t`, and enables and restarts the application
+   units:
+
+   ```bash
+   sudo ./deploy/apply-release-config.sh
+   ```
+
+   Then enable and start the other services that you disabled before the hop.
+   With the observability stack:
+
+   ```bash
+   sudo systemctl enable --now postgres-exporter
+   ```
+
+6. Check that no unit failed. After a hop, `celery-exporter` from the
+   observability stack stays failed until step 7 rebuilds it:
 
    ```bash
    systemctl --failed
    systemctl status nginx redis-server postgresql mediacms celery_long celery_short celery_whisper celery_email celery_beat
    ```
 
-3. Re-enable each third-party source that you recorded, with its Ubuntu 24.04
-   (`noble`) suite where the source has one, then run `sudo apt-get update`.
-4. Apply the release configuration. It validates nginx with `nginx -t` and
-   restarts the application units:
-
-   ```bash
-   sudo ./deploy/apply-release-config.sh
-   ```
-
-5. If the full observability stack is installed, run its installer again with
+7. If the full observability stack is installed, run its installer again with
    the environment file that you installed it with. It rebuilds the Celery
-   exporter virtualenv with Ubuntu 24.04's `python3` (3.12), because the
-   virtualenv built with Python 3.10 cannot run any more. Do not run this
-   installer before the upgrade: the pinned exporter needs Python 3.11 or
-   later, and Ubuntu 22.04 has 3.10. Then verify the stack:
+   exporter virtualenv with the new release's `python3`, because the old
+   virtualenv cannot run any more. Do not run this installer on Ubuntu 22.04:
+   the pinned exporter needs Python 3.11 or later, and 22.04 has 3.10. Then
+   verify the stack:
 
    ```bash
    sudo deploy/observability/install.sh --env <environment file>
    sudo deploy/observability/install.sh --env <environment file> --verify-only
    ```
 
-6. Check that the media tools still run:
+8. Check that the media tools still run:
 
    ```bash
    ffmpeg -version | head -1
    convert -version | head -1
-   /opt/bento4/bin/mp4hls --help | head -1
-   /home/cinemata/whisper.cpp/build/bin/whisper-cli --help | head -1
+   /opt/bento4/bin/mp4hls --help | head -3
+   /home/cinemata/whisper.cpp/build/bin/whisper-cli --help | head -3
    ```
 
-7. Upload a short video with an audio track. Confirm that the encodings, the
+9. Upload a short video with an audio track. Confirm that the encodings, the
    poster, the sprite sheet, the animated preview, and HLS playback all
    complete, and that a transcription request produces subtitles.
-8. Check that Certbot can still renew the certificate:
+10. Check that Certbot can still renew the certificate:
 
    ```bash
    sudo certbot renew --dry-run
    ```
 
-### Roll back
+### Changes in Ubuntu 26.04
 
-Restore the snapshot from step 2 of the preparation. Content uploaded after the
-snapshot is lost unless you copy it out first. Redis 7 on Ubuntu 24.04 writes
-its dump file in a format that Redis 6 on Ubuntu 22.04 cannot read, so do not
-copy `/var/lib/redis/dump.rdb` back to the restored server.
+Ubuntu 26.04 replaces two basic tools. Check your own scripts and `sudoers`
+files before the hop.
+
+- `sudo` is [sudo-rs](https://github.com/trifectatechfoundation/sudo-rs). It
+  does not support every `sudoers` option of the original `sudo`.
+- The core utilities are
+  [uutils coreutils](https://github.com/uutils/coreutils). A few commands behave
+  differently from GNU coreutils. For example, `chown user: file` changes the
+  owner and leaves the group, where GNU `chown` also sets the user's login
+  group. Write `chown user:group` when the group matters.
+
+### Roll back a release upgrade
+
+Restore the snapshot or disk image that you took before the hop. Content
+uploaded after the copy is lost unless you copy it out first. A newer Redis
+writes its dump file in a format that an older Redis cannot read, so do not copy
+`/var/lib/redis/dump.rdb` back to the restored server.
+
+The copy was taken with the application units disabled. After you restore it,
+enable and start them, and any other service that you disabled:
+
+```bash
+sudo systemctl enable --now mediacms celery_long celery_short celery_whisper celery_email celery_beat
+```
+
+With a provider snapshot, restore the snapshot.
+
+A server with no provider snapshot restores from a disk image. Take the image
+before the hop:
+
+1. Finish [Back up what a rebuild needs](#back-up-what-a-rebuild-needs). Those
+   backups protect the server if the image turns out to be unusable.
+2. Boot the server into the hosting provider's rescue system. The image is only
+   consistent when the server's disks are not mounted.
+3. List the disks with `lsblk -f`, and save the output with the image.
+4. Write an image of each system disk, the one that holds `/` and `/boot`, to
+   another machine. Run these commands in `bash` once for each disk. Set the
+   disk, the hop and the destination:
+
+   ```bash
+   DISK=/dev/<disk>
+   HOP=<hop, such as 22.04-to-24.04>
+   BACKUP_HOST=<user>@<backup-host>
+   ```
+
+   ```bash
+   (
+   set -euo pipefail
+   image=cinemata-disk-images/$(basename "$DISK")-$HOP-$(date +%Y%m%d-%H%M%S).img.zst
+   ssh "$BACKUP_HOST" 'umask 077 && mkdir -p cinemata-disk-images && chmod 700 cinemata-disk-images'
+   dd if="$DISK" bs=4M status=progress | zstd -T0 | ssh "$BACKUP_HOST" "umask 077 && set -C && cat > $image.partial"
+   size=$(blockdev --getsize64 "$DISK")
+   copied=$(ssh "$BACKUP_HOST" "bash -o pipefail -c 'zstd -dc $image.partial | wc -c'")
+   [ "$copied" -eq "$size" ] || { echo "BAD IMAGE: $copied bytes copied, $DISK has $size"; exit 1; }
+   ssh "$BACKUP_HOST" "mv -n $image.partial $image"
+   echo "IMAGE OK: $image"
+   )
+   ```
+
+   The image holds passwords and private keys, so only the backup user can read
+   it. The last line must be `IMAGE OK` with the file name. Record that name.
+   Delete a `.partial` file, which is not a usable image.
+5. Reboot into the server's own system.
+
+To roll back, boot the rescue system again and write each disk's image from
+before the failed hop back to the same disk. This overwrites the disk:
+
+```bash
+(
+set -o pipefail
+ssh <user>@<backup-host> 'cat cinemata-disk-images/<image file>' | zstd -d | dd of=/dev/<disk> bs=4M status=progress \
+  && echo "WRITE OK"
+)
+```
+
+Reboot, then enable and start the units as above.
+
+If you cannot write the image back, rebuild the server from
+[the backups](#back-up-what-a-rebuild-needs). Take the database dumps, the file
+archive and the media files from the newest complete backup generation. If a
+later media sync ran, even one that failed, or you need an older generation,
+[rebuild that generation's media](#copy-the-media-files) and use it with its
+dumps.
+
+1. Reinstall the old Ubuntu release from the rescue system, and install
+   CinemataCMS. The installer does not run on 22.04, so rebuild a 22.04 server
+   on 24.04. Stop the application units.
+2. Extract `files.tar.gz` into an empty directory, not over `/`:
+   `mkdir /root/restore && tar -xzpf files.tar.gz -C /root/restore`. Copy back
+   the configuration, settings, units, and crontabs that you need.
+3. Restore `globals.sql`, then each database dump, with the commands of the
+   restore test, but into the application's cluster.
+   [Find it](#find-the-applications-database-cluster), write `-p "$PGPORT"` in
+   place of each `--cluster` option, and leave out the line that checks
+   `CLUSTER`. If no cluster is on that port, give the new cluster the port with
+   `sudo pg_conftool <version> main set port <port>`, restart it, and find it
+   again. Drop the empty database that the installer created before you restore
+   its dump.
+4. Copy the media files back, and restore the Docker projects and volumes.
+5. Before you start the application units, mark failed the encodes whose
+   message is lost. The Redis broker is not in the backups, so a restored encode
+   that was waiting has no message and holds its uploader's encode slot. With
+   the units still stopped and Redis running, list those encodes:
+
+   ```bash
+   sudo systemd-run --quiet --collect --pipe --wait -p User=www-data -p Group=www-data \
+     -p WorkingDirectory=/home/cinemata/cinematacms -p EnvironmentFile=/etc/cinematacms/app.env \
+     /home/cinemata/venv/bin/python manage.py fail_lost_encodings --web-beat-and-workers-stopped
+   ```
+
+   systemd loads `app.env` here as it does for the services, so a broker URL
+   with `&` reads the same as in the services. A shell `source` would split it.
+
+   Then mark them failed:
+
+   ```bash
+   sudo systemd-run --quiet --collect --pipe --wait -p User=www-data -p Group=www-data \
+     -p WorkingDirectory=/home/cinemata/cinematacms -p EnvironmentFile=/etc/cinematacms/app.env \
+     /home/cinemata/venv/bin/python manage.py fail_lost_encodings --web-beat-and-workers-stopped --apply
+   ```
+
+   If the command refuses, do not start the web application. Fix the cause as
+   [the guide](../docs/admin-guides/fail-lost-encodes.md) describes, and run it
+   again.
+6. Start the application units. Then encode the listed media again, as step 7
+   of [the guide](../docs/admin-guides/fail-lost-encodes.md#procedure)
+   describes.
 
 ## Nginx request handling
 
@@ -749,6 +1412,8 @@ the services, so a value such as `redis://...?heartbeat=5&login_method=AMQPLAIN`
 reads the same as in the services, where a shell would split it at the `&`.
 `count_tasks` asks the application for every broker URL that it reads tasks
 from or sends them to, and prints the tasks in each, as Celery reads its lists.
+It counts `long_tasks`, `short_tasks`, `whisper_tasks` and `email_tasks`, the
+only four queues that CinemataCMS defines, one for each Celery worker unit.
 `count_new_broker_keys` counts the keys in the database that the application
 connects to for `NEW_BROKER`. `worker_tasks` asks the four workers which
 queues they consume and which tasks they schedule, reserve and run. It names
@@ -859,7 +1524,7 @@ pgrep -af 'manage\.py'
    up to two hours.
 
    ```bash
-   for state in active reserved scheduled; do
+   for state in scheduled reserved active; do
      as_app celery -A cms inspect "$state" --timeout 10
    done
    count_tasks
@@ -1187,12 +1852,12 @@ older PostgreSQL keeps that cluster until you upgrade it with
 `deploy/upgrade-postgresql.sh`. The script handles exactly one cluster older
 than 18 and refuses to run when it finds more than one.
 
-On an Ubuntu 22.04 server, upgrade PostgreSQL before you
-[upgrade the server to Ubuntu 24.04](#upgrade-a-server-from-ubuntu-2204-to-2404).
-The release upgrade then keeps the 18 cluster, and you re-enable PGDG for 24.04
-with the other third-party sources. If the release upgrade runs first, it can
-add a PostgreSQL 16 cluster beside 14, and this script will not choose between
-them.
+Upgrade PostgreSQL before you
+[upgrade the server to a newer Ubuntu release](#upgrade-a-server-to-a-newer-ubuntu-release).
+The release upgrade then keeps the 18 cluster, and you re-enable PGDG for the
+new release with the other third-party sources. If the release upgrade runs
+first, it can add the new release's own PostgreSQL cluster beside the old one,
+such as 16 beside 14, and this script will not choose between them.
 
 The upgrade uses `pg_upgradecluster` in copy mode. The old cluster's data
 directory is not changed, so you can roll back until the application writes to

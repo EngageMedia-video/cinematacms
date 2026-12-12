@@ -91,6 +91,11 @@ def logged_error_messages(source, function_names):
     return messages
 
 
+def write_stub(path, script):
+    path.write_text(f"#!/bin/sh\n{textwrap.dedent(script).strip()}\n")
+    path.chmod(0o755)
+
+
 class FakeVictoriaMetricsHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)["query"][0]
@@ -1530,8 +1535,83 @@ class FullStackContractTests(unittest.TestCase):
         self.assertRegex(installer, r"prepare_service_logs\n\s+prepare_nginx_site_logs\n")
         self.assertRegex(installer, r"apt-get install -y acl ")
         self.assertIn(
-            'runuser -u otelcol-contrib -- test -r "$NGINX_SITE_LOG_DIR" -a -x "$NGINX_SITE_LOG_DIR"', installer
+            'runuser -u otelcol-contrib -- bash -c \'test -r "$1" -a -x "$1"\' bash "$NGINX_SITE_LOG_DIR"', installer
         )
+
+    def run_log_verification(self, app_log, site_log_dir):
+        """Run the installer's verify_log_ingestion with this user standing in for the collector."""
+        stubs = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # The /usr/bin/test of Ubuntu 26.04 (uutils) ignores supplementary groups, through which the collector reads
+        # these logs. So an external test must not decide here: one on the PATH approves everything, and one that is
+        # named by its full path refuses everything. Only the builtin of bash gives the right answer to both.
+        write_stub(
+            stubs / "runuser",
+            """
+            [ "$1 $2 $3" = "-u otelcol-contrib --" ] || exit 64
+            shift 3
+            case "$*" in *bin/test*|*'bin/['*) exit 1 ;; esac
+            exec "$@"
+            """,
+        )
+        write_stub(stubs / "test", "exit 0")
+        # VictoriaLogs answers with the record that the check expects.
+        write_stub(
+            stubs / "curl",
+            """
+            case "$*" in
+              *query=task_id:*)
+                echo 'Worker completed installer diagnostic redacted redacted-email'
+                echo '{"severity_text":"WARN","level":"WARN","logger.name":"installer.fixture"}' ;;
+              *'query="forbidden_'*) ;;
+              *) echo "$*" ;;
+            esac
+            """,
+        )
+        write_stub(stubs / "sleep", "exit 0")
+        return subprocess.run(
+            [
+                "bash",
+                "-c",
+                'source "$1"; APP_LOG_PATH="$2"; NGINX_SITE_LOG_DIR="$3"; VICTORIALOGS_PORT=9428; verify_log_ingestion',
+                "bash",
+                str(OBSERVABILITY / "install.sh"),
+                str(app_log),
+                str(site_log_dir),
+            ],
+            env={**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+        )
+
+    def collector_logs(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        app_log = directory / "app.json.log"
+        app_log.touch()
+        site_log_dir = directory / "nginx"
+        site_log_dir.mkdir()
+        return app_log, site_log_dir
+
+    def test_installer_accepts_logs_that_the_collector_can_read(self):
+        result = self.run_log_verification(*self.collector_logs())
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read every file")
+    def test_installer_refuses_logs_that_the_collector_cannot_read(self):
+        for unreadable, message in (
+            (0, "Collector cannot read application log"),
+            (1, "Collector cannot list nginx site log directory"),
+        ):
+            with self.subTest(message):
+                logs = self.collector_logs()
+                mode = logs[unreadable].stat().st_mode
+                logs[unreadable].chmod(0)
+                self.addCleanup(logs[unreadable].chmod, mode)
+
+                result = self.run_log_verification(*logs)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
 
     def test_nginx_access_regex_extracts_timings_from_the_cinematacms_format(self):
         collector = (OBSERVABILITY / "templates/otelcol.yml").read_text()
@@ -2125,14 +2205,58 @@ class FullStackContractTests(unittest.TestCase):
             self.assertIn(f"{component}_AMD64_SHA256", manifest)
             self.assertIn(f"{component}_ARM64_SHA256", manifest)
 
-    def test_celery_exporter_supports_ubuntu_2404_python(self):
+    def test_celery_exporter_installs_the_pinned_commit_with_the_system_python(self):
         manifest = (OBSERVABILITY / "manifest.env").read_text()
-        installer = (OBSERVABILITY / "install.sh").read_text()
+        # A full commit SHA, because the 0.12.2 tag declares Python <3.14 and Ubuntu 26.04 ships 3.14.
+        commit = re.search(r'^CELERY_EXPORTER_COMMIT="([0-9a-f]{40})"$', manifest, re.MULTILINE)
+        self.assertIsNotNone(commit, "CELERY_EXPORTER_COMMIT must be a full commit SHA")
+        archive = f"https://github.com/danihodovic/celery-exporter/archive/{commit.group(1)}.tar.gz"
+        # The interpreter of a virtual environment: it records each call, and its "pip show" fails.
+        venv_python = '#!/bin/sh\necho "venv-python $*" >> "$CALLS"\n[ "$3" != show ]\n'
 
-        # The exporter venv uses the system python3, 3.12 on Ubuntu 24.04. 0.12.2 declares >=3.11,<3.14.
-        self.assertIn('CELERY_EXPORTER_VERSION="0.12.2"', manifest)
-        self.assertIn('CELERY_EXPORTER_COMMIT="219ab3a1ce501b7153eb9825caa4558c0a74bc45"', manifest)
-        self.assertIn("sed -n 's/^Version: //p' || true", installer)
+        for server in ("without an exporter", "with an exporter environment that pip cannot read"):
+            with self.subTest(server):
+                directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                stubs = directory / "bin"
+                stubs.mkdir()
+                venv = directory / "install-root" / "celery-exporter"
+                template = directory / "venv-python"
+                write_stub(stubs / "apt-get", "exit 0")
+                # "python3 -m venv DIR" is the only call that the system interpreter serves here.
+                write_stub(
+                    stubs / "python3",
+                    f"""
+                    echo "system-python3 $*" >> "$CALLS"
+                    mkdir -p "$3/bin" && cp "{template}" "$3/bin/python"
+                    """,
+                )
+                template.write_text(venv_python)
+                template.chmod(0o755)
+                if server != "without an exporter":
+                    (venv / "bin").mkdir(parents=True)
+                    shutil.copy(template, venv / "bin" / "python")
+                calls = directory / "calls"
+
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        'source "$1"; source "$SCRIPT_DIR/manifest.env"; INSTALL_ROOT="$2"; install_celery_exporter',
+                        "bash",
+                        str(OBSERVABILITY / "install.sh"),
+                        str(venv.parent),
+                    ],
+                    env={**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "CALLS": str(calls)},
+                    capture_output=True,
+                    text=True,
+                )
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                recorded = calls.read_text().splitlines()
+                self.assertIn(f"system-python3 -m venv {venv}", recorded)
+                installs = [call for call in recorded if call.startswith("venv-python -m pip install ")]
+                self.assertEqual(len(installs), 1, recorded)
+                self.assertIn(f" prometheus-exporter-celery @ {archive} ", installs[0])
 
     def test_celery_exporter_installs_the_redis_transport_dependencies(self):
         installer = (OBSERVABILITY / "install.sh").read_text()

@@ -1,5 +1,5 @@
 #!/bin/bash
-# should be run as root and only on Ubuntu 24.04
+# should be run as root and only on Ubuntu 24.04 or 26.04
 
 usage() {
     cat <<'EOF'
@@ -43,8 +43,10 @@ check_supported_platform() {
     [ -r "$os_release_file" ] || fail "cannot read OS information from $os_release_file"
     os_id=$(read_os_release_value ID "$os_release_file")
     os_version=$(read_os_release_value VERSION_ID "$os_release_file")
-    [ "$os_id" = "ubuntu" ] && [ "$os_version" = "24.04" ] || \
-        fail "Ubuntu 24.04 is required; found ${os_id:-unknown} ${os_version:-unknown}"
+    case "$os_id $os_version" in
+        "ubuntu 24.04"|"ubuntu 26.04") ;;
+        *) fail "Ubuntu 24.04 or 26.04 is required; found ${os_id:-unknown} ${os_version:-unknown}" ;;
+    esac
     command -v dpkg >/dev/null 2>&1 || fail "dpkg is required to detect the system architecture"
 
     SYSTEM_ARCHITECTURE=$(dpkg --print-architecture)
@@ -53,7 +55,7 @@ check_supported_platform() {
         *) fail "supported architectures are amd64 and arm64; found $SYSTEM_ARCHITECTURE" ;;
     esac
 
-    echo "Supported platform: Ubuntu 24.04 ($SYSTEM_ARCHITECTURE)"
+    echo "Supported platform: Ubuntu $os_version ($SYSTEM_ARCHITECTURE)"
 }
 
 validate_domain() {

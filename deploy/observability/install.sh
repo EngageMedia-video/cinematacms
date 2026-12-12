@@ -722,9 +722,10 @@ verify_log_ingestion() {
   local readable_prefix="Worker completed installer diagnostic"
   local response
   [[ -f "$APP_LOG_PATH" ]] || fail "application log does not exist: $APP_LOG_PATH"
-  runuser -u otelcol-contrib -- test -r "$APP_LOG_PATH" \
+  # bash's test, not /usr/bin/test: the uutils test of Ubuntu 26.04 ignores supplementary groups.
+  runuser -u otelcol-contrib -- bash -c 'test -r "$1"' bash "$APP_LOG_PATH" \
     || fail "Collector cannot read application log: $APP_LOG_PATH"
-  runuser -u otelcol-contrib -- test -r "$NGINX_SITE_LOG_DIR" -a -x "$NGINX_SITE_LOG_DIR" \
+  runuser -u otelcol-contrib -- bash -c 'test -r "$1" -a -x "$1"' bash "$NGINX_SITE_LOG_DIR" \
     || fail "Collector cannot list nginx site log directory: $NGINX_SITE_LOG_DIR"
   printf '{"event":"%s","message":"%s","severity":"INFO","recipient_ref":"fixture-ref","email":"%s","context":{"token":"%s"}}\n' \
     "$token" "$forbidden_body" "$forbidden" "$forbidden_nested" >> "$APP_LOG_PATH"
