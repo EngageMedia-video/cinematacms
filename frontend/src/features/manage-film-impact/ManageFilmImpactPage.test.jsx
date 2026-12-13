@@ -192,6 +192,31 @@ describe('ManageFilmImpactPage', () => {
 		expect(requests[0].url.searchParams.get('ordering')).toBe('desc');
 	});
 
+	it('shows the film, linked to its page, and the submitter under each entry title', async () => {
+		const DELTA = {
+			...SEMINAR,
+			media: { friendly_token: 'delta', title: 'Voices from the Delta', url: 'http://testserver/view?m=delta' },
+			user: { username: 'mai.n', name: 'Mai' },
+		};
+		serve({ list: () => page([entry(), DELTA]) });
+		renderPage();
+		await screen.findByRole('table', { name: 'Impact entries' });
+
+		expect(screen.getByRole('columnheader', { name: 'Entry' })).toBeInTheDocument();
+		const forum = rowFor('Screened at a youth climate forum in Vientiane');
+		expect(within(forum).getByRole('link', { name: 'Rivers Remember' })).toHaveAttribute(
+			'href',
+			'http://testserver/view?m=rivers'
+		);
+		expect(within(forum).getByText(/lintang\.docs/)).toBeInTheDocument();
+		const seminar = rowFor('Assigned in an environmental journalism seminar');
+		expect(within(seminar).getByRole('link', { name: 'Voices from the Delta' })).toHaveAttribute(
+			'href',
+			'http://testserver/view?m=delta'
+		);
+		expect(within(seminar).getByText(/mai\.n/)).toBeInTheDocument();
+	});
+
 	it('shows each category with the emblem the film page uses', async () => {
 		serve({
 			list: () =>

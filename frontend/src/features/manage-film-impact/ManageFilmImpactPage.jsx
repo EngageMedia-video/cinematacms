@@ -169,17 +169,31 @@ function FilmImpactManager({ config }) {
 		},
 		{
 			key: 'title',
-			label: 'Title',
+			label: 'Entry',
 			className: 'max-w-[300px] max-sm:block max-sm:max-w-none max-sm:py-1',
+			// The film, linked to its page, and the submitter sit under the title, so a row says
+			// which film the screening or feature is about.
 			render: (row) => (
-				<button
-					type="button"
-					disabled={reviewOff(row)}
-					onClick={() => openReview(row)}
-					className="body-body-14-bold line-clamp-2 rounded-[2px] border-0 bg-transparent p-0 text-left text-text-strong enabled:cursor-pointer enabled:hover:underline"
-				>
-					{row.title}
-				</button>
+				<div className="flex min-w-0 flex-col items-start gap-0.5">
+					<button
+						type="button"
+						disabled={reviewOff(row)}
+						onClick={() => openReview(row)}
+						className="body-body-14-bold line-clamp-2 rounded-[2px] border-0 bg-transparent p-0 text-left text-text-strong enabled:cursor-pointer enabled:hover:underline"
+					>
+						{row.title}
+					</button>
+					<p className="body-body-12-regular m-0 text-text-muted">
+						<a
+							href={row.media.url}
+							className="body-body-12-medium text-text-link hover:text-text-link-hover"
+						>
+							{row.media.title}
+						</a>
+						{' · '}
+						{row.user.username}
+					</p>
+				</div>
 			),
 		},
 		{
