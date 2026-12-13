@@ -217,6 +217,29 @@ describe('ManageFilmImpactPage', () => {
 		expect(within(seminar).getByText(/mai\.n/)).toBeInTheDocument();
 	});
 
+	it('names a film with no title as an untitled video, in the row and in the drawer', async () => {
+		const user = userEvent.setup();
+		const untitled = {
+			...SEMINAR,
+			media: { friendly_token: 'notitle', title: '', url: 'http://testserver/view?m=notitle' },
+		};
+		serve({ list: () => page([untitled]), detail: () => [200, untitled] });
+		renderPage();
+		await screen.findByRole('table', { name: 'Impact entries' });
+
+		const row = rowFor(SEMINAR.title);
+		expect(within(row).getByRole('link', { name: 'Untitled video' })).toHaveAttribute(
+			'href',
+			'http://testserver/view?m=notitle'
+		);
+		await user.click(within(row).getByRole('button', { name: 'REVIEW' }));
+		const drawer = await screen.findByRole('dialog', { name: 'Review entry' });
+		expect(within(drawer).getByRole('link', { name: 'Untitled video' })).toHaveAttribute(
+			'href',
+			'http://testserver/view?m=notitle'
+		);
+	});
+
 	it('shows each category with the emblem the film page uses', async () => {
 		serve({
 			list: () =>

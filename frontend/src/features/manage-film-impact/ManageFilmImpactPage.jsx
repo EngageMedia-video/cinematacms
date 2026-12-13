@@ -13,7 +13,7 @@ import {
 } from '../manage';
 import { CategoryEmblem } from './components/CategoryEmblem';
 import { FilmImpactFilters } from './components/FilmImpactFilters';
-import { ReviewDrawer, STATUS_TONES } from './components/ReviewDrawer';
+import { ReviewDrawer, STATUS_TONES, filmTitle } from './components/ReviewDrawer';
 import {
 	APPROVE_ACTION_CLASSES,
 	APPROVE_FILL,
@@ -188,7 +188,7 @@ function FilmImpactManager({ config }) {
 							href={row.media.url}
 							className="body-body-12-medium text-text-link hover:text-text-link-hover"
 						>
-							{row.media.title}
+							{filmTitle(row.media)}
 						</a>
 						{' · '}
 						{row.user.username}
