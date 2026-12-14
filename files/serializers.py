@@ -758,7 +758,7 @@ class PlaylistDetailSerializer(PlaylistViewerFieldsMixin, serializers.ModelSeria
 
 
 class PlaylistEntrySerializer(serializers.Serializer):
-    playlist_media_id = serializers.IntegerField(required=False, allow_null=True)
+    playlist_media_id = serializers.IntegerField()
 
 
 class CommentSerializer(serializers.ModelSerializer):

@@ -2537,13 +2537,13 @@ class PlaylistDetail(APIView):
         Without it every copy is returned: the film page's toggle means the
         film is not on the playlist at all.
         """
+        entries = PlaylistMedia.objects.filter(playlist=playlist, media=media)
+        if "playlist_media_id" not in request.data:
+            return entries
+        # A sent but null or blank id is rejected, never read as "every copy".
         entry = PlaylistEntrySerializer(data=request.data)
         entry.is_valid(raise_exception=True)
-        entry_id = entry.validated_data.get("playlist_media_id")
-        entries = PlaylistMedia.objects.filter(playlist=playlist, media=media)
-        if entry_id is None:
-            return entries
-        entries = entries.filter(pk=entry_id)
+        entries = entries.filter(pk=entry.validated_data["playlist_media_id"])
         if not entries.exists():
             raise ValidationError({"playlist_media_id": ["Not an entry of this media on this playlist."]})
         return entries

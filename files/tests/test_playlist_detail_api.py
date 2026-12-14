@@ -1,3 +1,5 @@
+from urllib.parse import urlencode
+
 from django.test import TestCase
 
 from files.models import Playlist, PlaylistMedia
@@ -310,6 +312,16 @@ class PlaylistDuplicateEntryTests(TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(self.listed(), ["Trailer", "Film B", "Trailer", "Film A"])
 
+    def test_blank_entry_id_in_a_form_is_rejected(self):
+        response = self.client.put(
+            self.url,
+            urlencode({"type": "remove", "media_friendly_token": self.trailer.friendly_token, "playlist_media_id": ""}),
+            content_type="application/x-www-form-urlencoded",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.listed(), ["Trailer", "Film A", "Film B", "Trailer"])
+
     def test_entry_id_that_does_not_name_a_copy_of_this_film_here_is_rejected(self):
         other_playlist = Playlist.objects.create(title="Other", user=self.owner)
         other_trailer = PlaylistMedia.objects.create(playlist=other_playlist, media=self.trailer, ordering=1)
@@ -321,6 +333,8 @@ class PlaylistDuplicateEntryTests(TestCase):
             "a fraction": 1.5,
             "a boolean": True,
             "a list": [self.last_trailer.pk],
+            "null": None,
+            "blank": "",
         }
         for action, extra in (("remove", {}), ("ordering", {"ordering": 1})):
             for name, entry_id in cases.items():

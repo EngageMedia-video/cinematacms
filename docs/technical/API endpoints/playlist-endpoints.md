@@ -207,7 +207,7 @@ Update playlist metadata or add/remove videos.
 - `thumbnail` (file, optional): New thumbnail image file.  
 - `action` (string, required for video operations): One of "add", "remove", or "ordering"
 - `media_friendly_token` (string, required for add/remove): Token of the video to add/remove
-- `playlist_media_id` (integer, optional for remove/ordering): The `playlist_media_id` of one entry from the playlist detail. A video can be on a playlist more than once; with this field only that entry is removed or moved. Without it, remove deletes every entry of the video and ordering moves its first entry.
+- `playlist_media_id` (integer, optional for remove/ordering): The `playlist_media_id` of one entry from the playlist detail. When sent, it must be an integer; `null` or an empty value is rejected. A video can be on a playlist more than once; with this field only that entry is removed or moved. Without it, remove deletes every entry of the video and ordering moves its first entry.
 - `media_ids` (array of strings, optional for ordering): New order of media items
 
 ### Video Addition Rules
