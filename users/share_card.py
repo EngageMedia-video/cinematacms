@@ -1,7 +1,8 @@
 """The image a profile link shows when it is shared on social platforms (#849).
 
-The card follows the Figma "OG CARDS" frame (420x221), drawn at 1200x630. The ripple, logo and
-icons in ``share_card_assets/`` were rasterized from that frame at this size.
+The card follows the Figma "OG CARDS" frame (420x221), drawn at 1200x630. The ripple and icons in
+``share_card_assets/`` were rasterized from that frame at this size. The logo is the site's own, the one the topbar
+shows (settings.PORTAL_LOGO_DESKTOP).
 """
 
 import bisect
@@ -15,14 +16,17 @@ import struct
 import tempfile
 import unicodedata
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
+import resvg_py
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.staticfiles import finders
+from django.core.exceptions import SuspiciousFileOperation
 from django.db import transaction
 from django.utils import timezone
-from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError, features
+from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError, features
 
 from files import helpers
 from files.models import CommunityImpact, Media, listed_q
@@ -32,10 +36,13 @@ logger = logging.getLogger(__name__)
 WIDTH, HEIGHT = 1200, 630
 SCALE = WIDTH / 420
 CARD_DIR = "profile_cards"
+# The Figma logo slot is 21 high. A wide logo may reach as far as the name below it, 228 wide.
+LOGO_HEIGHT = round(21 * SCALE)
+LOGO_MAX_WIDTH = round(228 * SCALE)
 # The generic image the other public pages share.
 FALLBACK_IMAGE = "userlogos/cinemata_share_banner-01.png"
 # Bump when the drawing changes, so every card gets a new address and platforms fetch it again.
-DESIGN_VERSION = "1"
+DESIGN_VERSION = "2"
 ASSETS = Path(__file__).resolve().parent / "share_card_assets"
 INTER_CSS = Path(settings.BASE_DIR) / "static" / "lib" / "Inter" / "inter.css"
 # Tried in this order for the characters Inter lacks (fonts/README.md). Han, kana and Hangul need no shaping.
@@ -200,6 +207,9 @@ class ProfileCard:
     details: tuple
     photo: str | None
     gradient: str
+    logo: str | None = None
+    # The logo file's SHA-256, so a new logo gives every card a new address.
+    logo_version: str = ""
 
     @classmethod
     def for_user(cls, user):
@@ -227,26 +237,40 @@ class ProfileCard:
         )
         if impact:
             details.append(("impact", f"{impact} {'impact entry' if impact == 1 else 'impact entries'}"))
+        logo, logo_version = _site_logo()
         return cls(
             name=name,
             handle=handle,
             details=tuple(details),
             photo=_photo_path(user),
             gradient=user_gradient(user),
+            logo=logo,
+            logo_version=logo_version,
         )
 
     def digest(self):
         photo_version = ""
         if self.photo:
             photo_version = f"{self.photo}:{os.path.getmtime(self.photo)}"
-        parts = [DESIGN_VERSION, self.name, self.handle, repr(self.details), photo_version, self.gradient]
+        parts = [
+            DESIGN_VERSION,
+            self.name,
+            self.handle,
+            repr(self.details),
+            photo_version,
+            self.gradient,
+            self.logo_version,
+        ]
         return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()[:16]
 
     def render(self):
         gradient = GRADIENTS[self.gradient]
         card = _linear_gradient(gradient.stops, GRADIENT_ANGLE, (WIDTH, HEIGHT)).convert("RGBA")
         card.alpha_composite(_asset("ripple.png"))
-        card.alpha_composite(_asset("logo.png"), (_px(20.3), _px(20.8)))
+        logo = _logo_image(self.logo, self.logo_version) if self.logo else None
+        if logo:
+            # A logo too wide for the slot is drawn shorter, in the middle of the slot's height.
+            card.alpha_composite(logo, (_px(20.3), _px(20.8) + (LOGO_HEIGHT - logo.height) // 2))
         draw = ImageDraw.Draw(card)
         self._draw_name_block(draw)
         self._draw_details(card, draw)
@@ -324,6 +348,47 @@ def joined_label(date_added, now=None):
 
 def _local_date(moment):
     return timezone.localdate(moment) if timezone.is_aware(moment) else moment.date()
+
+
+def _site_logo():
+    """Return the path and SHA-256 of the logo the topbar shows, or (None, "") when it is unset or missing."""
+    if not settings.PORTAL_LOGO_DESKTOP:
+        return None, ""
+    try:
+        path = finders.find(settings.PORTAL_LOGO_DESKTOP)
+        if path is None:
+            return None, ""
+        with open(path, "rb") as logo:
+            return path, hashlib.file_digest(logo, "sha256").hexdigest()
+    except (OSError, SuspiciousFileOperation) as error:
+        logger.warning("The site logo could not be read for the share card: %s", type(error).__name__)
+        return None, ""
+
+
+@lru_cache(maxsize=1)
+def _logo_image(path, version):
+    """Return the logo fitted to the card's logo slot, or None when it cannot be drawn.
+
+    ``version``, the file's SHA-256, keys the cache, so a new logo is drawn again.
+    """
+    try:
+        if path.lower().endswith(".svg"):
+            # resvg keeps the logo's proportions when it is given one side.
+            logo = _svg_image(path, height=LOGO_HEIGHT)
+            if logo.width > LOGO_MAX_WIDTH:
+                logo = _svg_image(path, width=LOGO_MAX_WIDTH)
+            return logo
+        with Image.open(path) as source:
+            return ImageOps.contain(source.convert("RGBA"), (LOGO_MAX_WIDTH, LOGO_HEIGHT), Image.Resampling.LANCZOS)
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
+        # UnidentifiedImageError is an OSError; resvg raises ValueError for a file that is not SVG.
+        logger.warning("The site logo could not be drawn on the share card: %s", type(error).__name__)
+        return None
+
+
+def _svg_image(path, **size):
+    with Image.open(io.BytesIO(resvg_py.svg_to_bytes(svg_path=path, **size))) as image:
+        return image.convert("RGBA")
 
 
 def _photo_path(user):

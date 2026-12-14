@@ -10,14 +10,16 @@ MediaCMS.site = {
             position: 'sidebar',    // Valid values: 'header', 'sidebar'.
         },
     },
+    // Set the logo files with PORTAL_LOGO_DESKTOP and PORTAL_LOGO_MOBILE, so profile share cards draw the same
+    // logo (docs/customization/site-branding.md).
     logo:{
         desktop:{
-            img: "",
-            svg: "{{FRONTEND_HOST}}/static/images/placeholder-logo-desktop.svg"
+            img: "{{ PORTAL_LOGO.desktop.img|escapejs }}",
+            svg: "{{ PORTAL_LOGO.desktop.svg|escapejs }}"
         },
         mobile:{
-            img: "",
-            svg: "{{FRONTEND_HOST}}/static/images/placeholder-logo-mobile.svg"
+            img: "{{ PORTAL_LOGO.mobile.img|escapejs }}",
+            svg: "{{ PORTAL_LOGO.mobile.svg|escapejs }}"
         },
     },
     pages: {

@@ -4,6 +4,7 @@ import waffle
 from django.apps import apps
 from django.conf import settings
 from django.db import DatabaseError
+from django.templatetags.static import static
 
 from cms.analytics import analytics_context, umami_report_url
 
@@ -36,6 +37,14 @@ def _switch(name, fallback_setting):
         return getattr(settings, fallback_setting, False)
 
 
+def _logo_urls(frontend_host, path):
+    """The logo's address in the field site.html has for its type: svg for an SVG file, img for another image."""
+    if not path:
+        return {"img": "", "svg": ""}
+    url = f"{frontend_host}{static(path)}"
+    return {"img": "", "svg": url} if path.lower().endswith(".svg") else {"img": url, "svg": ""}
+
+
 def stuff(request):
     ret = {}
     ret.update(analytics_context(request))
@@ -46,6 +55,10 @@ def stuff(request):
     else:
         ret["FRONTEND_HOST"] = settings.FRONTEND_HOST
     ret["PORTAL_NAME"] = settings.PORTAL_NAME
+    ret["PORTAL_LOGO"] = {
+        "desktop": _logo_urls(ret["FRONTEND_HOST"], settings.PORTAL_LOGO_DESKTOP),
+        "mobile": _logo_urls(ret["FRONTEND_HOST"], settings.PORTAL_LOGO_MOBILE),
+    }
     ret["LOAD_FROM_CDN"] = _switch("load_from_cdn", "LOAD_FROM_CDN")
     ret["CAN_LOGIN"] = _switch("login_allowed", "LOGIN_ALLOWED")
     ret["CAN_REGISTER"] = _switch("register_allowed", "REGISTER_ALLOWED")

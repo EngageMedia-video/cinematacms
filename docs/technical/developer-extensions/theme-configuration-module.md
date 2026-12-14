@@ -66,6 +66,11 @@ THEME = {
 Configure a logo file per breakpoint. The topbar background is the same in
 light and dark theme, so no per-mode variant is needed.
 
+`templates/config/installation/site.html` fills these fields from the
+`PORTAL_LOGO_DESKTOP` and `PORTAL_LOGO_MOBILE` settings: an SVG file goes in
+`svg`, and another image in `img`. See
+[site branding](../../customization/site-branding.md).
+
 #### `logo.desktop`
 
 - **`img`**: `string` Image URL for the desktop logo (`sm:` and up).

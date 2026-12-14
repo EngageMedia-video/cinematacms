@@ -20,6 +20,11 @@ from .settings_utils import get_whisper_cpp_paths
 
 # PORTAL SETTINGS
 PORTAL_NAME = os.getenv("PORTAL_NAME", "EngageMedia Video")
+# The site logo, as paths under the static directories; empty shows none (docs/customization/site-branding.md).
+# The topbar shows the desktop file from the sm breakpoint and the mobile one below it. Profile share cards draw the
+# desktop file.
+PORTAL_LOGO_DESKTOP = os.getenv("PORTAL_LOGO_DESKTOP", "images/placeholder-logo-desktop.svg")
+PORTAL_LOGO_MOBILE = os.getenv("PORTAL_LOGO_MOBILE", "images/placeholder-logo-mobile.svg")
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Europe/London"
 ALLOWED_HOSTS = env_csv("ALLOWED_HOSTS", ["127.0.0.1", "localhost"])
