@@ -103,18 +103,21 @@ Returns full details of the playlist including list of media items based on user
       "title": "Public Video",
       "state": "public",
       "friendly_token": "abc123",
+      "playlist_media_id": 11,
       "thumbnail_url": "/media/thumbnails/public.jpg"
     },
     {
       "title": "Unlisted Video",
       "state": "unlisted",
       "friendly_token": "def456",
+      "playlist_media_id": 12,
       "thumbnail_url": "/media/thumbnails/unlisted.jpg"
     },
     {
       "title": "Restricted Video",
       "state": "restricted",
       "friendly_token": "ghi789",
+      "playlist_media_id": 13,
       "thumbnail_url": "/media/thumbnails/restricted.jpg"
     }
   ],
@@ -204,6 +207,7 @@ Update playlist metadata or add/remove videos.
 - `thumbnail` (file, optional): New thumbnail image file.  
 - `action` (string, required for video operations): One of "add", "remove", or "ordering"
 - `media_friendly_token` (string, required for add/remove): Token of the video to add/remove
+- `playlist_media_id` (integer, optional for remove/ordering): The `playlist_media_id` of one entry from the playlist detail. A video can be on a playlist more than once; with this field only that entry is removed or moved. Without it, remove deletes every entry of the video and ordering moves its first entry.
 - `media_ids` (array of strings, optional for ordering): New order of media items
 
 ### Video Addition Rules
@@ -220,6 +224,7 @@ Update playlist metadata or add/remove videos.
 
 - `400 invalid or not specified action`: The action field is missing or invalid.
 - `400 invalid media_ids`: One or more media IDs are invalid or missing.
+- `400 playlist_media_id`: The value is not an integer, or not an entry of this video on this playlist.
 - `401 authentication credentials were not provided`: Request lacks valid authentication token.
 - `403 permission denied`: User lacks permission to update this playlist.
 - `403 insufficient permissions to access this video`: User cannot add this video type to playlists.
