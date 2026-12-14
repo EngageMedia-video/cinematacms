@@ -195,3 +195,33 @@ describe('VideoViewer at the end of a playlist item', () => {
 		delete MediaPageStore.values['playlist-previous-media'];
 	});
 });
+
+describe('VideoViewer seek preview', () => {
+	afterEach(() => {
+		vi.clearAllMocks();
+	});
+
+	// The site config template emits the site URL with a trailing slash, and the
+	// server answers "https://host//media/..." with a 404, which left the seek
+	// preview as an empty box.
+	it('loads the sprite sheet from a single-slash URL when the site URL ends in a slash', () => {
+		const container = document.body.appendChild(document.createElement('div'));
+		render(
+			<VideoViewer
+				data={{
+					...MEDIA,
+					sprites_url: '/media/original/thumbnails/user/jay/a.mp4sprites.jpg?v=1',
+					sprite_num_secs: 10,
+				}}
+				siteUrl="https://cinemata.test/"
+				inEmbed={false}
+				fullscreenContainerRef={{ current: container }}
+			/>,
+			{ container }
+		);
+
+		expect(fakePlayer.props.previewSprite.url).toBe(
+			'https://cinemata.test/media/original/thumbnails/user/jay/a.mp4sprites.jpg?v=1'
+		);
+	});
+});
