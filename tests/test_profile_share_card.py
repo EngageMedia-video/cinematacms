@@ -512,8 +512,8 @@ class ShareCardSiteLogoTests(ProfileShareCardTestCase):
             return card.convert("RGB").crop(self.SLOT)
 
     def assertNoLogo(self, slot):
-        # The background is no brighter than (112, 112, 112) in the slot; the white of a logo would be.
-        self.assertLess(max(min(pixel) for pixel in slot.get_flattened_data()), 150)
+        # No channel of the teal background passes 120 in the slot. A red, blue or white logo reaches 220 in one.
+        self.assertLess(max(max(pixel) for pixel in slot.get_flattened_data()), 150)
 
     def assertRed(self, pixel):
         red, green, blue = pixel

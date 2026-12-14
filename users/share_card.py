@@ -387,6 +387,8 @@ def _logo_image(path, version):
 
 
 def _svg_image(path, **size):
+    # No resources_dir: the topbar shows the logo in an <img>, where browsers load no file the SVG links to, so the
+    # card leaves those files out too. An image embedded as a data: URI is drawn in both.
     with Image.open(io.BytesIO(resvg_py.svg_to_bytes(svg_path=path, **size))) as image:
         return image.convert("RGBA")
 

@@ -24,7 +24,12 @@ class SiteLogoConfigTests(TestCase):
         # The values are JavaScript strings, whose \u escapes JSON reads the same way.
         return {key: json.loads(f'"{value}"') for key, value in match.groupdict().items()}
 
-    def test_a_fresh_install_shows_the_placeholder_logos(self):
+    # The paths cms/settings.py defaults to, set here so that a developer's .env cannot change them.
+    @override_settings(
+        PORTAL_LOGO_DESKTOP="images/placeholder-logo-desktop.svg",
+        PORTAL_LOGO_MOBILE="images/placeholder-logo-mobile.svg",
+    )
+    def test_the_placeholder_logos_reach_the_topbar(self):
         self.assertEqual(
             self.site_logo(),
             {
