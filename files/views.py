@@ -29,7 +29,7 @@ from django.utils import timezone
 from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import permissions, status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.parsers import (
     FileUploadParser,
     FormParser,
@@ -148,6 +148,7 @@ from .serializers import (
     MediaSearchSerializer,
     MediaSerializer,
     PlaylistDetailSerializer,
+    PlaylistEntrySerializer,
     PlaylistSerializer,
     PrivateJournalNoteSerializer,
     SingleMediaSerializer,
@@ -2529,6 +2530,24 @@ class PlaylistDetail(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+    def get_entries(self, request, playlist, media):
+        """Return the rows of `media` on `playlist` that a remove or ordering request acts on.
+
+        `playlist_media_id` names one copy of a film listed more than once.
+        Without it every copy is returned: the film page's toggle means the
+        film is not on the playlist at all.
+        """
+        entry = PlaylistEntrySerializer(data=request.data)
+        entry.is_valid(raise_exception=True)
+        entry_id = entry.validated_data.get("playlist_media_id")
+        entries = PlaylistMedia.objects.filter(playlist=playlist, media=media)
+        if entry_id is None:
+            return entries
+        entries = entries.filter(pk=entry_id)
+        if not entries.exists():
+            raise ValidationError({"playlist_media_id": ["Not an entry of this media on this playlist."]})
+        return entries
+
     def get(self, request, friendly_token, format=None):
         # Try cache first
         user_id = request.user.id if request.user.is_authenticated else None
@@ -2554,14 +2573,18 @@ class PlaylistDetail(APIView):
                 "media__tags",
             )
         )
-        accessible_media = [playlist_media.media for playlist_media in playlist_media_queryset]
-
-        playlist_media_serializer = MediaSerializer(accessible_media, many=True, context={"request": request})
+        entries = list(playlist_media_queryset)
+        playlist_media = MediaSerializer(
+            [entry.media for entry in entries], many=True, context={"request": request}
+        ).data
+        # A film can be listed twice, so the row id is what tells its copies apart.
+        for item, entry in zip(playlist_media, entries, strict=True):
+            item["playlist_media_id"] = entry.pk
 
         ret = serializer.data
-        ret["playlist_media"] = playlist_media_serializer.data
+        ret["playlist_media"] = playlist_media
         # needed for index page featured
-        ret["results"] = playlist_media_serializer.data[:8]
+        ret["results"] = playlist_media[:8]
 
         # Cache the result
         set_cached_result(cache_key, ret, PLAYLIST_DETAIL_TIMEOUT)
@@ -2651,14 +2674,17 @@ class PlaylistDetail(APIView):
                             status=status.HTTP_201_CREATED,
                         )
                 elif action == "remove":
-                    PlaylistMedia.objects.filter(playlist=playlist, media=media).delete()
+                    self.get_entries(request, playlist, media).delete()
                     return Response(
                         {"detail": "media removed from Playlist"},
                         status=status.HTTP_201_CREATED,
                     )
                 elif action == "ordering":
                     if ordering:
-                        playlist.set_ordering(media, ordering)
+                        entry = self.get_entries(request, playlist, media).first()
+                        if entry and ordering > 0:
+                            entry.ordering = ordering
+                            entry.save()
                         return Response(
                             {"detail": "new ordering set"},
                             status=status.HTTP_201_CREATED,
