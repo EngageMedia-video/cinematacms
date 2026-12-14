@@ -2375,16 +2375,6 @@ class Playlist(models.Model):
             return helpers.url_from_path(self.user.logo.name)
         return None
 
-    def set_ordering(self, media, ordering):
-        if media not in self.media.all():
-            return False
-        pm = PlaylistMedia.objects.filter(playlist=self, media=media).first()
-        if pm and isinstance(ordering, int) and ordering > 0:
-            pm.ordering = ordering
-            pm.save()
-            return True
-        return False
-
     def save(self, **kwargs):
         #        strip_text_items = ['title', 'description']
         #       for item in strip_text_items:
