@@ -1,6 +1,6 @@
 import PropTypes from 'prop-types';
 import { useId } from 'react';
-import { Dialog, DialogContent } from '../../../shared/components';
+import { Button, Dialog, DialogClose, DialogContent, Icon } from '../../../shared/components';
 import { cn } from '../../../shared/utils/classNames';
 import rippleDecoration from './assets/impact-ripple.svg';
 import { ImpactGroupHeading } from './ImpactGroup';
@@ -34,7 +34,20 @@ export function ImpactGroupDialog({
 					className="pointer-events-none absolute right-[-130px] bottom-[-120px] h-[295px] w-[298px] invert dark:invert-0"
 				/>
 				<div className="relative flex max-h-[70vh] flex-col gap-8 overflow-y-auto p-6">
-					<ImpactGroupHeading as="h2" id={headingId} count={count} iconKey={iconKey} title={title} />
+					<div className="flex items-center justify-between gap-4">
+						<ImpactGroupHeading as="h2" id={headingId} count={count} iconKey={iconKey} title={title} />
+						<DialogClose>
+							<Button
+								type="button"
+								variant="icon"
+								size="sm"
+								aria-label="Close"
+								// The orange of ADD IMPACT, and its hover shade.
+								className="shrink-0 text-bg-secondary hover:text-bg-secondary-hover"
+								icon={<Icon name="close" decorative />}
+							/>
+						</DialogClose>
+					</div>
 					<ul
 						aria-labelledby={headingId}
 						className={cn(
