@@ -5,6 +5,7 @@ import { cn } from '../../../shared/utils/classNames';
 import { IMPACT_FORM_FIELDS } from './impactFormFields';
 import { getSafeHref } from './utils/formatDate';
 import { impactYear } from './utils/groupImpactEntries';
+import { reviewUrlFromFilm } from './utils/reviewReturn';
 
 const STATUS_BADGES = {
 	approved: { label: 'APPROVED', color: 'bg/status-approved' },
@@ -44,7 +45,8 @@ function entryDetails(entry) {
 }
 
 function EntryActions({ entry, onDelete, onEdit, onThank }) {
-	const reviewUrl = entry.viewer_review_url || '';
+	// The review page sends the reviewer back here once they approve or save.
+	const reviewUrl = reviewUrlFromFilm(entry.viewer_review_url);
 	// An entry waiting for a moderator's review offers REVIEW alone; the review page edits,
 	// approves, or rejects it. Only categories the form can edit offer EDIT.
 	const canEdit = Boolean(!reviewUrl && entry.viewer_can_edit && onEdit && IMPACT_FORM_FIELDS[entry.category]);

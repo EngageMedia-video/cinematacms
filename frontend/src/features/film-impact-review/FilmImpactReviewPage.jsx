@@ -1,11 +1,14 @@
 import '../../static/css/tailwind.css';
 import PropTypes from 'prop-types';
 import { useEffect, useState } from 'react';
+import { ManageToast } from '../manage/components/ManageToast';
 import { Badge, Card, Icon, Text } from '../shared/components';
 import { ImpactForm } from '../video-viewer/components/community-impact/AddImpactDialog';
 import '../video-viewer/components/community-impact/AddImpactDialog.css';
 import { getImpactIconConfig } from '../video-viewer/components/community-impact/impactIcons';
 import { formatImpactDate } from '../video-viewer/components/community-impact/utils/formatDate';
+import { filmImpactTabUrl, isReviewFromFilm } from '../video-viewer/components/community-impact/utils/reviewReturn';
+import { navigateTo } from './navigateTo';
 
 const STATUS_BADGES = {
 	approved: { label: 'APPROVED', color: 'bg/status-approved' },
@@ -16,6 +19,16 @@ const STATUS_BADGES = {
 const SAVE_ACTION = { intent: 'save', label: 'SAVE CHANGES', busyLabel: 'SAVING...' };
 const APPROVE_ACTION = { intent: 'approve', label: 'APPROVE', busyLabel: 'APPROVING...' };
 const FALLBACK_ERROR = 'The impact could not be saved. Please try again.';
+const SAVED_MESSAGES = {
+	approve: 'Impact approved. It now shows on the film page.',
+	save: 'Changes saved.',
+};
+const RETURNING_MESSAGES = {
+	approve: 'Impact approved. Returning to the film…',
+	save: 'Changes saved. Returning to the film…',
+};
+// Long enough to read the message before the film page loads.
+export const RETURN_TO_FILM_DELAY_MS = 2000;
 
 export function getFilmImpactReviewConfig() {
 	return (typeof window !== 'undefined' && window.MediaCMS?.filmImpactReviewPage) || {};
@@ -133,7 +146,10 @@ export function FilmImpactReviewPage({ config = getFilmImpactReviewConfig() }) {
 	const [loadState, setLoadState] = useState('loading');
 	const [submitting, setSubmitting] = useState(false);
 	const [submitError, setSubmitError] = useState(null);
-	const [message, setMessage] = useState('');
+	const [toast, setToast] = useState('');
+	// A reviewer who came from the film's REVIEW button goes back to the film after a save.
+	const [fromFilm] = useState(() => isReviewFromFilm(window.location.search));
+	const [returnUrl, setReturnUrl] = useState('');
 
 	useEffect(() => {
 		let active = true;
@@ -157,10 +173,19 @@ export function FilmImpactReviewPage({ config = getFilmImpactReviewConfig() }) {
 		};
 	}, [config.apiUrl]);
 
+	useEffect(() => {
+		if (!returnUrl) {
+			return undefined;
+		}
+
+		const timer = window.setTimeout(() => navigateTo(returnUrl), RETURN_TO_FILM_DELAY_MS);
+		return () => window.clearTimeout(timer);
+	}, [returnUrl]);
+
 	async function handleSubmit(payload, intent) {
 		setSubmitting(true);
 		setSubmitError(null);
-		setMessage('');
+		setToast('');
 
 		try {
 			const body = intent === 'approve' ? { ...payload, status: 'approved' } : payload;
@@ -172,7 +197,9 @@ export function FilmImpactReviewPage({ config = getFilmImpactReviewConfig() }) {
 
 			if (ok && data) {
 				setImpact(data);
-				setMessage(intent === 'approve' ? 'Impact approved. It now shows on the film page.' : 'Changes saved.');
+				const filmUrl = fromFilm && data.media?.url ? filmImpactTabUrl(data.media.url) : '';
+				setToast(filmUrl ? RETURNING_MESSAGES[intent] : SAVED_MESSAGES[intent]);
+				setReturnUrl(filmUrl);
 			} else {
 				setSubmitError(toSubmitError(data));
 			}
@@ -197,11 +224,6 @@ export function FilmImpactReviewPage({ config = getFilmImpactReviewConfig() }) {
 						Check the details, correct anything that needs it, and approve the impact to show it on the film
 						page.
 					</Text>
-					{message ? (
-						<Text as="p" variant="body-14-bold" color="accent" className="m-0" aria-live="polite">
-							{message}
-						</Text>
-					) : null}
 				</header>
 
 				{loadState === 'loading' ? (
@@ -233,13 +255,16 @@ export function FilmImpactReviewPage({ config = getFilmImpactReviewConfig() }) {
 								onSubmit={handleSubmit}
 								onSubmitErrorClear={() => setSubmitError(null)}
 								submitError={submitError}
-								submitting={submitting}
+								// The form stays locked while the page returns to the film.
+								submitting={submitting || Boolean(returnUrl)}
 							/>
 						</Card>
 						<ImpactSummary impact={impact} />
 					</>
 				) : null}
 			</div>
+
+			{toast ? <ManageToast message={toast} onDismiss={() => setToast('')} /> : null}
 		</main>
 	);
 }

@@ -228,7 +228,7 @@ describe('CommunityImpactSection', () => {
 				'link',
 				{ name: 'Review MEDIA 214: Climate Stories of Southeast Asia' }
 			)
-		).toHaveAttribute('href', '/manage/film-impact/t1/review');
+		).toHaveAttribute('href', '/manage/film-impact/t1/review?from=film');
 
 		// The form cannot edit legacy categories.
 		expect(
