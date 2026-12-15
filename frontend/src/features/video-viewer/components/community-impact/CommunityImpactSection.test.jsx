@@ -363,6 +363,19 @@ describe('CommunityImpactSection', () => {
 		).toEqual(['/playlists/p-One', '/playlists/p-Two', '/playlists/p-Three', '/playlists/p-Four']);
 	});
 
+	it.each(['Screened at', 'Playlists'])('closes the VIEW ALL %s dialog with its close button', async (title) => {
+		const user = userEvent.setup();
+
+		render(<CommunityImpactSection entries={entries} />);
+
+		const viewAll = within(group(title)).getByRole('button', { name: `View all: ${title}` });
+		await user.click(viewAll);
+		await user.click(within(screen.getByRole('dialog', { name: title })).getByRole('button', { name: 'Close' }));
+
+		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+		expect(viewAll).toHaveFocus();
+	});
+
 	it('shows both empty states side by side when nothing is listed', () => {
 		render(<CommunityImpactSection entries={{}} />);
 
