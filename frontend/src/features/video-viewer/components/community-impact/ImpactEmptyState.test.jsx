@@ -21,7 +21,7 @@ describe('ImpactEmptyState', () => {
 
 		expect(
 			screen.getByText(
-				'Share recognition, screenings, teaching or research, references in other works, or reviews so the community can see how this film travels.'
+				'Share recognition, screenings, teaching or research, references in other works, or articles and reviews so the community can see how this film travels.'
 			)
 		).toBeVisible();
 	});
