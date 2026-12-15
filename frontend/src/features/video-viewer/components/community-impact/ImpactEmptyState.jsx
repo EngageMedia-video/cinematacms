@@ -17,8 +17,8 @@ export function ImpactEmptyState({ canAdd = true, onAddImpact }) {
 							Where has this film made an impact?
 						</h3>
 						<p className="body-body-14-regular m-0 text-text-muted">
-							Share screenings, features, saves, playlists, or academic use so the community can see how
-							this film travels.
+							Share recognition, screenings, teaching or research, references in other works, or reviews
+							so the community can see how this film travels.
 						</p>
 					</div>
 					{canAdd ? (
