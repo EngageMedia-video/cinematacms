@@ -2,6 +2,7 @@ import PropTypes from 'prop-types';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Button, ConfirmationDialogContent, Dialog, DialogClose } from '../../../shared/components';
 import { cn } from '../../../shared/utils/classNames';
+import { usePausePlayerWhileOpen } from '../actions/usePausePlayerWhileOpen';
 import { AddImpactDialog } from './AddImpactDialog';
 import { ImpactEmptyState, PlaylistsEmptyState } from './ImpactEmptyState';
 import { ImpactEntry } from './ImpactEntry';
@@ -147,6 +148,12 @@ export function CommunityImpactSection({
 		) : null;
 	}
 
+	const viewAllDialog = renderViewAllDialog();
+
+	// The film keeps still while any impact dialog is open: if it ended, autoplay would load the next
+	// film and lose what the dialog holds. Moving from VIEW ALL to EDIT or DELETE keeps it paused.
+	usePausePlayerWhileOpen(dialogOpen || Boolean(deletingEntry) || Boolean(viewAllDialog));
+
 	return (
 		<section aria-labelledby={headingId} className="@container flex w-full flex-col gap-4 text-text">
 			<h2 id={headingId} className="sr-only">
@@ -188,7 +195,7 @@ export function CommunityImpactSection({
 				<div className={cn('flex flex-col', playlists.length && '@2xl:self-start')}>{renderPlaylists()}</div>
 			</div>
 
-			{renderViewAllDialog()}
+			{viewAllDialog}
 
 			<AddImpactDialog
 				open={dialogOpen}

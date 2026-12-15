@@ -1,7 +1,12 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getExistingVideoPlayer } from '../../comments/utils/videoPlayer';
 import { CommunityImpactSection } from './CommunityImpactSection';
+
+vi.mock('../../comments/utils/videoPlayer', () => ({
+	getExistingVideoPlayer: vi.fn(() => null),
+}));
 
 const contributorEntry = {
 	viewer_sees_status: true,
@@ -469,5 +474,76 @@ describe('CommunityImpactSection', () => {
 		await user.click(screen.getAllByRole('button', { name: 'ADD IMPACT' })[0]);
 
 		expect(screen.getByText('Link is not trustworthy. Please use a secure HTTPS link.')).toBeVisible();
+	});
+
+	// A film that ends while a dialog is open would autoplay the next film and lose the dialog.
+	describe('while a dialog is open', () => {
+		function playingFilm() {
+			const player = { paused: vi.fn(() => false), pause: vi.fn(), play: vi.fn(() => Promise.resolve()) };
+			getExistingVideoPlayer.mockReturnValue(player);
+			return player;
+		}
+
+		afterEach(() => {
+			getExistingVideoPlayer.mockReset();
+			getExistingVideoPlayer.mockReturnValue(null);
+		});
+
+		it('pauses the film while the add dialog is open and plays it again on close', async () => {
+			const user = userEvent.setup();
+			const player = playingFilm();
+
+			render(<CommunityImpactSection entries={{}} />);
+
+			expect(player.pause).not.toHaveBeenCalled();
+			await user.click(screen.getAllByRole('button', { name: 'ADD IMPACT' })[0]);
+			expect(player.pause).toHaveBeenCalledTimes(1);
+			expect(player.play).not.toHaveBeenCalled();
+
+			await user.click(screen.getByRole('button', { name: 'CANCEL' }));
+			expect(player.play).toHaveBeenCalledTimes(1);
+		});
+
+		it('pauses the film while the VIEW ALL playlists dialog is open', async () => {
+			const user = userEvent.setup();
+			const player = playingFilm();
+
+			render(<CommunityImpactSection entries={entries} />);
+
+			await user.click(within(group('Playlists')).getByRole('button', { name: 'View all: Playlists' }));
+			expect(screen.getByRole('dialog', { name: 'Playlists' })).toBeVisible();
+			expect(player.pause).toHaveBeenCalledTimes(1);
+			expect(player.play).not.toHaveBeenCalled();
+
+			await user.keyboard('{Escape}');
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+			expect(player.play).toHaveBeenCalledTimes(1);
+		});
+
+		it('keeps the film paused when VIEW ALL hands over to the delete confirmation', async () => {
+			const user = userEvent.setup();
+			const player = playingFilm();
+			const hanoi = { ...entries.screening[3], viewer_can_delete: true };
+
+			render(
+				<CommunityImpactSection
+					entries={{ screening: [...entries.screening.slice(0, 3), hanoi] }}
+					onDeleteImpact={vi.fn()}
+				/>
+			);
+
+			await user.click(screen.getByRole('button', { name: 'View all: Screened at' }));
+			await user.click(
+				within(screen.getByRole('dialog', { name: 'Screened at' })).getByRole('button', {
+					name: 'Delete Hanoi Doc Week',
+				})
+			);
+			expect(screen.getByRole('heading', { name: 'Delete this impact?' })).toBeVisible();
+			expect(player.pause).toHaveBeenCalledTimes(1);
+			expect(player.play).not.toHaveBeenCalled();
+
+			await user.click(screen.getByRole('button', { name: 'CANCEL' }));
+			expect(player.play).toHaveBeenCalledTimes(1);
+		});
 	});
 });
