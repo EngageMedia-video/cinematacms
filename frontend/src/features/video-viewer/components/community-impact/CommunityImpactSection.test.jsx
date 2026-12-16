@@ -126,7 +126,7 @@ describe('CommunityImpactSection', () => {
 
 		expect(
 			within(screen.getByRole('article', { name: 'Kuala Lumpur Community Film Night' })).getByText(
-				'Organized by Kuala Lumpur Community Film Night Club'
+				'Organised by Kuala Lumpur Community Film Night Club'
 			)
 		).toBeVisible();
 		expect(

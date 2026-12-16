@@ -27,7 +27,7 @@ function entryDetails(entry) {
 				: [];
 		case 'screening':
 			return entry.organiser
-				? [{ text: `Organized by ${entry.organiser}`, className: 'body-body-12-regular text-text-strong' }]
+				? [{ text: `Organised by ${entry.organiser}`, className: 'body-body-12-regular text-text-strong' }]
 				: [];
 		case 'teaching':
 		case 'academic': {
