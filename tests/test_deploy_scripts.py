@@ -76,7 +76,7 @@ def installer_steps():
 class FakeRedisServer(socketserver.ThreadingTCPServer):
     """A Redis server on a free local port that holds keys of given sizes, and records each command that it gets.
 
-    It answers the commands that redis-py and Kombu send to connect, and DBSIZE, LLEN and HLEN.
+    It answers the commands that redis-py and Kombu send to connect, PING as a health check, and DBSIZE, LLEN and HLEN.
     """
 
     daemon_threads = True
@@ -91,6 +91,10 @@ class FakeRedisServer(socketserver.ThreadingTCPServer):
 
     def url(self, database):
         return f"redis://127.0.0.1:{self.server_address[1]}/{database}"
+
+    def printed_url(self, database):
+        """Return the URL as Kombu prints it, which masks the password even when the URL has none."""
+        return f"redis://:**@127.0.0.1:{self.server_address[1]}/{database}"
 
     def selected_databases(self):
         return {int(command[1]) for command in self.commands if command[0] == "SELECT"}
@@ -108,6 +112,8 @@ class FakeRedisConnection(socketserver.StreamRequestHandler):
                 reply = b"+OK" if keys is not None else b"-ERR DB index is out of range"
             elif name == "HELLO":
                 reply = b"%1\r\n$5\r\nproto\r\n:3"
+            elif name == "PING":
+                reply = b"+PONG"
             elif name == "DBSIZE":
                 reply = b":%d" % len(keys)
             elif name in {"LLEN", "HLEN"}:
@@ -1137,7 +1143,7 @@ class InstallScriptTests(unittest.TestCase):
         )
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(f"{redis.url(2)} holds 1 keys", result.stderr)
+        self.assertIn(f"{redis.printed_url(2)} holds 1 keys", result.stderr)
         self.assertIn("needs an empty Redis database", result.stderr)
         self.assertEqual(redis.selected_databases(), {2})
 
@@ -1656,7 +1662,9 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
             with self.subTest(name):
                 counted = self.run_runbook_function("count_tasks", f"{settings}\n")
 
-                self.assertEqual(counted, sorted(f"{server.url(3)} holds {every_task} tasks" for server in expected))
+                self.assertEqual(
+                    counted, sorted(f"{server.printed_url(3)} holds {every_task} tasks" for server in expected)
+                )
 
     def test_the_task_count_reads_app_env_as_the_services_do(self):
         # systemd keeps the "&" in this value, where a shell would run the assignment before it in the background.
@@ -1668,7 +1676,9 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
             f"CELERY_BROKER_URL={broker.url(0)}\nCELERY_BROKER_WRITE_URL={writes.url(3)}?heartbeat=5&login_method=AMQPLAIN\n",
         )
 
-        self.assertEqual(counted, sorted([f"{broker.url(0)} holds 0 tasks", f"{writes.url(3)} holds 1 tasks"]))
+        self.assertEqual(
+            counted, sorted([f"{broker.printed_url(0)} holds 0 tasks", f"{writes.printed_url(3)} holds 1 tasks"])
+        )
 
     def test_the_key_count_reads_the_database_that_the_application_connects_to(self):
         # Kombu reads %32 as database 2.
@@ -1676,7 +1686,7 @@ class BrokerSwitchRunbookTests(unittest.TestCase):
 
         counted = self.run_runbook_function("count_new_broker_keys", "", new_broker=redis.url("%32"))
 
-        self.assertEqual(counted, [f"{redis.url(2)} holds 0 keys"])
+        self.assertEqual(counted, [f"{redis.printed_url(2)} holds 0 keys"])
 
     def test_no_unit_sends_a_task_between_the_last_count_and_the_switch(self):
         section = self.section()
