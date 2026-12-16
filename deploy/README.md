@@ -512,18 +512,31 @@ containers ran, so that you start the same ones again later. It keeps a list
 from an earlier run whose containers are still stopped, such as the run before
 the previous hop. A container with the restart policy `always` would start
 again at the next reboot, before the indexes are rebuilt after a hop, so the
-block sets it to `unless-stopped` until you start the containers again. The
-last command must print nothing. If it prints a container, stop that container
-before you go on:
+block sets it to `unless-stopped` until you start the containers again. A
+stopped container with `always` also starts at a reboot, so the block stops when
+any container still has that policy. Go on only when it prints
+`CONTAINERS STOPPED`:
 
 ```bash
-[ -s /root/running-containers.txt ] || docker ps -q > /root/running-containers.txt
-[ -s /root/always-restart-containers.txt ] \
-  || xargs -r docker inspect -f '{{if eq .HostConfig.RestartPolicy.Name "always"}}{{.Id}}{{end}}' \
-    < /root/running-containers.txt | sed '/^$/d' > /root/always-restart-containers.txt
-xargs -r docker update --restart=unless-stopped < /root/always-restart-containers.txt
-xargs -r docker stop < /root/running-containers.txt
-docker ps -q
+(
+set -euo pipefail
+cd /root
+if [ ! -s running-containers.txt ]; then
+  docker ps -q > running-containers.new && mv running-containers.new running-containers.txt
+fi
+if [ ! -s always-restart-containers.txt ]; then
+  xargs -r docker inspect -f '{{if eq .HostConfig.RestartPolicy.Name "always"}}{{.Id}}{{end}}' \
+    < running-containers.txt | sed '/^$/d' > always-restart-containers.new
+  mv always-restart-containers.new always-restart-containers.txt
+fi
+xargs -r docker update --restart=unless-stopped < always-restart-containers.txt > /dev/null
+xargs -r docker stop < running-containers.txt > /dev/null
+running=$(docker ps -q)
+[ -z "$running" ] || { echo "STOP: these containers still run:"; echo "$running"; exit 1; }
+always=$(docker ps -aq | xargs -r docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' | { grep ' always$' || true; })
+[ -z "$always" ] || { echo "STOP: these containers would start at a reboot:"; echo "$always"; exit 1; }
+echo "CONTAINERS STOPPED"
+)
 ```
 
 A count can stay above zero while every worker is idle. A worker that died or
@@ -820,9 +833,10 @@ services again:
 ```bash
 systemctl start mediacms celery_long celery_short celery_whisper celery_email celery_beat
 if [ -f /root/running-containers.txt ]; then
-  xargs -r docker update --restart=always < /root/always-restart-containers.txt
-  xargs -r docker start < /root/running-containers.txt
-  rm -f /root/running-containers.txt /root/always-restart-containers.txt
+  xargs -r docker update --restart=always < /root/always-restart-containers.txt > /dev/null \
+    && xargs -r docker start < /root/running-containers.txt > /dev/null \
+    && rm -f /root/running-containers.txt /root/always-restart-containers.txt \
+    && echo "CONTAINERS STARTED"
 fi
 ```
 
@@ -946,12 +960,40 @@ Do these once, while the server still runs its old release.
 
    A server that already runs a later release goes back to `e2cbc426` this way.
    `restart_script.sh --revision` only moves forward, so check the commit out and
-   deploy the checkout. Do this only when the first command prints nothing,
-   because the restart script cannot undo a migration of a later release:
+   deploy the checkout. The restart script cannot undo a migration of a later
+   release, so first [find the application's database cluster](#find-the-applications-database-cluster),
+   and check that the database has no migration that `e2cbc426` lacks. An
+   earlier `rollback.sh` can leave such a migration applied while the checkout
+   no longer has its file. Go on only when the block prints `MIGRATIONS OK`.
+   Git refuses to work as root in a checkout that `www-data` owns, so the block
+   first lets root use it, which the restart script needs too:
+
+   ```bash
+   (
+   set -euo pipefail
+   : "${PGPORT:?find the application cluster first}"
+   cd /home/cinemata/cinematacms
+   sudo git config --global --get-all safe.directory | grep -qx /home/cinemata/cinematacms \
+     || sudo git config --global --add safe.directory /home/cinemata/cinematacms
+   db=$(sudo sed -n 's/^DATABASE_NAME=//p' /etc/cinematacms/app.env | tail -n 1 | tr -d "\"'")
+   migrations() {
+     sudo git ls-tree -r --name-only "$1" \
+       | sed -n 's#^\([^/]*\)/migrations/\([^/]*\)\.py$#\1.\2#p' | grep -v '\.__init__$'
+   }
+   target=$(migrations e2cbc426 | LC_ALL=C sort)
+   apps=$( (migrations e2cbc426; migrations HEAD) | cut -d. -f1 | sort -u | paste -sd '|')
+   applied=$(sudo -u postgres psql -p "$PGPORT" -d "${db:-mediacms}" -v ON_ERROR_STOP=1 -Atc \
+     "SELECT app || '.' || name FROM django_migrations" | { grep -E "^($apps)\." || true; } | LC_ALL=C sort)
+   later=$(LC_ALL=C comm -13 <(echo "$target") <(echo "$applied") | sed '/^$/d')
+   [ -z "$later" ] || { echo "STOP: the database has migrations that e2cbc426 lacks:"; echo "$later"; exit 1; }
+   echo "MIGRATIONS OK"
+   )
+   ```
+
+   Then deploy `e2cbc426`:
 
    ```bash
    cd /home/cinemata/cinematacms
-   git diff --stat e2cbc426 HEAD -- '*/migrations/*'
    command -v pnpm || sudo ./install-nodejs.sh
    sudo git checkout --detach e2cbc426
    sudo ./restart_script.sh --no-pull
@@ -1262,15 +1304,18 @@ sources may still name the old release, so check them in step 2 of
    ```
 
    Start the Docker containers that you stopped before the hop, and give back
-   the restart policy `always` to those that had it. The block deletes the
-   lists, so that the drain before the next hop records the containers again:
+   the restart policy `always` to those that had it. When both succeed, the
+   block deletes the lists and prints `CONTAINERS STARTED`, so that the drain
+   before the next hop records the containers again. When it does not, the
+   lists stay, so that you can run it again after you fix the cause:
 
    ```bash
    sudo -i
    if [ -f /root/running-containers.txt ]; then
-     xargs -r docker update --restart=always < /root/always-restart-containers.txt
-     xargs -r docker start < /root/running-containers.txt
-     rm -f /root/running-containers.txt /root/always-restart-containers.txt
+     xargs -r docker update --restart=always < /root/always-restart-containers.txt > /dev/null \
+       && xargs -r docker start < /root/running-containers.txt > /dev/null \
+       && rm -f /root/running-containers.txt /root/always-restart-containers.txt \
+       && echo "CONTAINERS STARTED"
    fi
    exit
    ```
