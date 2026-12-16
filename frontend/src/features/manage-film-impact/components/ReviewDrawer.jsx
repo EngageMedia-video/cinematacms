@@ -22,6 +22,11 @@ import {
 
 export const STATUS_TONES = { waiting_approval: 'warning', approved: 'success', rejected: 'danger' };
 
+// A film saved with no title still gets a name, so its link can be read and followed.
+export function filmTitle(media) {
+	return media.title || 'Untitled video';
+}
+
 // What each form action sends, says once it is saved, and asks before it is sent.
 const INTENTS = {
 	save: {
@@ -311,7 +316,7 @@ function ReviewEntry({ entry, config, onClose, onSave, onDelete }) {
 				<dt className="text-text-muted">Film</dt>
 				<dd className="m-0">
 					<a href={entry.media.url} className="body-body-12-medium text-text-link hover:text-text-link-hover">
-						{entry.media.title}
+						{filmTitle(entry.media)}
 					</a>
 				</dd>
 				<dt className="text-text-muted">Submitted by</dt>

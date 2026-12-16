@@ -192,6 +192,54 @@ describe('ManageFilmImpactPage', () => {
 		expect(requests[0].url.searchParams.get('ordering')).toBe('desc');
 	});
 
+	it('shows the film, linked to its page, and the submitter under each entry title', async () => {
+		const DELTA = {
+			...SEMINAR,
+			media: { friendly_token: 'delta', title: 'Voices from the Delta', url: 'http://testserver/view?m=delta' },
+			user: { username: 'mai.n', name: 'Mai' },
+		};
+		serve({ list: () => page([entry(), DELTA]) });
+		renderPage();
+		await screen.findByRole('table', { name: 'Impact entries' });
+
+		expect(screen.getByRole('columnheader', { name: 'Entry' })).toBeInTheDocument();
+		const forum = rowFor('Screened at a youth climate forum in Vientiane');
+		expect(within(forum).getByRole('link', { name: 'Rivers Remember' })).toHaveAttribute(
+			'href',
+			'http://testserver/view?m=rivers'
+		);
+		expect(within(forum).getByText(/lintang\.docs/)).toBeInTheDocument();
+		const seminar = rowFor('Assigned in an environmental journalism seminar');
+		expect(within(seminar).getByRole('link', { name: 'Voices from the Delta' })).toHaveAttribute(
+			'href',
+			'http://testserver/view?m=delta'
+		);
+		expect(within(seminar).getByText(/mai\.n/)).toBeInTheDocument();
+	});
+
+	it('names a film with no title as an untitled video, in the row and in the drawer', async () => {
+		const user = userEvent.setup();
+		const untitled = {
+			...SEMINAR,
+			media: { friendly_token: 'notitle', title: '', url: 'http://testserver/view?m=notitle' },
+		};
+		serve({ list: () => page([untitled]), detail: () => [200, untitled] });
+		renderPage();
+		await screen.findByRole('table', { name: 'Impact entries' });
+
+		const row = rowFor(SEMINAR.title);
+		expect(within(row).getByRole('link', { name: 'Untitled video' })).toHaveAttribute(
+			'href',
+			'http://testserver/view?m=notitle'
+		);
+		await user.click(within(row).getByRole('button', { name: 'REVIEW' }));
+		const drawer = await screen.findByRole('dialog', { name: 'Review entry' });
+		expect(within(drawer).getByRole('link', { name: 'Untitled video' })).toHaveAttribute(
+			'href',
+			'http://testserver/view?m=notitle'
+		);
+	});
+
 	it('shows each category with the emblem the film page uses', async () => {
 		serve({
 			list: () =>
