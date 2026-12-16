@@ -507,12 +507,23 @@ systemctl stop celery_long celery_short celery_whisper celery_email
 ```
 
 If the server runs Docker, stop its containers as well, such as an error
-tracker that keeps its data in this PostgreSQL. The first command records
-which containers ran, so that you start the same ones again later:
+tracker that keeps its data in this PostgreSQL. The block records which
+containers ran, so that you start the same ones again later. It keeps a list
+from an earlier run whose containers are still stopped, such as the run before
+the previous hop. A container with the restart policy `always` would start
+again at the next reboot, before the indexes are rebuilt after a hop, so the
+block sets it to `unless-stopped` until you start the containers again. The
+last command must print nothing. If it prints a container, stop that container
+before you go on:
 
 ```bash
-docker ps -q > /root/running-containers.txt
+[ -s /root/running-containers.txt ] || docker ps -q > /root/running-containers.txt
+[ -s /root/always-restart-containers.txt ] \
+  || xargs -r docker inspect -f '{{if eq .HostConfig.RestartPolicy.Name "always"}}{{.Id}}{{end}}' \
+    < /root/running-containers.txt | sed '/^$/d' > /root/always-restart-containers.txt
+xargs -r docker update --restart=unless-stopped < /root/always-restart-containers.txt
 xargs -r docker stop < /root/running-containers.txt
+docker ps -q
 ```
 
 A count can stay above zero while every worker is idle. A worker that died or
@@ -808,7 +819,11 @@ services again:
 
 ```bash
 systemctl start mediacms celery_long celery_short celery_whisper celery_email celery_beat
-[ -f /root/running-containers.txt ] && xargs -r docker start < /root/running-containers.txt
+if [ -f /root/running-containers.txt ]; then
+  xargs -r docker update --restart=always < /root/always-restart-containers.txt
+  xargs -r docker start < /root/running-containers.txt
+  rm -f /root/running-containers.txt /root/always-restart-containers.txt
+fi
 ```
 
 #### Test the restore
@@ -1055,8 +1070,9 @@ Do these once, while the server still runs its old release.
    upgrader runs itself inside `screen` and starts the fallback SSH server on
    port 1022 only when it sees an interactive SSH session. It asks
    `Continue running under SSH?` first. If it does not ask, stop and start it
-   from a plain SSH login. A minimal image may not have the command. Install it
-   with `sudo apt-get install ubuntu-release-upgrader-core`.
+   from a plain SSH login. A minimal image may not have the command or
+   `screen`. Install both with
+   `sudo apt-get install ubuntu-release-upgrader-core screen`.
 
    ```bash
    sudo do-release-upgrade
@@ -1245,10 +1261,18 @@ sources may still name the old release, so check them in step 2 of
    sudo systemctl enable --now postgres-exporter
    ```
 
-   Start the Docker containers that you stopped before the hop:
+   Start the Docker containers that you stopped before the hop, and give back
+   the restart policy `always` to those that had it. The block deletes the
+   lists, so that the drain before the next hop records the containers again:
 
    ```bash
-   sudo sh -c '[ -f /root/running-containers.txt ] && xargs -r docker start < /root/running-containers.txt'
+   sudo -i
+   if [ -f /root/running-containers.txt ]; then
+     xargs -r docker update --restart=always < /root/always-restart-containers.txt
+     xargs -r docker start < /root/running-containers.txt
+     rm -f /root/running-containers.txt /root/always-restart-containers.txt
+   fi
+   exit
    ```
 
 6. Check that no unit failed. After a hop, `celery-exporter` from the
