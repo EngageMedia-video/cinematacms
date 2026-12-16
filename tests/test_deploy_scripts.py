@@ -1670,6 +1670,17 @@ class ApplicationDatabaseRunbookTests(unittest.TestCase):
 
         self.assertEqual(app_db, "cinemata_site")
 
+    def test_an_app_env_that_cannot_be_read_stops_without_naming_a_database(self):
+        script = self.block.replace("/var/backups", str(self.directory / "backups"))
+        script = script.replace("/etc/cinematacms/app.env", str(self.app_env)).replace("sudo ", "")
+        script += 'echo "APP_DB=[$APP_DB]"\n'
+
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+        self.assertIn(f"STOP: cannot read {self.app_env}", result.stdout)
+        self.assertEqual(result.stdout.splitlines()[-1], "APP_DB=[]")
+        self.assertEqual(list((self.directory / "backups").rglob("app-db.txt")), [])
+
     def test_without_a_database_name_the_application_default_is_used(self):
         # cms/settings.py falls back to mediacms when DATABASE_NAME is unset.
         self.app_env.write_text("DATABASE_PORT=5432\n")
@@ -1867,6 +1878,21 @@ class FileSystemImageRunbookTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"STOP: {other} is not an ext2, ext3 or ext4 file system", result.stdout)
+
+    def test_a_cut_efi_image_is_not_written_back(self):
+        result = self.run_block(self.image_block)
+        image_dir = Path(result.stdout.splitlines()[-1].removeprefix("IMAGES OK: "))
+        efi_image = image_dir / f"efi-{self.efi.name}.img"
+        efi_image.write_bytes(efi_image.read_bytes()[:100])
+        self.efi.write_bytes(b"NEW" * 4096)
+        root_before = self.root.read_bytes()
+
+        result = self.run_block(self.write_block.replace("<directory from IMAGES OK>", str(image_dir)))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("STOP: an EFI image changed after it was taken", result.stdout)
+        self.assertEqual(self.efi.read_bytes(), b"NEW" * 4096)
+        self.assertEqual(self.root.read_bytes(), root_before)
 
     def test_a_damaged_image_is_not_written_back(self):
         result = self.run_block(self.image_block)

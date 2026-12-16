@@ -548,16 +548,22 @@ commands back up the
 application uses `mediacms`, so the block does too. Do not type the name
 yourself: a server can hold a database named `mediacms` that the application
 does not use, and the checks below would then pass on the wrong database. The
-block saves the name in the backup, where the restore test reads it:
+block saves the name in the backup, where the restore test reads it. Go on only
+when it prints the `application database` line:
 
 ```bash
 BACKUP=/var/backups/cinematacms-upgrade/$(date +%Y%m%d-%H%M)
 mkdir -p "$BACKUP"
-APP_DB=$(sudo sed -n 's/^DATABASE_NAME=//p' /etc/cinematacms/app.env | tail -n 1 | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/")
-[ -n "$APP_DB" ] || APP_DB=mediacms
-echo "$APP_DB" > "$BACKUP/app-db.txt"
-echo "backup: $BACKUP"
-echo "application database: $APP_DB"
+APP_DB=
+if names=$(sudo sed -n 's/^DATABASE_NAME=//p' /etc/cinematacms/app.env); then
+  APP_DB=$(tail -n 1 <<< "$names" | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/")
+  [ -n "$APP_DB" ] || APP_DB=mediacms
+  echo "$APP_DB" > "$BACKUP/app-db.txt"
+  echo "backup: $BACKUP"
+  echo "application database: $APP_DB"
+else
+  echo "STOP: cannot read /etc/cinematacms/app.env"
+fi
 ```
 
 Dump the roles, and then each database into a file of its own. Each block in
@@ -1286,6 +1292,9 @@ for part in ${EFI_PARTS:-}; do
   cmp "$part" "$efi" || { echo "STOP: $efi does not match $part"; exit 1; }
   echo "IMAGE OK: efi-$(basename "$part")"
 done
+if [ -n "${EFI_PARTS:-}" ]; then
+  (cd "$dir" && sha256sum efi-*.img > efi.sha256)
+fi
 chmod 600 "$dir"/*
 sync
 echo "IMAGES OK: $dir"
@@ -1324,8 +1333,11 @@ for entry in $FILESYSTEMS; do
   e2fsck -fn "$dir/${entry%%:*}.img" > /dev/null 2>&1 || { echo "STOP: ${entry%%:*}.img does not pass e2fsck"; exit 1; }
 done
 for part in ${EFI_PARTS:-}; do
-  [ -s "$dir/efi-$(basename "$part").img" ] || { echo "STOP: no image of $part"; exit 1; }
+  grep -q " efi-$(basename "$part").img\$" "$dir/efi.sha256" 2> /dev/null || { echo "STOP: no image of $part"; exit 1; }
 done
+if [ -n "${EFI_PARTS:-}" ]; then
+  (cd "$dir" && sha256sum --quiet -c efi.sha256) || { echo "STOP: an EFI image changed after it was taken"; exit 1; }
+fi
 for entry in $FILESYSTEMS; do
   e2image -ra -p "$dir/${entry%%:*}.img" "${entry#*:}"
   e2fsck -fn "${entry#*:}" > /dev/null 2>&1 || { echo "STOP: ${entry#*:} does not pass e2fsck after the write"; exit 1; }
