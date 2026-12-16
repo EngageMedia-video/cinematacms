@@ -904,6 +904,19 @@ Do these once, while the server still runs its old release.
    observability installer works with Python 3.14. A server on an older release
    may first need the steps in
    [Move an existing server to pnpm](#move-an-existing-server-to-pnpm).
+
+   Check the Redis version first:
+
+   ```bash
+   redis-server --version
+   ```
+
+   Celery 5.7 needs Redis 6.2 or newer, and its workers exit at startup on an
+   older Redis. Ubuntu 22.04 ships Redis 6.0. On such a server, deploy commit
+   `e2cbc426`, the last release before Celery 5.7. It supports Ubuntu 26.04
+   and runs Celery 5.6.3. Deploy the current release after the first hop,
+   when Ubuntu 24.04 has installed Redis 7, and after step 6 of
+   [After each hop](#after-each-hop) shows no failed unit.
 3. Check which PostgreSQL version CinemataCMS uses:
    [find the application's database cluster](#find-the-applications-database-cluster).
    If the cluster that it prints starts with `18/`, skip the rest of this step.
