@@ -1019,14 +1019,31 @@ Do these once, while the server still runs its old release.
      password or learn how the provider resets it. Without a console, a stuck
      upgrade cannot be recovered.
    - Let your own address reach port 1022, where the upgrader starts a second
-     SSH server. A firewall that admits only ports 22, 80 and 443 blocks it. The
-     rule is lost at the next reboot. With `ufw`, use
+     SSH server. A firewall that admits only ports 22, 80 and 443 blocks it.
+     With `ufw`, use
      `sudo ufw allow from <your address> to any port 1022 proto tcp` instead,
-     and delete it after the hop:
+     and delete it after the hop. With `iptables-persistent`, add the rule to
+     the saved rules as well, because the upgrade reloads them when it replaces
+     `iptables-persistent` and drops a rule that is not saved. Keep a copy of
+     the saved rules, so that you can put it back after the hop:
 
      ```bash
      sudo iptables -I INPUT -p tcp --dport 1022 -s <your address> -j ACCEPT
+     sudo cp -a /etc/iptables/rules.v4 /root/rules.v4.before-hop
+     sudo sed -i '/^-A INPUT/{i -A INPUT -s <your address>/32 -p tcp -m tcp --dport 1022 -j ACCEPT
+     :a;n;ba}' /etc/iptables/rules.v4
      ```
+
+     After the hop, put the copy back and delete the rule:
+
+     ```bash
+     sudo cp -a /root/rules.v4.before-hop /etc/iptables/rules.v4
+     sudo iptables -D INPUT -p tcp --dport 1022 -s <your address> -j ACCEPT
+     ```
+
+     The second SSH server accepts logins only until the upgrade replaces
+     `openssh-server`. By then the main SSH server on port 22 runs the new
+     version again.
 
 ### Run the hop
 
@@ -1069,12 +1086,17 @@ Do these once, while the server still runs its old release.
      release, such as `python3.12` and ImageMagick 6. The application runs on
      its own Python, and `convert` then runs ImageMagick 7.
    - `Restart required`: No. Reboot yourself after step 3.
-   - A configuration file that you or CinemataCMS changed, such as
-     `/etc/nginx/nginx.conf`, `/etc/ssh/sshd_config` or `/etc/redis/redis.conf`:
-     keep the installed version. `deploy/apply-release-config.sh` writes
+   - A configuration file that you, the hosting provider or CinemataCMS
+     changed, such as `/etc/nginx/nginx.conf`, `/etc/ssh/sshd_config`,
+     `/etc/redis/redis.conf` or `/etc/default/grub`: keep the installed
+     version. `deploy/apply-release-config.sh` writes
      `/etc/nginx/nginx.conf` only when the file is missing, so it does not bring
      back a file that the upgrader replaced.
+   - `Do you want to upgrade glibc now?` from `libc6`: Yes. It stops the
+     services that it lists, such as `postgresql`, and starts them again.
    - `Restart services during package upgrades without asking?`: Yes.
+   - `Automatically restart Docker daemon?` from `docker.io`: Yes. The
+     containers are already stopped.
    - `Save current IPv4 rules?` and `Save current IPv6 rules?` from
      `iptables-persistent`: No. The saved rules stay as they are. On a server
      that runs Docker, the current rules also hold Docker's own chains, which
@@ -1143,6 +1165,13 @@ sources may still name the old release, so check them in step 2 of
 
      If your recorded source used another key path in `signed-by`, keep that
      path.
+   - A source in the newer `.sources` format, such as NodeSource, stays in
+     place with the line `Enabled: no` added. Delete that line:
+
+     ```bash
+     sudo sed -i '/^Enabled: no$/d' /etc/apt/sources.list.d/<file>.sources
+     ```
+
    - Grafana: its suite is `stable` on every release. Write the entry that you
      recorded again. For a Grafana that CinemataCMS installed:
 
