@@ -5,14 +5,8 @@
 
 version: 2
 updates:
-  - package-ecosystem: "pip"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
+  # uv only: requirements.txt is exported from uv.lock, so a pip entry would open
+  # the same update twice and change requirements.txt without uv.lock.
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
@@ -21,6 +15,10 @@ updates:
       python-dependencies:
         patterns:
           - "*"
+    ignore:
+      # Celery pins python-dateutil==2.9.0.post0.
+      - dependency-name: "python-dateutil"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "npm"
     directory: "/frontend/"
     schedule:
@@ -33,4 +31,10 @@ updates:
       - dependency-name: "react"
         update-types: ["version-update:semver-major"]
       - dependency-name: "react-dom"
+        update-types: ["version-update:semver-major"]
+      # jsdom 31 breaks Vitest.
+      - dependency-name: "jsdom"
+        update-types: ["version-update:semver-major"]
+      # video.js 10 is a rewrite of the player API.
+      - dependency-name: "video.js"
         update-types: ["version-update:semver-major"]
