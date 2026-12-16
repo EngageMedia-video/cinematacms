@@ -461,7 +461,7 @@
 	},
 	"src/features/video-viewer/components/info/ViewerInfoContent.jsx": {
 		"no-restricted-syntax": {
-			"count": 4
+			"count": 3
 		},
 		"react-hooks/exhaustive-deps": {
 			"count": 1

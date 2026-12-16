@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import Sortable from 'sortablejs';
 import { Card } from '../../shared/components';
 import { useMovePlaylistMediaMutation, useRemovePlaylistMediaMutation } from '../hooks/usePlaylistMediaMutations';
-import { orderedPlaylistMedia } from '../utils/playlist';
+import { orderedPlaylistMedia, playlistEntryKey } from '../utils/playlist';
 import { FilmRow } from './FilmRow';
 
 export function FilmList({ config, isOwner, media = [], onShare, playlistToken }) {
@@ -51,13 +51,13 @@ export function FilmList({ config, isOwner, media = [], onShare, playlistToken }
 				<ul ref={listRef} className="@container m-0 list-none px-3 py-0 sm:px-5 lg:px-4">
 					{orderedMedia.map((item, index) => (
 						<FilmRow
-							key={item.friendly_token || item.url || index}
+							key={playlistEntryKey(item) || item.url || index}
 							index={index}
 							isOwner={isOwner}
 							media={item}
 							mediaCount={orderedMedia.length}
 							onMove={handleMove}
-							onRemove={(mediaToken) => removeMutation.mutate({ mediaToken })}
+							onRemove={(entry) => removeMutation.mutate({ entry })}
 							onShare={onShare}
 							playlistToken={playlistToken}
 						/>

@@ -10,6 +10,7 @@ import { config as mediacmsConfig } from '../../mediacms/config.js';
 const MediaCMSModels = MediaCMSLib.core.entities;*/
 
 import UrlParse from 'url-parse';
+import { formatInnerLink } from '../../functions/formatInnerLink';
 
 import PageStore from '../_PageStore.js';
 
@@ -689,34 +690,28 @@ class MediaPageStore extends EventEmitter {
 						// media_count: playlist.media_count,
 					};
 
-					getRequest(
-						this.mediacms_config.site.url + '/' + playlist.api_url.replace(/^\//g, ''),
-						!1,
-						function (resp) {
-							if (!!resp && !!resp.data) {
-								let f = 0;
-								let mediaToken;
+					getRequest(formatInnerLink(playlist.api_url, this.mediacms_config.site.url), !1, function (resp) {
+						if (!!resp && !!resp.data) {
+							let f = 0;
+							let mediaToken;
 
-								while (f < resp.data.playlist_media.length) {
-									mediaToken = mediaTokenFromPlaylistItem(resp.data.playlist_media[f]);
-									if (mediaToken) {
-										MediaPageStoreData[_this.id].playlists[playlistsIndex].media_list.push(
-											mediaToken
-										);
-									}
-									f += 1;
+							while (f < resp.data.playlist_media.length) {
+								mediaToken = mediaTokenFromPlaylistItem(resp.data.playlist_media[f]);
+								if (mediaToken) {
+									MediaPageStoreData[_this.id].playlists[playlistsIndex].media_list.push(mediaToken);
 								}
-							} else {
-								// @todo: ......
+								f += 1;
 							}
-
-							cntr += 1;
-
-							if (cntr === userPlaylists.length) {
-								_this.emit('playlists_load');
-							}
+						} else {
+							// @todo: ......
 						}
-					);
+
+						cntr += 1;
+
+						if (cntr === userPlaylists.length) {
+							_this.emit('playlists_load');
+						}
+					});
 				}).bind(this)(i);
 
 				i += 1;

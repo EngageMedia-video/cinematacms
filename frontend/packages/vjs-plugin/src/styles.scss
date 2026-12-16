@@ -2033,6 +2033,10 @@ $controlBarAnimationsDuration: 0.1s;
 			opacity: 0;
 			visibility: hidden;
 			display: block;
+			// The preview is moved with a transform, which video.js ignores when it
+			// maps a click to a time, so a click on it seeked to the start. Let
+			// clicks and hovers fall through to the seek bar.
+			pointer-events: none;
 
 			.vjs-preview-thumb-inner {
 				position: absolute;

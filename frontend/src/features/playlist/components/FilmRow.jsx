@@ -87,7 +87,7 @@ function FilmRowMenu({ index, isOwner, media, mediaCount, mediaUrl, onMove, onRe
 							</button>
 							<button
 								type="button"
-								onClick={() => run(() => onRemove(media.friendly_token))}
+								onClick={() => run(() => onRemove(media))}
 								className="min-h-11 cursor-pointer border-0 bg-transparent px-4 text-left text-text-danger hover:bg-bg-danger-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-ring-focus body-body-14-regular"
 							>
 								Remove from playlist

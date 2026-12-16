@@ -757,6 +757,10 @@ class PlaylistDetailSerializer(PlaylistViewerFieldsMixin, serializers.ModelSeria
         )
 
 
+class PlaylistEntrySerializer(serializers.Serializer):
+    playlist_media_id = serializers.IntegerField()
+
+
 class CommentSerializer(serializers.ModelSerializer):
     author_profile = serializers.ReadOnlyField(source="user.get_absolute_url")
     author_name = serializers.ReadOnlyField(source="user.name")

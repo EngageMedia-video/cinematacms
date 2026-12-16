@@ -38,6 +38,33 @@ function getPreview(container) {
 	return container.querySelector('img[data-film-row-preview]');
 }
 
+describe('FilmRow owner menu', () => {
+	it('removes the entry of this row, not every copy of its film', async () => {
+		const user = userEvent.setup();
+		const onRemove = vi.fn();
+		const entry = { playlist_media_id: 4, friendly_token: 'trailer', title: 'Trailer', url: '/view?m=trailer' };
+		render(
+			<ul>
+				<FilmRow
+					index={3}
+					isOwner
+					media={entry}
+					mediaCount={4}
+					onMove={vi.fn()}
+					onRemove={onRemove}
+					onShare={vi.fn()}
+					playlistToken="pl1"
+				/>
+			</ul>
+		);
+
+		await user.click(screen.getByRole('button', { name: 'More actions for Trailer' }));
+		await user.click(screen.getByRole('button', { name: 'Remove from playlist' }));
+
+		expect(onRemove).toHaveBeenCalledExactlyOnceWith(entry);
+	});
+});
+
 describe('FilmRow hover preview', () => {
 	it('loads the preview only on hover, shows it once loaded and removes it on leave', async () => {
 		const user = userEvent.setup();
