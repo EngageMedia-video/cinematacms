@@ -1512,8 +1512,10 @@ class MediaRollbackRunbookTests(unittest.TestCase):
         self.media = directory / "server" / "media_files"
         self.backups = directory / "server" / "backups"
         self.other_machine = directory / "other-machine"
+        self.rebuilt = directory / "rebuilt-server"
         self.media.mkdir(parents=True)
         self.other_machine.mkdir()
+        self.rebuilt.mkdir()
         section = DEPLOY_README.read_text().split("#### Copy the media files\n")[1].split("\n#### ")[0]
         blocks = re.findall(r"^```bash\n(.*?)^```$", section, re.M | re.S)
         self.sync_block = next(block for block in blocks if "--backup-dir" in block)
@@ -1540,11 +1542,13 @@ class MediaRollbackRunbookTests(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines()[-1], "MEDIA SYNC OK")
 
     def restore_media(self, generation):
+        # The block runs on the machine that gets the media and reads the other machine through rsync only.
         script = self.restore_block.replace("<generation>", generation)
-        return subprocess.run(["bash", "-c", script], cwd=self.other_machine, capture_output=True, text=True)
+        script = script.replace("<user>@<backup-host>:", f"{self.other_machine}/")
+        return subprocess.run(["bash", "-c", script], cwd=self.rebuilt, capture_output=True, text=True)
 
     def restored_files(self):
-        root = self.other_machine / "media-restore"
+        root = self.rebuilt / "media-restore"
         return {str(path.relative_to(root)): path.read_text() for path in root.rglob("*") if path.is_file()}
 
     def test_a_restore_holds_the_files_of_its_generation_and_no_later_upload(self):
@@ -1575,7 +1579,17 @@ class MediaRollbackRunbookTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"STOP: no list of media files for {self.FIRST}", result.stdout)
         self.assertNotIn("MEDIA OK", result.stdout)
-        self.assertFalse((self.other_machine / "media-restore").exists())
+        self.assertFalse((self.rebuilt / "media-restore").exists())
+
+    def test_a_restore_holds_the_files_of_its_generation_when_no_later_sync_replaced_any(self):
+        self.write("original/film.mp4", "first cut")
+        self.back_up_media(self.FIRST)
+
+        result = self.restore_media(self.FIRST)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "MEDIA OK")
+        self.assertEqual(self.restored_files(), {"original/film.mp4": "first cut"})
 
     def test_a_restore_that_lacks_a_listed_file_stops(self):
         self.write("original/film.mp4", "first cut")
@@ -1587,6 +1601,238 @@ class MediaRollbackRunbookTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("original/film.mp4", result.stdout)
         self.assertNotIn("MEDIA OK", result.stdout)
+
+
+def readme_section(heading):
+    return DEPLOY_README.read_text().split(f"{heading}\n")[1].split("\n#### ")[0]
+
+
+def readme_bash_blocks(section):
+    return re.findall(r"^```bash\n(.*?)^```$", section, re.M | re.S)
+
+
+class ApplicationDatabaseRunbookTests(unittest.TestCase):
+    """The backup reads the application's database from app.env and keeps it for the restore test."""
+
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.app_env = self.directory / "app.env"
+        blocks = readme_bash_blocks(readme_section("#### Dump the databases"))
+        self.block = next(block for block in blocks if "APP_DB=" in block)
+        restore_blocks = readme_bash_blocks(readme_section("#### Test the restore"))
+        self.restore_setup = next(block for block in restore_blocks if "APP_DB=" in block)
+
+    def run_backup_setup(self):
+        script = self.block.replace("/var/backups", str(self.directory / "backups"))
+        script = script.replace("/etc/cinematacms/app.env", str(self.app_env)).replace("sudo ", "")
+        script += 'echo "APP_DB=$APP_DB BACKUP=$BACKUP"\n'
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        values = dict(item.split("=", 1) for item in result.stdout.splitlines()[-1].split())
+        return values["APP_DB"], Path(values["BACKUP"])
+
+    def test_the_database_named_in_app_env_is_the_application_database(self):
+        self.app_env.write_text('DATABASE_PORT=5433\nDATABASE_NAME="cinemata_site"\n')
+
+        app_db, backup = self.run_backup_setup()
+
+        self.assertEqual(app_db, "cinemata_site")
+        self.assertEqual((backup / "app-db.txt").read_text(), "cinemata_site\n")
+
+    def test_without_a_database_name_the_application_default_is_used(self):
+        # cms/settings.py falls back to mediacms when DATABASE_NAME is unset.
+        self.app_env.write_text("DATABASE_PORT=5432\n")
+
+        app_db, _ = self.run_backup_setup()
+
+        self.assertEqual(app_db, "mediacms")
+
+    def test_the_restore_test_reads_the_database_from_the_backup(self):
+        self.app_env.write_text("DATABASE_NAME=cinemata_site\n")
+        _, backup = self.run_backup_setup()
+        lines = [line for line in self.restore_setup.splitlines() if line.startswith(("BACKUP=", "APP_DB="))]
+        script = "\n".join(lines).replace("<backup directory>", str(backup)) + '\necho "$APP_DB"\n'
+
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+        self.assertEqual(result.stdout.strip(), "cinemata_site", result.stderr)
+
+
+@unittest.skipUnless(has_gnu_find_and_rsync(), "the README's commands target the GNU tools of Ubuntu")
+class CopyBackupRunbookTests(unittest.TestCase):
+    """Run "Copy everything off the server" with a local directory as the other machine."""
+
+    def setUp(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.backup = directory / "server" / "cinematacms-upgrade" / "20260101-0100"
+        self.other_machine = directory / "other-machine"
+        self.backup.mkdir(parents=True)
+        self.other_machine.mkdir()
+        for name, content in {
+            "databases.txt": "mediacms\npostgres\n",
+            "mediacms.dump": "dump",
+            "files.tar.gz": "archive",
+            "files.ok": "",
+        }.items():
+            (self.backup / name).write_text(content)
+        (self.block,) = readme_bash_blocks(readme_section("#### Copy everything off the server"))
+
+    def copy(self):
+        script = self.block.replace("<user>@<backup-host>:", f"{self.other_machine}/")
+        return subprocess.run(
+            ["bash", "-c", script],
+            env={**os.environ, "BACKUP": str(self.backup), "APP_DB": "mediacms"},
+            capture_output=True,
+            text=True,
+        )
+
+    def test_the_backup_arrives_whole_with_its_checksums(self):
+        result = self.copy()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "COPY OK")
+        copied = self.other_machine / "cinematacms-upgrade" / "20260101-0100"
+        self.assertEqual((copied / "mediacms.dump").read_text(), "dump")
+        check = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=copied, capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+    def test_a_copy_that_differs_on_the_other_machine_stops(self):
+        self.assertEqual(self.copy().returncode, 0)
+        # A later run finds a damaged copy: same size and time, other content.
+        copied = self.other_machine / "cinematacms-upgrade" / "20260101-0100" / "mediacms.dump"
+        stat = copied.stat()
+        copied.write_text("DUMP")
+        os.utime(copied, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        script = self.block.replace("<user>@<backup-host>:", f"{self.other_machine}/")
+        script = re.sub(r"^rsync -a --relative .*$", "", script, flags=re.M)
+
+        result = subprocess.run(
+            ["bash", "-c", script],
+            env={**os.environ, "BACKUP": str(self.backup), "APP_DB": "mediacms"},
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("STOP: these files differ on the other machine:", result.stdout)
+        self.assertIn("mediacms.dump", result.stdout)
+        self.assertNotIn("COPY OK", result.stdout)
+
+    def test_a_backup_whose_archive_did_not_finish_is_not_copied(self):
+        (self.backup / "files.ok").unlink()
+
+        result = self.copy()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("STOP: the file archive did not finish", result.stdout)
+        self.assertFalse((self.other_machine / "cinematacms-upgrade").exists())
+
+
+def has_e2fsprogs():
+    return all(shutil.which(tool) for tool in ("mkfs.ext4", "e2image", "e2fsck", "dumpe2fs", "blkid", "findmnt"))
+
+
+@unittest.skipUnless(has_e2fsprogs() and has_gnu_find_and_rsync(), "needs e2fsprogs and the GNU tools of Ubuntu")
+class FileSystemImageRunbookTests(unittest.TestCase):
+    """Run "Image the file systems to a second disk" on file system images in place of devices."""
+
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = self.directory / "root.fs"
+        self.efi = self.directory / "efi.part"
+        self.images = self.directory / "data-disk" / "images"
+        self.bin = self.directory / "bin"
+        self.bin.mkdir()
+        subprocess.run(["truncate", "-s", "64M", str(self.root)], check=True)
+        subprocess.run(
+            ["mkfs.ext4", "-q", "-F", "-d", str(self.make_tree({"etc/os-release": "old"})), str(self.root)], check=True
+        )
+        self.efi.write_bytes(b"EFI" * 4096)
+        section = readme_section("#### Image the file systems to a second disk")
+        blocks = readme_bash_blocks(section)
+        self.image_block = next(block for block in blocks if "IMAGES OK" in block)
+        self.write_block = next(block for block in blocks if "WRITE OK" in block)
+
+    def make_tree(self, files):
+        tree = Path(tempfile.mkdtemp(dir=self.directory))
+        for name, content in files.items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text(content)
+        return tree
+
+    def fake_mdadm(self, active, members):
+        mdadm = self.bin / "mdadm"
+        mdadm.write_text(f"#!/bin/sh\necho '   Raid Devices : {members}'\necho ' Active Devices : {active}'\n")
+        mdadm.chmod(0o755)
+
+    def run_block(self, block, **env):
+        variables = {
+            "HOP": "22.04-to-24.04",
+            "IMAGES": str(self.images),
+            "FILESYSTEMS": f"root:{self.root}",
+            "EFI_PARTS": str(self.efi),
+            **env,
+        }
+        return subprocess.run(
+            ["bash", "-c", block],
+            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", **variables},
+            capture_output=True,
+            text=True,
+        )
+
+    def read_root(self, name):
+        return subprocess.run(["debugfs", "-R", f"cat /{name}", str(self.root)], capture_output=True, text=True).stdout
+
+    def test_a_written_back_image_returns_the_file_system_and_efi_partition_to_the_imaged_state(self):
+        result = self.run_block(self.image_block)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("IMAGE OK: root", result.stdout)
+        self.assertIn(f"IMAGE OK: efi-{self.efi.name}", result.stdout)
+        image_dir = result.stdout.splitlines()[-1].removeprefix("IMAGES OK: ")
+        # The hop replaces the file system and the boot loader.
+        subprocess.run(
+            ["mkfs.ext4", "-q", "-F", "-d", str(self.make_tree({"etc/os-release": "new"})), str(self.root)], check=True
+        )
+        self.efi.write_bytes(b"NEW" * 4096)
+
+        result = self.run_block(self.write_block.replace("<directory from IMAGES OK>", image_dir))
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "WRITE OK")
+        self.assertEqual(self.read_root("etc/os-release"), "old")
+        self.assertEqual(self.efi.read_bytes(), b"EFI" * 4096)
+
+    def test_an_array_that_runs_on_fewer_than_all_its_disks_is_not_imaged(self):
+        self.fake_mdadm(active=1, members=2)
+
+        result = self.run_block(self.image_block)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"STOP: {self.root} runs on 1 of its 2 disks", result.stdout)
+        self.assertFalse(self.images.exists())
+
+    def test_a_device_without_an_ext_file_system_is_not_imaged(self):
+        other = self.directory / "other.fs"
+        other.write_bytes(bytes(1 << 20))
+
+        result = self.run_block(self.image_block, FILESYSTEMS=f"root:{other}")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"STOP: {other} is not an ext2, ext3 or ext4 file system", result.stdout)
+
+    def test_a_damaged_image_is_not_written_back(self):
+        result = self.run_block(self.image_block)
+        image_dir = Path(result.stdout.splitlines()[-1].removeprefix("IMAGES OK: "))
+        with open(image_dir / "root.img", "r+b") as image:
+            image.seek(1024)
+            image.write(bytes(1024))
+        before = self.root.read_bytes()
+
+        result = self.run_block(self.write_block.replace("<directory from IMAGES OK>", str(image_dir)))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("STOP: root.img does not pass e2fsck", result.stdout)
+        self.assertEqual(self.root.read_bytes(), before)
 
 
 class BrokerSwitchRunbookTests(unittest.TestCase):

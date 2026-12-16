@@ -539,16 +539,25 @@ Go on only when it prints the `application cluster` line. `sudo` does not pass
 
 #### Dump the databases
 
-Check that `/var/backups` has room for the dumps and the file archive. `APP_DB`
-is the application's database: `DATABASE_NAME` in `/etc/cinematacms/app.env`.
-The commands back up the
+Check that `/var/backups` has room for the dumps and the file archive. The
+commands back up the
 [application's cluster](#find-the-applications-database-cluster) only.
 
+`APP_DB` is the application's database. The block reads it from
+`DATABASE_NAME` in `/etc/cinematacms/app.env`. Without that setting, the
+application uses `mediacms`, so the block does too. Do not type the name
+yourself: a server can hold a database named `mediacms` that the application
+does not use, and the checks below would then pass on the wrong database. The
+block saves the name in the backup, where the restore test reads it:
+
 ```bash
-APP_DB=mediacms
 BACKUP=/var/backups/cinematacms-upgrade/$(date +%Y%m%d-%H%M)
 mkdir -p "$BACKUP"
-echo "$BACKUP"
+APP_DB=$(sudo sed -n 's/^DATABASE_NAME=//p' /etc/cinematacms/app.env | tail -n 1 | tr -d "\"'")
+[ -n "$APP_DB" ] || APP_DB=mediacms
+echo "$APP_DB" > "$BACKUP/app-db.txt"
+echo "backup: $BACKUP"
+echo "application database: $APP_DB"
 ```
 
 Dump the roles, and then each database into a file of its own. Each block in
@@ -662,9 +671,13 @@ xargs -r docker start < "$BACKUP/running-containers.txt"
 
 #### Copy everything off the server
 
-Write the checksums, copy the backup to another machine, and check the copy
-there. Every line of the check must end in `OK`, and the last line must be
-`COPY OK`:
+The other machine needs SSH and `rsync`, and nothing else. Every command here
+and in [Copy the media files](#copy-the-media-files) runs on this server, so a
+backup host that offers only `rsync` or SFTP and no shell works too.
+
+Write the checksums, copy the backup to the other machine, and compare the copy
+with the original. `rsync` reads both sides and lists each file that differs.
+The last line must be `COPY OK`:
 
 ```bash
 (
@@ -675,12 +688,15 @@ grep -qx "$APP_DB" "$BACKUP/databases.txt" || { echo "STOP: $APP_DB is not in th
 (cd "$BACKUP" && find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name SHA256SUMS.new -printf '%P\0' \
   | sort -z | xargs -0 sha256sum -- > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS)
 name=$(basename "$BACKUP")
-tar -C /var/backups/cinematacms-upgrade -cf - "$name" \
-  | ssh <user>@<backup-host> 'umask 077 && mkdir -p cinematacms-upgrade && tar -C cinematacms-upgrade -xpf -'
-ssh <user>@<backup-host> "cd cinematacms-upgrade/$name && sha256sum -c SHA256SUMS"
+rsync -a --relative "$(dirname "$BACKUP")/./$name" <user>@<backup-host>:cinematacms-upgrade/
+different=$(rsync -rcn --out-format=%n "$BACKUP/" "<user>@<backup-host>:cinematacms-upgrade/$name/")
+[ -z "$different" ] || { echo "STOP: these files differ on the other machine:"; echo "$different"; exit 1; }
 echo "COPY OK"
 )
 ```
+
+`SHA256SUMS` stays with the backup, so you can check the files again wherever
+you copy them, as `sha256sum -c SHA256SUMS` in the backup directory.
 
 #### Copy the media files
 
@@ -723,28 +739,34 @@ The command adds and updates files and deletes none. Do not add `--delete`. If
 you use another media sync, run it in place of the first `rsync`, and make sure
 that it deletes nothing and keeps the files that it replaces.
 
-To rebuild the media of an older generation, run this on the other machine. It
-copies the media into the new directory `media-restore`, and then puts back the
-files that later generations replaced, the newest first. Then it removes from
-`media-restore` each file that is not in the generation's list, such as a later
-upload. The generation is the name of its backup directory. The last line must be
-`MEDIA OK`:
+To rebuild the media of an older generation, run this on the machine that gets
+the media back, in an empty directory on the disk that will hold them. It copies
+the media from the other machine into the new directory `media-restore`, and
+then puts back the files that later generations replaced, the newest first.
+Then it removes from `media-restore` each file that is not in the generation's
+list, such as a later upload. The generation is the name of its backup
+directory. The last line must be `MEDIA OK`:
 
 ```bash
 (
 set -euo pipefail
 generation=<generation>
-[ -d "cinematacms-upgrade/$generation" ] || { echo "STOP: no backup generation $generation"; exit 1; }
-list=cinematacms-upgrade/$generation/media-files.list
-[ -s "$list" ] || { echo "STOP: no list of media files for $generation"; exit 1; }
+remote=<user>@<backup-host>:
+rsync "${remote}cinematacms-upgrade/$generation/media-files.list" media-files.list \
+  || { echo "STOP: no list of media files for $generation"; exit 1; }
+[ -s media-files.list ] || { echo "STOP: no list of media files for $generation"; exit 1; }
 mkdir media-restore
-rsync -a cinemata-media/ media-restore/
-for later in $(ls -r cinemata-media-replaced); do
-  [[ $later > $generation ]] || continue
-  rsync -a "cinemata-media-replaced/$later/" media-restore/
-done
+top=$(rsync --list-only "$remote" | awk '{ print $NF }')
+grep -qx cinemata-media <<< "$top" || { echo "STOP: the other machine has no cinemata-media directory"; exit 1; }
+rsync -a --numeric-ids "${remote}cinemata-media/" media-restore/
+if grep -qx cinemata-media-replaced <<< "$top"; then
+  for later in $(rsync --list-only "${remote}cinemata-media-replaced/" | awk '$NF != "." { print $NF }' | sort -r); do
+    [[ $later > $generation ]] || continue
+    rsync -a --numeric-ids "${remote}cinemata-media-replaced/$later/" media-restore/
+  done
+fi
 work=$(mktemp -d)
-LC_ALL=C sort -z "$list" > "$work/wanted"
+LC_ALL=C sort -z media-files.list > "$work/wanted"
 find media-restore/ ! -type d -printf '%P\0' | LC_ALL=C sort -z > "$work/found"
 LC_ALL=C comm -z -13 "$work/found" "$work/wanted" > "$work/missing"
 if [ -s "$work/missing" ]; then
@@ -758,6 +780,10 @@ echo "MEDIA OK"
 )
 ```
 
+A backup host without a shell may not keep the owners of the files. Before the
+application uses the restored media, give them to `www-data`, as the installer
+does: `chown -R www-data:www-data media-restore`.
+
 Before a hop, leave the units stopped. Otherwise start them and the other
 services again:
 
@@ -769,16 +795,16 @@ systemctl start mediacms celery_long celery_short celery_whisper celery_email ce
 
 A backup that you have not restored may not work. Before the upgrade window,
 restore the dumps on a test machine that has the same PostgreSQL major version.
-Copy the backup directory there. In a root shell, set `BACKUP` to that directory,
-`VERSION` to the PostgreSQL major version and `APP_DB` as before, and create an
-empty cluster with a new name for the test:
+Copy the backup directory there. In a root shell, set `BACKUP` to that directory
+and `VERSION` to the PostgreSQL major version, and create an empty cluster with
+a new name for the test. `APP_DB` comes from the backup:
 
 ```bash
 umask 077
 cd /
-APP_DB=mediacms
 BACKUP=<backup directory>
 VERSION=<PostgreSQL major version>
+APP_DB=$(cat "$BACKUP/app-db.txt")
 CLUSTER=
 name=restoretest_$(date +%s)
 if pg_lsclusters --no-header | awk '{ print $2 }' | grep -qx "$name"; then
@@ -1176,6 +1202,146 @@ ssh <user>@<backup-host> 'cat cinemata-disk-images/<image file>' | zstd -d | dd 
 ```
 
 Reboot, then enable and start the units as above.
+
+#### Image the file systems to a second disk
+
+The image above copies every block of each system disk over the network, and
+needs a shell on the backup host. When the server has a disk that holds neither
+`/` nor `/boot`, such as a separate data disk, you can image the file systems
+onto that disk instead. Only the blocks in use are copied, so an image is about
+as big as the data on its file system, and it needs no upload.
+
+This works when:
+
+- `/` and `/boot` are ext2, ext3 or ext4 file systems, on partitions, on LVM
+  volumes, or on software RAID (`md`) arrays.
+- The server boots with UEFI. The image holds the file systems and the EFI
+  system partitions, not the start of each disk, where a BIOS boot loader
+  lives. On a BIOS server, use the whole-disk image above.
+- The partition table and the arrays are still intact when you write the image
+  back. The image does not rebuild them.
+
+The data disk is not a backup of its own. If it fails during the upgrade, the
+image goes with it, and you rebuild from
+[the backups](#back-up-what-a-rebuild-needs).
+
+Finish [Back up what a rebuild needs](#back-up-what-a-rebuild-needs), and boot
+the rescue system. Assemble the arrays if the rescue system has not, with
+`mdadm --assemble --scan`, and mount the data disk, for example on `/mnt`. Do
+not mount `/` or `/boot`. Run `lsblk -f` to find the devices. Then set:
+
+```bash
+HOP=<hop, such as 22.04-to-24.04>
+IMAGES=<directory on the data disk, such as /mnt/cinemata-disk-images>
+FILESYSTEMS="root:<device of />"
+EFI_PARTS="<EFI system partition of each disk>"
+```
+
+When `/boot` has a file system of its own, add it to `FILESYSTEMS`, as
+`"root:/dev/md1 boot:/dev/md0"`. Use the array device on a RAID server, not a
+partition of one disk. List the EFI system partition of every disk that has
+one, as `"/dev/sda1 /dev/sdb1"`.
+
+Take the image. Each file system ends with an `IMAGE OK` line, and the last line
+must be `IMAGES OK` with a directory name. Record that name with the hop:
+
+```bash
+(
+set -euo pipefail
+: "${HOP:?}" "${IMAGES:?}" "${FILESYSTEMS:?}"
+check_device() {
+  case "$(blkid -p -o value -s TYPE "$1" 2> /dev/null)" in
+    ext2|ext3|ext4) ;;
+    *) echo "STOP: $1 is not an ext2, ext3 or ext4 file system"; return 1 ;;
+  esac
+  ! findmnt -rn --source "$1" > /dev/null || { echo "STOP: $1 is mounted"; return 1; }
+  if detail=$(mdadm --detail "$1" 2> /dev/null); then
+    active=$(awk -F': *' '/Active Devices/ { print $2 }' <<< "$detail")
+    members=$(awk -F': *' '/Raid Devices/ { print $2 }' <<< "$detail")
+    [ "$active" = "$members" ] || { echo "STOP: $1 runs on $active of its $members disks"; return 1; }
+  fi
+}
+fs_bytes() { dumpe2fs -h "$1" 2> /dev/null | awk -F': *' '/^Block count/ { n = $2 } /^Block size/ { s = $2 } END { print n * s }'; }
+for entry in $FILESYSTEMS; do
+  check_device "${entry#*:}"
+done
+dir=$IMAGES/$HOP-$(date +%Y%m%d-%H%M%S)
+mkdir -p -m 700 "$IMAGES"
+mkdir -m 700 "$dir"
+{ lsblk -f; cat /proc/mdstat 2> /dev/null || true; } > "$dir/layout.txt"
+for entry in $FILESYSTEMS; do
+  name=${entry%%:*}
+  device=${entry#*:}
+  e2image -ra -p "$device" "$dir/$name.img"
+  e2fsck -fn "$dir/$name.img" > /dev/null 2>&1 || { echo "STOP: $name.img does not pass e2fsck"; exit 1; }
+  [ "$(stat -c %s "$dir/$name.img")" -eq "$(fs_bytes "$device")" ] || { echo "STOP: $name.img has the wrong size"; exit 1; }
+  echo "IMAGE OK: $name"
+done
+for part in ${EFI_PARTS:-}; do
+  efi=$dir/efi-$(basename "$part").img
+  dd if="$part" of="$efi" bs=4M conv=fsync status=none
+  cmp "$part" "$efi" || { echo "STOP: $efi does not match $part"; exit 1; }
+  echo "IMAGE OK: efi-$(basename "$part")"
+done
+chmod 600 "$dir"/*
+sync
+echo "IMAGES OK: $dir"
+)
+```
+
+If `e2fsck` stops it, run `e2fsck -fn` on the device itself. If that fails too,
+the file system was not shut down cleanly: boot the server's own system, shut it
+down, and take the image again. Unmount the data disk and reboot into the
+server's own system.
+
+To roll back, boot the rescue system again, assemble the arrays and mount the
+data disk read-only. Set `FILESYSTEMS` and `EFI_PARTS` as before, and `dir` to
+the directory from `IMAGES OK`. This overwrites `/`, `/boot` and the EFI system
+partitions:
+
+```bash
+(
+set -euo pipefail
+dir=<directory from IMAGES OK>
+: "${FILESYSTEMS:?}"
+check_device() {
+  case "$(blkid -p -o value -s TYPE "$1" 2> /dev/null)" in
+    ext2|ext3|ext4) ;;
+    *) echo "STOP: $1 is not an ext2, ext3 or ext4 file system"; return 1 ;;
+  esac
+  ! findmnt -rn --source "$1" > /dev/null || { echo "STOP: $1 is mounted"; return 1; }
+  if detail=$(mdadm --detail "$1" 2> /dev/null); then
+    active=$(awk -F': *' '/Active Devices/ { print $2 }' <<< "$detail")
+    members=$(awk -F': *' '/Raid Devices/ { print $2 }' <<< "$detail")
+    [ "$active" = "$members" ] || { echo "STOP: $1 runs on $active of its $members disks"; return 1; }
+  fi
+}
+for entry in $FILESYSTEMS; do
+  check_device "${entry#*:}"
+  e2fsck -fn "$dir/${entry%%:*}.img" > /dev/null 2>&1 || { echo "STOP: ${entry%%:*}.img does not pass e2fsck"; exit 1; }
+done
+for part in ${EFI_PARTS:-}; do
+  [ -s "$dir/efi-$(basename "$part").img" ] || { echo "STOP: no image of $part"; exit 1; }
+done
+for entry in $FILESYSTEMS; do
+  e2image -ra -p "$dir/${entry%%:*}.img" "${entry#*:}"
+  e2fsck -fn "${entry#*:}" > /dev/null 2>&1 || { echo "STOP: ${entry#*:} does not pass e2fsck after the write"; exit 1; }
+done
+for part in ${EFI_PARTS:-}; do
+  dd if="$dir/efi-$(basename "$part").img" of="$part" bs=4M conv=fsync status=none
+done
+sync
+echo "WRITE OK"
+)
+```
+
+On a RAID server it writes to the arrays, not to one disk, so every disk gets
+the old system and none can resync the new one over it. After `WRITE OK`,
+unmount the data disk, reboot, and enable and start the units as above.
+
+The image and write-back commands were tested on ext3 and ext4 file systems on
+loop devices. They have not run on a RAID array or in a hosting provider's
+rescue system.
 
 If you cannot write the image back, rebuild the server from
 [the backups](#back-up-what-a-rebuild-needs). Take the database dumps, the file
