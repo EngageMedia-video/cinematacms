@@ -506,6 +506,39 @@ too, so that the row counts match the dumps:
 systemctl stop celery_long celery_short celery_whisper celery_email
 ```
 
+If the server runs Docker, stop its containers as well, such as an error
+tracker that keeps its data in this PostgreSQL. The block records which
+containers ran, so that you start the same ones again later. It keeps a list
+from an earlier run whose containers are still stopped, such as the run before
+the previous hop. A container with the restart policy `always` would start
+again at the next reboot, before the indexes are rebuilt after a hop, so the
+block sets it to `unless-stopped` until you start the containers again. A
+stopped container with `always` also starts at a reboot, so the block stops when
+any container still has that policy. Go on only when it prints
+`CONTAINERS STOPPED`:
+
+```bash
+(
+set -euo pipefail
+cd /root
+if [ ! -s running-containers.txt ]; then
+  docker ps -q > running-containers.new && mv running-containers.new running-containers.txt
+fi
+if [ ! -s always-restart-containers.txt ]; then
+  xargs -r docker inspect -f '{{if eq .HostConfig.RestartPolicy.Name "always"}}{{.Id}}{{end}}' \
+    < running-containers.txt | sed '/^$/d' > always-restart-containers.new
+  mv always-restart-containers.new always-restart-containers.txt
+fi
+xargs -r docker update --restart=unless-stopped < always-restart-containers.txt > /dev/null
+xargs -r docker stop < running-containers.txt > /dev/null
+running=$(docker ps -q)
+[ -z "$running" ] || { echo "STOP: these containers still run:"; echo "$running"; exit 1; }
+always=$(docker ps -aq | xargs -r docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' | { grep ' always$' || true; })
+[ -z "$always" ] || { echo "STOP: these containers would start at a reboot:"; echo "$always"; exit 1; }
+echo "CONTAINERS STOPPED"
+)
+```
+
 A count can stay above zero while every worker is idle. A worker that died or
 was stopped still holds a task, and Redis delivers it again only after a day.
 Wait for that. If you cannot, or the queues cannot drain for another reason, the
@@ -659,20 +692,19 @@ docker ps -aq | xargs -r docker inspect -f '{{range .Mounts}}{{if eq .Type "bind
 ```
 
 Add each listed directory that is outside the archived paths to your backup. Then
-stop the containers, archive every volume, and start the same containers again.
-A volume that fails to archive is recorded in `FAILED`. The copy step refuses
-the backup until you fix the cause, delete `FAILED` and archive the volumes again:
+archive every volume. The containers are already stopped, from
+[Stop new work and drain the queues](#stop-new-work-and-drain-the-queues). A
+volume that fails to archive is recorded in `FAILED`. The copy step refuses the
+backup until you fix the cause, delete `FAILED` and archive the volumes again:
 
 ```bash
-docker ps -q > "$BACKUP/running-containers.txt"
-xargs -r docker stop < "$BACKUP/running-containers.txt"
+cp /root/running-containers.txt "$BACKUP/running-containers.txt"
 docker volume ls -q > "$BACKUP/volumes.txt"
 while read -r volume; do
   tar --numeric-owner -czf "$BACKUP/volume-$volume.tar.gz" \
     -C "$(docker volume inspect -f '{{.Mountpoint}}' "$volume")" . \
     || { echo "FAILED: $volume"; echo "$volume" >> "$BACKUP/FAILED"; }
 done < "$BACKUP/volumes.txt"
-xargs -r docker start < "$BACKUP/running-containers.txt"
 ```
 
 #### Copy everything off the server
@@ -680,7 +712,9 @@ xargs -r docker start < "$BACKUP/running-containers.txt"
 The other machine needs SSH that can run `rsync`, and nothing else. Every
 command here and in [Copy the media files](#copy-the-media-files) runs on this
 server, so a backup account that may run `rsync` but has no interactive shell
-works too. An account that offers only SFTP does not.
+works too. An account that offers only SFTP does not. A minimal server image
+may lack `rsync` itself. Install it with `apt-get install rsync` if
+`command -v rsync` prints nothing.
 
 Write the checksums, copy the backup to the other machine, and compare the copy
 with the original. `rsync` reads both sides and lists each file that differs.
@@ -798,6 +832,12 @@ services again:
 
 ```bash
 systemctl start mediacms celery_long celery_short celery_whisper celery_email celery_beat
+if [ -f /root/running-containers.txt ]; then
+  xargs -r docker update --restart=always < /root/always-restart-containers.txt > /dev/null \
+    && xargs -r docker start < /root/running-containers.txt > /dev/null \
+    && rm -f /root/running-containers.txt /root/always-restart-containers.txt \
+    && echo "CONTAINERS STARTED"
+fi
 ```
 
 #### Test the restore
@@ -917,6 +957,51 @@ Do these once, while the server still runs its old release.
    and runs Celery 5.6.3. Deploy the current release after the first hop,
    when Ubuntu 24.04 has installed Redis 7, and after step 6 of
    [After each hop](#after-each-hop) shows no failed unit.
+
+   A server that already runs a later release goes back to `e2cbc426` this way.
+   `restart_script.sh --revision` only moves forward, so check the commit out and
+   deploy the checkout. The restart script cannot undo a migration of a later
+   release, so first [find the application's database cluster](#find-the-applications-database-cluster),
+   and check that the database has no migration that `e2cbc426` lacks. An
+   earlier `rollback.sh` can leave such a migration applied while the checkout
+   no longer has its file. Go on only when the block prints `MIGRATIONS OK`.
+   Git refuses to work as root in a checkout that `www-data` owns, so the block
+   first lets root use it, which the restart script needs too:
+
+   ```bash
+   (
+   set -euo pipefail
+   : "${PGPORT:?find the application cluster first}"
+   cd /home/cinemata/cinematacms
+   sudo git config --global --get-all safe.directory | grep -qx /home/cinemata/cinematacms \
+     || sudo git config --global --add safe.directory /home/cinemata/cinematacms
+   db=$(sudo sed -n 's/^DATABASE_NAME=//p' /etc/cinematacms/app.env | tail -n 1 | tr -d "\"'")
+   migrations() {
+     sudo git ls-tree -r --name-only "$1" \
+       | sed -n 's#^\([^/]*\)/migrations/\([^/]*\)\.py$#\1.\2#p' | grep -v '\.__init__$'
+   }
+   target=$(migrations e2cbc426 | LC_ALL=C sort)
+   apps=$( (migrations e2cbc426; migrations HEAD) | cut -d. -f1 | sort -u | paste -sd '|')
+   applied=$(sudo -u postgres psql -p "$PGPORT" -d "${db:-mediacms}" -v ON_ERROR_STOP=1 -Atc \
+     "SELECT app || '.' || name FROM django_migrations" | { grep -E "^($apps)\." || true; } | LC_ALL=C sort)
+   later=$(LC_ALL=C comm -13 <(echo "$target") <(echo "$applied") | sed '/^$/d')
+   [ -z "$later" ] || { echo "STOP: the database has migrations that e2cbc426 lacks:"; echo "$later"; exit 1; }
+   echo "MIGRATIONS OK"
+   )
+   ```
+
+   Then deploy `e2cbc426`:
+
+   ```bash
+   cd /home/cinemata/cinematacms
+   command -v pnpm || sudo ./install-nodejs.sh
+   sudo git checkout --detach e2cbc426
+   sudo ./restart_script.sh --no-pull
+   ```
+
+   `install-nodejs.sh` runs when pnpm is missing, which is the case on a server
+   that took its frontend from a CI artifact. After the hop, `git checkout main`
+   and deploy again.
 3. Check which PostgreSQL version CinemataCMS uses:
    [find the application's database cluster](#find-the-applications-database-cluster).
    If the cluster that it prints starts with `18/`, skip the rest of this step.
@@ -982,14 +1067,54 @@ Do these once, while the server still runs its old release.
    df -h / /boot
    ```
 
+7. Make sure that you can get back in if SSH stops during the hop. SSH goes
+   down while its package is replaced, and an upgrader that waits for an answer
+   in a lost session keeps it down.
+
+   - Check that you can open the hosting provider's console and log in there.
+     A root account without a password cannot log in at the console, so set a
+     password or learn how the provider resets it. Without a console, a stuck
+     upgrade cannot be recovered.
+   - Let your own address reach port 1022, where the upgrader starts a second
+     SSH server. A firewall that admits only ports 22, 80 and 443 blocks it.
+     With `ufw`, use
+     `sudo ufw allow from <your address> to any port 1022 proto tcp` instead,
+     and delete it after the hop. With `iptables-persistent`, add the rule to
+     the saved rules as well, because the upgrade reloads them when it replaces
+     `iptables-persistent` and drops a rule that is not saved. Keep a copy of
+     the saved rules, so that you can put it back after the hop:
+
+     ```bash
+     sudo iptables -I INPUT -p tcp --dport 1022 -s <your address> -j ACCEPT
+     sudo cp -a /etc/iptables/rules.v4 /root/rules.v4.before-hop
+     sudo sed -i '/^-A INPUT/{i -A INPUT -s <your address>/32 -p tcp -m tcp --dport 1022 -j ACCEPT
+     :a;n;ba}' /etc/iptables/rules.v4
+     ```
+
+     After the hop, put the copy back and delete the rule:
+
+     ```bash
+     sudo cp -a /root/rules.v4.before-hop /etc/iptables/rules.v4
+     sudo iptables -D INPUT -p tcp --dport 1022 -s <your address> -j ACCEPT
+     ```
+
+     The second SSH server accepts logins only until the upgrade replaces
+     `openssh-server`. By then the main SSH server on port 22 runs the new
+     version again.
+
 ### Run the hop
 
 1. Open a root shell with `sudo -i` and keep it open until the reboot. The
    `sudo` command can be missing for a while during the upgrade to 26.04.
 
-   Start the upgrade. Over SSH, the upgrader also starts a fallback SSH server
-   on port 1022. A minimal image may not have the command. Install it with
-   `sudo apt-get install ubuntu-release-upgrader-core`.
+   Start the upgrade in that interactive SSH session. Do not start it inside
+   `tmux`, `screen` or a command that SSH runs without a terminal. The
+   upgrader runs itself inside `screen` and starts the fallback SSH server on
+   port 1022 only when it sees an interactive SSH session. It asks
+   `Continue running under SSH?` first. If it does not ask, stop and start it
+   from a plain SSH login. A minimal image may not have the command or
+   `screen`. Install both with
+   `sudo apt-get install ubuntu-release-upgrader-core screen`.
 
    ```bash
    sudo do-release-upgrade
@@ -998,11 +1123,42 @@ Do these once, while the server still runs its old release.
    It offers the next LTS release when `/etc/update-manager/release-upgrades`
    has `Prompt=lts`. Ubuntu offers a new LTS release to an older LTS only after
    its first point release.
-2. When the upgrader asks about a configuration file that you or CinemataCMS
-   changed, such as `/etc/nginx/nginx.conf` or `/etc/redis/redis.conf`, keep
-   the installed version. `deploy/apply-release-config.sh` writes
-   `/etc/nginx/nginx.conf` only when the file is missing, so it does not bring
-   back a file that the upgrader replaced.
+
+   If the SSH session drops, the upgrade goes on inside `screen` and stops at
+   its next question. Log in on port 1022, or on the provider's console, and
+   take the session back:
+
+   ```bash
+   ssh -p 1022 <user>@<server>
+   sudo screen -x ubuntu-release-upgrade-screen-window
+   ```
+
+2. Answer the questions this way:
+
+   - `Do you want to continue the upgrade anyways?` after a list of foreign
+     packages from `apt.postgresql.org`: Yes. You switch PGDG to the new suite
+     in step 2 of [After each hop](#after-each-hop).
+   - `General mail configuration type` from `postfix`: `No configuration`,
+     which leaves the current mail configuration unchanged.
+   - `Remove obsolete packages?`: Yes. The list holds libraries of the old
+     release, such as `python3.12` and ImageMagick 6. The application runs on
+     its own Python, and `convert` then runs ImageMagick 7.
+   - `Restart required`: No. Reboot yourself after step 3.
+   - A configuration file that you, the hosting provider or CinemataCMS
+     changed, such as `/etc/nginx/nginx.conf`, `/etc/ssh/sshd_config`,
+     `/etc/redis/redis.conf` or `/etc/default/grub`: keep the installed
+     version. `deploy/apply-release-config.sh` writes
+     `/etc/nginx/nginx.conf` only when the file is missing, so it does not bring
+     back a file that the upgrader replaced.
+   - `Do you want to upgrade glibc now?` from `libc6`: Yes. It stops the
+     services that it lists, such as `postgresql`, and starts them again.
+   - `Restart services during package upgrades without asking?`: Yes.
+   - `Automatically restart Docker daemon?` from `docker.io`: Yes. The
+     containers are already stopped.
+   - `Save current IPv4 rules?` and `Save current IPv6 rules?` from
+     `iptables-persistent`: No. The saved rules stay as they are. On a server
+     that runs Docker, the current rules also hold Docker's own chains, which
+     do not belong in the saved file.
 3. When the upgrader finishes, check that each application unit is still
    disabled. This must print `disabled` six times:
 
@@ -1011,6 +1167,21 @@ Do these once, while the server still runs its old release.
    ```
 
    Then reboot.
+
+If the upgrade stopped part way, because the server rebooted or the session was
+lost with no way back, finish it with the package tools. Keep the installed
+configuration files, as above. Then check the units and reboot as in step 3:
+
+```bash
+sudo dpkg --configure -a
+sudo apt-get -f install
+sudo apt-get update && sudo apt-get dist-upgrade
+sudo dpkg --audit
+```
+
+`dpkg --audit` prints nothing when every package is installed. The third-party
+sources may still name the old release, so check them in step 2 of
+[After each hop](#after-each-hop).
 
 ### After each hop
 
@@ -1022,6 +1193,23 @@ Do these once, while the server still runs its old release.
 
    The command prints `Supported platform: Ubuntu 24.04 (amd64)` after the first
    hop and `Ubuntu 26.04` after the second. An `arm64` server prints `(arm64)`.
+
+   Check that the server can still look up names. This must print an address:
+
+   ```bash
+   getent hosts archive.ubuntu.com
+   ```
+
+   A server that listed its DNS servers in a plain `/etc/resolv.conf` file can
+   lose them, because the upgrade puts the `systemd-resolved` stub in its place.
+   Give the stub the same servers. The file archive of the backup holds the old
+   file as `etc/resolv.conf`:
+
+   ```bash
+   sudo mkdir -p /etc/systemd/resolved.conf.d
+   printf '[Resolve]\nDNS=<server> <server>\n' | sudo tee /etc/systemd/resolved.conf.d/dns.conf
+   sudo systemctl restart systemd-resolved
+   ```
 2. Re-enable each third-party source that you recorded.
 
    - PGDG: write the source again with the suite of the new release. The
@@ -1035,6 +1223,13 @@ Do these once, while the server still runs its old release.
 
      If your recorded source used another key path in `signed-by`, keep that
      path.
+   - A source in the newer `.sources` format, such as NodeSource, stays in
+     place with the line `Enabled: no` added. Delete that line:
+
+     ```bash
+     sudo sed -i '/^Enabled: no$/d' /etc/apt/sources.list.d/<file>.sources
+     ```
+
    - Grafana: its suite is `stable` on every release. Write the entry that you
      recorded again. For a Grafana that CinemataCMS installed:
 
@@ -1108,6 +1303,23 @@ Do these once, while the server still runs its old release.
    sudo systemctl enable --now postgres-exporter
    ```
 
+   Start the Docker containers that you stopped before the hop, and give back
+   the restart policy `always` to those that had it. When both succeed, the
+   block deletes the lists and prints `CONTAINERS STARTED`, so that the drain
+   before the next hop records the containers again. When it does not, the
+   lists stay, so that you can run it again after you fix the cause:
+
+   ```bash
+   sudo -i
+   if [ -f /root/running-containers.txt ]; then
+     xargs -r docker update --restart=always < /root/always-restart-containers.txt > /dev/null \
+       && xargs -r docker start < /root/running-containers.txt > /dev/null \
+       && rm -f /root/running-containers.txt /root/always-restart-containers.txt \
+       && echo "CONTAINERS STARTED"
+   fi
+   exit
+   ```
+
 6. Check that no unit failed. After a hop, `celery-exporter` from the
    observability stack stays failed until step 7 rebuilds it:
 
@@ -1136,6 +1348,10 @@ Do these once, while the server still runs its old release.
    /opt/bento4/bin/mp4hls --help | head -3
    /home/cinemata/whisper.cpp/build/bin/whisper-cli --help | head -3
    ```
+
+   An older install can keep Bento4 elsewhere. Then `MP4HLS_COMMAND` in
+   `/etc/cinematacms/app.env` names its `mp4hls`. Check that one with
+   `sudo grep -E '^MP4HLS_COMMAND=' /etc/cinematacms/app.env`.
 
 9. Upload a short video with an audio track. Confirm that the encodings, the
    poster, the sprite sheet, the animated preview, and HLS playback all
