@@ -802,8 +802,7 @@ def contact_user(request, username):
         )
 
     # The subject is interpolated into an email Subject header. The mail backend
-    # raises on a newline, which fail_silently does not swallow (it only covers
-    # SMTP send errors), so an unvalidated newline turns into a 500. Reject it
+    # raises on a newline, so an unvalidated newline turns into a 500. Reject it
     # here as a 400 instead.
     if "\n" in form_subject or "\r" in form_subject:
         return Response(
@@ -839,7 +838,7 @@ def contact_user(request, username):
         reply_to=[sender.email],
         headers={"X-Cinemata-Email-Kind": "contact_form"},
     )
-    if not recipient_email.send(fail_silently=True):
+    if not recipient_email.send():
         logger.error(
             "Failed to send contact email from user %s to user %s (recipient)",
             sender.username,
@@ -863,7 +862,7 @@ def contact_user(request, username):
         to=[sender.email],
         headers={"X-Cinemata-Email-Kind": "contact_form"},
     )
-    if not sender_copy.send(fail_silently=True):
+    if not sender_copy.send():
         logger.error(
             "Failed to send contact email copy to sender %s (message to %s)",
             sender.username,

@@ -729,8 +729,6 @@ _csp_policy = build_policy(
 )
 CONTENT_SECURITY_POLICY = frame_ancestors_only(_csp_policy) if CSP_REPORT_ONLY else _csp_policy
 CONTENT_SECURITY_POLICY_REPORT_ONLY = _csp_policy if CSP_REPORT_ONLY else None
-EMAIL_BACKEND = "email_delivery.backend.EmailBackend"
-EMAIL_TRANSPORT_BACKEND = os.getenv("EMAIL_TRANSPORT_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
 
 PRE_UPLOAD_MEDIA_MESSAGE = ""
 
@@ -752,12 +750,26 @@ MP4HLS_COMMAND = os.getenv("MP4HLS_COMMAND", "/opt/bento4/bin/mp4hls")
 DEBUG = env_bool("DEBUG", False)
 
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "info@mediacms.io")
-EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "info@mediacms.io")
-EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
 SERVER_EMAIL = os.getenv("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
-EMAIL_HOST = os.getenv("EMAIL_HOST", "mediacms.io")
-EMAIL_PORT = env_int("EMAIL_PORT", 587)
+# "default" queues each message as a delivery receipt; the deliver_email task sends it through "transport".
+_SMTP_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+_email_transport_backend = os.getenv("EMAIL_TRANSPORT_BACKEND", _SMTP_BACKEND)
+MAILERS = {
+    "default": {"BACKEND": "email_delivery.backend.EmailBackend"},
+    "transport": {
+        "BACKEND": _email_transport_backend,
+        "OPTIONS": {
+            "host": os.getenv("EMAIL_HOST", "mediacms.io"),
+            "port": env_int("EMAIL_PORT", 587),
+            "username": os.getenv("EMAIL_HOST_USER", "info@mediacms.io"),
+            "password": os.getenv("EMAIL_HOST_PASSWORD", ""),
+            "use_tls": env_bool("EMAIL_USE_TLS", True),
+            "timeout": 30,
+        }
+        if _email_transport_backend == _SMTP_BACKEND
+        else {},
+    },
+}
 # Addresses that are not users, such as a shared inbox: the contact form writes to them. Staff notifications
 # go to managers and editors through the notifications app instead.
 ADMIN_EMAIL_LIST = env_csv("ADMIN_EMAIL_LIST", ["info@mediacms.io"])

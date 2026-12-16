@@ -1,0 +1,51 @@
+{% extends "account/auth_base.html" %}
+{% load i18n %}
+{% load allauth account %}
+
+{% block headtitle %}Confirm access - {{ block.super }}{% endblock headtitle %}
+
+{% block auth_icon %}{% include "account/snippets/auth_icon.html" with icon="code" %}{% endblock auth_icon %}
+
+{% block auth_title %}{% translate "Enter Sign-In Code" %}{% endblock auth_title %}
+
+{% block auth_subtitle %}
+{% setvar recipient_link %}
+  {% if email %}
+    <a class="auth-text-link focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring-focus" href="mailto:{{ email }}">{{ email }}</a>
+  {% else %}
+    <a class="auth-text-link focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring-focus" href="tel:{{ phone }}">{{ phone }}</a>
+  {% endif %}
+{% endsetvar %}
+<p class="m-0 w-[502px] max-w-full text-base leading-6 text-text-muted">
+  {% blocktranslate %}We’ve sent a code to {{ recipient_link }}. The code expires shortly, so please enter it soon.{% endblocktranslate %}
+</p>
+{% endblock auth_subtitle %}
+
+{% block auth_body %}
+{% include "account/snippets/auth_form_errors.html" with form=form %}
+<form class="flex w-full flex-col gap-6" method="POST" action="{% url 'account_confirm_reauthentication_code' %}">
+  {% csrf_token %}
+  <div class="space-y-4 px-1 py-4">
+    <div class="auth-field flex h-[84px] w-full flex-col justify-center gap-2 overflow-hidden border-b border-border py-[14px] pr-[22px] text-left text-base leading-6 text-text-strong">
+      <label class="m-0" for="id_code">{% translate "Code" %}</label>
+      <input class="m-0 block h-6 w-full border-0 bg-transparent p-0 leading-6 text-text-strong outline-none placeholder:text-text-muted focus-visible:ring-0" required name="code" placeholder="{% translate 'Code' %}" id="id_code" autocomplete="one-time-code" type="text"{% if form.code.errors %} aria-invalid="true" aria-describedby="id_code-errors"{% endif %}>
+    </div>
+    {% if form.code.errors %}
+      <div id="id_code-errors">
+        {% for error in form.code.errors %}
+          <p class="mt-2 text-sm leading-5 text-text-danger">{{ error }}</p>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+  {{ redirect_field }}
+  <div class="flex flex-wrap items-center justify-end gap-3">
+    <a class="auth-button-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring-focus" href="{% url 'account_reauthenticate' %}">
+      {% translate "Cancel" %}
+    </a>
+    <button class="auth-button-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring-focus" type="submit">
+      {% translate "Confirm" %}
+    </button>
+  </div>
+</form>
+{% endblock auth_body %}

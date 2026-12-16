@@ -200,23 +200,22 @@ def configure_error_tracking() -> bool:
         release=checkout_release(str(settings.BASE_DIR)),
         sample_rate=float(getattr(settings, "SENTRY_SAMPLE_RATE", 1.0)),
         traces_sample_rate=0.0,
-        profiles_sample_rate=0.0,
-        enable_logs=False,
-        send_default_pii=False,
-        include_local_variables=False,
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "off"}},
+            "http_bodies": [],
+            "url_query_params": {"mode": "off"},
+            "stack_frame_variables": False,
+            "database_query_data": False,
+            "queues": False,
+        },
         max_request_body_size="never",
         max_breadcrumbs=0,
         auto_session_tracking=False,
         server_name="",
         before_send=sanitize_event,
-        integrations=[
-            LoggingIntegration(
-                level=None,
-                event_level=None,
-                sentry_logs_level=None,
-                capture_sentry_logs=False,
-            )
-        ],
+        integrations=[LoggingIntegration(level=None, event_level=None, breadcrumb_level=None)],
     )
     _configured = True
     return True

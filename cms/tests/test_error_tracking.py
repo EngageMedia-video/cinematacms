@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
+import sentry_sdk
 from celery.exceptions import TimeoutError as CeleryTimeoutError
 from django.conf import settings
 from django.core.cache import cache
@@ -214,21 +215,30 @@ class ErrorTrackingConfigurationTests(SimpleTestCase):
         self.assertEqual(options["environment"], "staging")
         self.assertEqual(options["release"], "cinematacms@v9.9.0")
         self.assertEqual(options["sample_rate"], 1.0)
-        self.assertEqual(options["traces_sample_rate"], 0.0)
-        self.assertEqual(options["profiles_sample_rate"], 0.0)
-        self.assertFalse(options["enable_logs"])
-        self.assertFalse(options["send_default_pii"])
-        self.assertFalse(options["include_local_variables"])
-        self.assertEqual(options["max_request_body_size"], "never")
-        self.assertEqual(options["max_breadcrumbs"], 0)
-        self.assertFalse(options["auto_session_tracking"])
-        self.assertEqual(options["server_name"], "")
-        self.assertIs(options["before_send"], sanitize_event)
+        # A real client rejects an option the installed SDK does not know.
+        client_options = sentry_sdk.Client(**options).options
+        self.assertEqual(client_options["traces_sample_rate"], 0.0)
+        self.assertIsNone(client_options["profile_session_sample_rate"])
+        self.assertEqual(client_options["max_request_body_size"], "never")
+        self.assertEqual(client_options["max_breadcrumbs"], 0)
+        self.assertFalse(client_options["auto_session_tracking"])
+        self.assertEqual(client_options["server_name"], "")
+        self.assertIs(client_options["before_send"], sanitize_event)
+
+        collected = client_options["data_collection"]
+        self.assertFalse(collected["user_info"])
+        self.assertEqual(collected["cookies"]["mode"], "off")
+        self.assertEqual(collected["http_headers"]["request"]["mode"], "off")
+        self.assertEqual(collected["http_bodies"], [])
+        self.assertEqual(collected["url_query_params"]["mode"], "off")
+        self.assertFalse(collected["stack_frame_variables"])
+        self.assertFalse(collected["database_query_data"])
+        self.assertFalse(collected["queues"])
 
         logging_integration = options["integrations"][0]
-        self.assertIsNone(logging_integration._handler)
+        self.assertIsNone(logging_integration._logs_handler)
+        self.assertIsNone(logging_integration._event_handler)
         self.assertIsNone(logging_integration._breadcrumb_handler)
-        self.assertIsNone(logging_integration._sentry_logs_handler)
 
     @override_settings(SENTRY_DSN="not-a-dsn")
     def test_invalid_explicit_configuration_stops_startup(self):
