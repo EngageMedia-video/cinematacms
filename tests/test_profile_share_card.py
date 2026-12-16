@@ -490,6 +490,81 @@ class ProfileShareCardTests(ProfileShareCardTestCase):
         )
 
 
+class ShareCardSiteLogoTests(ProfileShareCardTestCase):
+    """The card draws the logo the topbar shows, PORTAL_LOGO_DESKTOP, so each site shares its own brand."""
+
+    # The logo slot is 60px high at (58, 59) on the 1200x630 card.
+    SLOT = (58, 59, 298, 119)
+    RED = (220, 20, 60)
+
+    def setUp(self):
+        super().setUp()
+        static_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(static_dir.cleanup)
+        self.brand = Path(static_dir.name) / "brand"
+        self.brand.mkdir()
+        static_settings = override_settings(STATICFILES_DIRS=[static_dir.name])
+        static_settings.enable()
+        self.addCleanup(static_settings.disable)
+
+    def logo_slot(self):
+        with Image.open(self.card_file(self.shared_tags())) as card:
+            return card.convert("RGB").crop(self.SLOT)
+
+    def assertNoLogo(self, slot):
+        # No channel of the teal background passes 120 in the slot. A red, blue or white logo reaches 220 in one.
+        self.assertLess(max(max(pixel) for pixel in slot.get_flattened_data()), 150)
+
+    def assertRed(self, pixel):
+        red, green, blue = pixel
+        self.assertGreater(red, 200)
+        self.assertLess(max(green, blue), 70)
+
+    @override_settings(PORTAL_LOGO_DESKTOP="brand/logo.png")
+    def test_the_card_draws_the_site_logo(self):
+        Image.new("RGB", (240, 60), self.RED).save(self.brand / "logo.png")
+
+        self.assertRed(self.logo_slot().getpixel((120, 30)))
+
+    @override_settings(PORTAL_LOGO_DESKTOP="brand/logo.svg")
+    def test_the_card_draws_an_svg_site_logo(self):
+        (self.brand / "logo.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="6">'
+            '<rect width="24" height="6" fill="#dc143c"/></svg>'
+        )
+
+        # Drawn to the slot's height, the 24x6 logo fills 240x60.
+        slot = self.logo_slot()
+        self.assertRed(slot.getpixel((10, 30)))
+        self.assertRed(slot.getpixel((230, 30)))
+
+    @override_settings(PORTAL_LOGO_DESKTOP="brand/logo.png")
+    def test_a_new_site_logo_redraws_the_card(self):
+        Image.new("RGB", (240, 60), self.RED).save(self.brand / "logo.png")
+        before = self.card_file(self.shared_tags())
+
+        Image.new("RGB", (240, 60), (20, 60, 220)).save(self.brand / "logo.png")
+        after = self.card_file(self.shared_tags())
+
+        self.assertNotEqual(after, before)
+        self.assertTrue(after.exists())
+
+    def test_a_site_without_a_logo_gets_cards_without_one(self):
+        for setting in ("", "brand/missing.svg"):
+            with self.subTest(PORTAL_LOGO_DESKTOP=setting), override_settings(PORTAL_LOGO_DESKTOP=setting):
+                self.assertNoLogo(self.logo_slot())
+
+    @override_settings(PORTAL_LOGO_DESKTOP="brand/logo.svg")
+    def test_a_logo_that_cannot_be_drawn_leaves_the_card_without_one(self):
+        (self.brand / "logo.svg").write_text("not an svg")
+
+        with self.assertLogs("users.share_card", "WARNING") as logs:
+            slot = self.logo_slot()
+
+        self.assertNoLogo(slot)
+        self.assertIn("site logo", logs.output[0])
+
+
 def noon(year, month, day):
     return timezone.make_aware(datetime(year, month, day, 12))
 
