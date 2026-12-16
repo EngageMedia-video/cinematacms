@@ -1581,6 +1581,22 @@ class MediaRollbackRunbookTests(unittest.TestCase):
         self.assertNotIn("MEDIA OK", result.stdout)
         self.assertFalse((self.rebuilt / "media-restore").exists())
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads a directory without read permission")
+    def test_a_restore_that_cannot_list_the_replaced_files_stops(self):
+        self.write("original/film.mp4", "first cut")
+        self.back_up_media(self.FIRST)
+        self.write("original/film.mp4", "the second, longer cut")
+        self.back_up_media(self.SECOND)
+        replaced = self.other_machine / "cinemata-media-replaced"
+        replaced.chmod(0)
+        self.addCleanup(replaced.chmod, 0o700)
+
+        result = self.restore_media(self.FIRST)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("STOP: cannot list cinemata-media-replaced", result.stdout)
+        self.assertNotIn("MEDIA OK", result.stdout)
+
     def test_a_restore_holds_the_files_of_its_generation_when_no_later_sync_replaced_any(self):
         self.write("original/film.mp4", "first cut")
         self.back_up_media(self.FIRST)
@@ -1638,6 +1654,21 @@ class ApplicationDatabaseRunbookTests(unittest.TestCase):
 
         self.assertEqual(app_db, "cinemata_site")
         self.assertEqual((backup / "app-db.txt").read_text(), "cinemata_site\n")
+
+    def test_quotes_inside_the_database_name_are_kept(self):
+        # systemd's EnvironmentFile removes the surrounding quotes and keeps the ones inside.
+        self.app_env.write_text('DATABASE_NAME="director\'s_cut"\n')
+
+        app_db, _ = self.run_backup_setup()
+
+        self.assertEqual(app_db, "director's_cut")
+
+    def test_a_single_quoted_database_name_loses_its_quotes(self):
+        self.app_env.write_text("DATABASE_NAME='cinemata_site'\n")
+
+        app_db, _ = self.run_backup_setup()
+
+        self.assertEqual(app_db, "cinemata_site")
 
     def test_without_a_database_name_the_application_default_is_used(self):
         # cms/settings.py falls back to mediacms when DATABASE_NAME is unset.
@@ -1801,6 +1832,23 @@ class FileSystemImageRunbookTests(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines()[-1], "WRITE OK")
         self.assertEqual(self.read_root("etc/os-release"), "old")
         self.assertEqual(self.efi.read_bytes(), b"EFI" * 4096)
+
+    def test_the_size_of_a_large_file_system_is_a_whole_number_of_bytes(self):
+        # Older mawk releases, such as the one in Ubuntu 22.04, print large products in exponent form.
+        (line,) = [line for line in self.image_block.splitlines() if line.startswith("fs_bytes()")]
+        dumpe2fs = self.bin / "dumpe2fs"
+        dumpe2fs.write_text(
+            "#!/bin/sh\necho 'Block count:              244056320'\necho 'Block size:               4096'\n"
+        )
+        dumpe2fs.chmod(0o755)
+        result = subprocess.run(
+            ["bash", "-c", f"{line}\nfs_bytes /dev/fake"],
+            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(result.stdout.strip(), str(244056320 * 4096), result.stderr)
 
     def test_an_array_that_runs_on_fewer_than_all_its_disks_is_not_imaged(self):
         self.fake_mdadm(active=1, members=2)

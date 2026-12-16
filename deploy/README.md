@@ -553,7 +553,7 @@ block saves the name in the backup, where the restore test reads it:
 ```bash
 BACKUP=/var/backups/cinematacms-upgrade/$(date +%Y%m%d-%H%M)
 mkdir -p "$BACKUP"
-APP_DB=$(sudo sed -n 's/^DATABASE_NAME=//p' /etc/cinematacms/app.env | tail -n 1 | tr -d "\"'")
+APP_DB=$(sudo sed -n 's/^DATABASE_NAME=//p' /etc/cinematacms/app.env | tail -n 1 | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/")
 [ -n "$APP_DB" ] || APP_DB=mediacms
 echo "$APP_DB" > "$BACKUP/app-db.txt"
 echo "backup: $BACKUP"
@@ -671,9 +671,10 @@ xargs -r docker start < "$BACKUP/running-containers.txt"
 
 #### Copy everything off the server
 
-The other machine needs SSH and `rsync`, and nothing else. Every command here
-and in [Copy the media files](#copy-the-media-files) runs on this server, so a
-backup host that offers only `rsync` or SFTP and no shell works too.
+The other machine needs SSH that can run `rsync`, and nothing else. Every
+command here and in [Copy the media files](#copy-the-media-files) runs on this
+server, so a backup account that may run `rsync` but has no interactive shell
+works too. An account that offers only SFTP does not.
 
 Write the checksums, copy the backup to the other machine, and compare the copy
 with the original. `rsync` reads both sides and lists each file that differs.
@@ -760,7 +761,9 @@ top=$(rsync --list-only "$remote" | awk '{ print $NF }')
 grep -qx cinemata-media <<< "$top" || { echo "STOP: the other machine has no cinemata-media directory"; exit 1; }
 rsync -a --numeric-ids "${remote}cinemata-media/" media-restore/
 if grep -qx cinemata-media-replaced <<< "$top"; then
-  for later in $(rsync --list-only "${remote}cinemata-media-replaced/" | awk '$NF != "." { print $NF }' | sort -r); do
+  replaced=$(rsync --list-only "${remote}cinemata-media-replaced/") \
+    || { echo "STOP: cannot list cinemata-media-replaced on the other machine"; exit 1; }
+  for later in $(awk '$NF != "." { print $NF }' <<< "$replaced" | sort -r); do
     [[ $later > $generation ]] || continue
     rsync -a --numeric-ids "${remote}cinemata-media-replaced/$later/" media-restore/
   done
@@ -1261,7 +1264,7 @@ check_device() {
     [ "$active" = "$members" ] || { echo "STOP: $1 runs on $active of its $members disks"; return 1; }
   fi
 }
-fs_bytes() { dumpe2fs -h "$1" 2> /dev/null | awk -F': *' '/^Block count/ { n = $2 } /^Block size/ { s = $2 } END { print n * s }'; }
+fs_bytes() { dumpe2fs -h "$1" 2> /dev/null | awk -F': *' '/^Block count/ { n = $2 } /^Block size/ { s = $2 } END { printf "%.0f\n", n * s }'; }
 for entry in $FILESYSTEMS; do
   check_device "${entry#*:}"
 done
