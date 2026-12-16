@@ -20,7 +20,7 @@ dependencies = [
     "psycopg2-binary==2.9.13",
     "filetype==1.2.0",
     "m3u8==6.0.0",
-    "pillow==12.3.0",
+    "pillow==13.0.0",
     "python-dotenv==1.2.4",
     "requests==2.34.2",
     "urllib3>=2.7.0",
