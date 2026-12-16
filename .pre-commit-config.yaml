@@ -114,3 +114,16 @@ repos:
         language: python
         pass_filenames: false
         types: [python]
+
+  # ── Python requirements ────────────────────────────────
+  # Servers install requirements.txt, so it must be the export of uv.lock.
+  # Dependabot's uv updates change uv.lock; run `uv export --no-hashes --frozen
+  # --no-dev -o requirements.txt` on such a branch, or let this hook do it.
+  - repo: local
+    hooks:
+      - id: requirements-match-uv-lock
+        name: requirements.txt is the export of uv.lock
+        entry: uv export --no-hashes --frozen --no-dev --quiet -o requirements.txt
+        language: system
+        pass_filenames: false
+        files: ^(pyproject\.toml|uv\.lock|requirements\.txt)$
