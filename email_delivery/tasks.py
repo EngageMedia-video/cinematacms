@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from celery import shared_task
 from django.conf import settings
-from django.core.mail import EmailMultiAlternatives, get_connection
+from django.core.mail import EmailMultiAlternatives, mailers
 from django.utils import timezone
 
 from .models import DeliveryStatus, EmailDeliveryReceipt
@@ -54,10 +54,7 @@ def deliver_email(self, delivery_id: str, envelope: dict):
     receipt.save(update_fields=["status", "attempt_count", "celery_task_id", "reason_code", "updated_at"])
     with delivery_span(receipt):
         try:
-            connection = get_connection(
-                backend=getattr(settings, "EMAIL_TRANSPORT_BACKEND", "django.core.mail.backends.smtp.EmailBackend"),
-                timeout=30,
-            )
+            connection = mailers["transport"]
             message = EmailMultiAlternatives(
                 envelope["subject"],
                 envelope["text_body"],
@@ -68,7 +65,7 @@ def deliver_email(self, delivery_id: str, envelope: dict):
             )
             if envelope.get("html_body"):
                 message.attach_alternative(envelope["html_body"], "text/html")
-            if message.send(fail_silently=False) != 1:
+            if message.send() != 1:
                 raise smtplib.SMTPException("message not accepted")
         except Exception as exc:
             retryable, reason = _reason(exc)

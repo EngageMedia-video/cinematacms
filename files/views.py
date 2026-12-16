@@ -666,7 +666,7 @@ Sender email: %s\n
                 reply_to=[from_email],
                 headers={"X-Cinemata-Email-Kind": "contact_form"},
             )
-            email.send(fail_silently=True)
+            email.send()
             from cms.analytics import action_events, queue_action
 
             if in_background:

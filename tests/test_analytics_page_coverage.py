@@ -2,7 +2,6 @@
 
 import shutil
 import tempfile
-import time
 
 from allauth.account.forms import default_token_generator
 from allauth.account.models import EmailAddress
@@ -139,10 +138,6 @@ class PageTrackingCoverageTests(TestCase):
 
     def _sign_in(self, user):
         self.client.force_login(user)
-        # A real sign-in records this, and allauth's MFA settings pages require it to be recent.
-        session = self.client.session
-        session["account_authentication_methods"] = [{"method": "password", "at": time.time()}]
-        session.save()
 
     def _password_reset_url(self):
         key = default_token_generator.make_token(self.member)
@@ -221,17 +216,29 @@ class PageTrackingCoverageTests(TestCase):
             "account_confirm_login_code": ("login_code", "/accounts/login/code/confirm/"),
             "mfa_index": ("member", "/accounts/2fa/"),
             "mfa_authenticate": ("mfa_login", "/accounts/2fa/authenticate/"),
+            "account_request_reauthentication_code": ("member", "/accounts/reauthenticate/code/"),
+            "account_confirm_reauthentication_code": (
+                "reauthentication_code",
+                "/accounts/reauthenticate/code/confirm/",
+            ),
             "mfa_reauthenticate": ("mfa_member", "/accounts/2fa/reauthenticate/"),
-            "mfa_activate_totp": ("member", "/accounts/2fa/totp/activate/"),
-            "mfa_deactivate_totp": ("mfa_member", "/accounts/2fa/totp/deactivate/"),
-            "mfa_view_recovery_codes": ("mfa_member", "/accounts/2fa/recovery-codes/"),
-            "mfa_generate_recovery_codes": ("mfa_member", "/accounts/2fa/recovery-codes/generate/"),
+            "mfa_activate_totp": ("reauthenticated_member", "/accounts/2fa/totp/activate/"),
+            "mfa_deactivate_totp": ("reauthenticated_mfa_member", "/accounts/2fa/totp/deactivate/"),
+            "mfa_view_recovery_codes": ("reauthenticated_mfa_member", "/accounts/2fa/recovery-codes/"),
+            "mfa_generate_recovery_codes": ("reauthenticated_mfa_member", "/accounts/2fa/recovery-codes/generate/"),
         }
 
     def _open_as(self, visitor, url):
         self.client.logout()
         if visitor == "login_code":
             self.client.post("/accounts/login/code/", {"email": self.member.email})
+        elif visitor == "reauthentication_code":
+            self._sign_in(self.member)
+            self.client.post("/accounts/reauthenticate/code/", {"recipient": self.member.email})
+        elif visitor in ("reauthenticated_member", "reauthenticated_mfa_member"):
+            # allauth's MFA settings pages need a reauthentication, not only a sign-in.
+            self._sign_in(self.member if visitor == "reauthenticated_member" else self.mfa_member)
+            self.client.post("/accounts/reauthenticate/", {"password": "testpass1234567890"})
         elif visitor == "mfa_login":
             self.client.post("/accounts/login/", {"login": self.mfa_member.username, "password": "testpass1234567890"})
         elif self._visitors()[visitor] is not None:

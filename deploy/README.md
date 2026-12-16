@@ -335,6 +335,50 @@ We recommend two settings for the Redis that `CELERY_BROKER_URL` names (or
   session writes too once it reaches `maxmemory`. The stock Ubuntu Redis sets
   no `maxmemory`, so it evicts nothing.
 
+### Upgrade to Celery 5.7
+
+Celery 5.7 and redis-py 8 need Redis server 6.2 or newer. Ubuntu 24.04 ships
+Redis 7.0 and Ubuntu 26.04 ships a newer one, so a server on either release
+meets this. Ubuntu 22.04 ships Redis 6.0, which is too old: a worker on it
+fails to connect to the broker.
+
+Before you deploy a release with Celery 5.7, ask each Redis that the
+application uses for its version. The command runs with the settings of
+`app.env`, as the services do, and prints each broker URL without its
+password:
+
+```bash
+sudo -i
+cd /home/cinemata/cinematacms
+systemd-run --quiet --collect --pipe --wait -p User=www-data -p Group=www-data \
+  -p WorkingDirectory=/home/cinemata/cinematacms -p EnvironmentFile=/etc/cinematacms/app.env \
+  /home/cinemata/venv/bin/python manage.py shell --no-imports -c '
+from django_redis import get_redis_connection
+
+from cms.celery import app, broker_urls
+
+print("cache runs Redis", get_redis_connection("default").info("server")["redis_version"])
+for url in sorted(broker_urls()):
+    with app.connection(url) as connection:
+        print(connection.as_uri(), "runs Redis", connection.default_channel.client.info("server")["redis_version"])
+'
+```
+
+If every line shows 6.2 or newer, deploy as usual. `restart_script.sh`
+installs the new Celery, Kombu and redis-py from `requirements.txt` and restarts
+the six application units (see
+[Restart after a Python package change](#restart-after-a-python-package-change)):
+
+```bash
+sudo /home/cinemata/cinematacms/restart_script.sh --revision <commit-sha>
+sudo systemctl --no-pager status celery_long celery_short celery_whisper celery_email celery_beat
+```
+
+If a line shows an older Redis, do not deploy the release on that server.
+First move the server to Ubuntu 24.04 or newer
+(see [Upgrade a server to a newer Ubuntu release](#upgrade-a-server-to-a-newer-ubuntu-release)),
+or point the setting at a Redis 6.2 or newer, then run the check again.
+
 ### Mark lost encodes failed after a broker purge
 
 A purge of the Celery queues removes the messages of encodes that were waiting.
