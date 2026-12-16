@@ -181,7 +181,7 @@ export default function ViewerInfoContent(props) {
 		setTimeout(function () {
 			const mediaData = MediaPageStore.get('media-data');
 			const authorProfile = mediaData?.author_profile ?? '';
-			window.location.href = site.url + '/' + authorProfile.replace(/^\//g, '');
+			window.location.href = formatInnerLink(authorProfile, site.url);
 		}, 2000);
 
 		if (void 0 !== mediaId) {

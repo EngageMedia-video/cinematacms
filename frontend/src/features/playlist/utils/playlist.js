@@ -119,6 +119,12 @@ export function moveItem(items, fromIndex, toIndex) {
 	return nextItems;
 }
 
+// A film can be listed twice, so its entry id tells the copies apart. Payloads
+// cached before the API sent playlist_media_id fall back to the film token.
+export function playlistEntryKey(item) {
+	return item?.playlist_media_id ?? item?.friendly_token;
+}
+
 export function orderedPlaylistMedia(media = []) {
 	return Array.isArray(media) ? [...media] : [];
 }
