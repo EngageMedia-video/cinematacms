@@ -4806,6 +4806,49 @@ class RestartScriptTests(unittest.TestCase):
         self.assertIn("restart continued", result.stdout)
         self.assertEqual(self.git(host, "rev-parse", "HEAD"), second)
 
+    def test_restart_deploys_a_checkout_that_another_user_owns(self):
+        # The deploy runs git as root in a checkout that www-data owns. Git's test switch makes it
+        # treat the clone as owned by another user, as on a server with no safe.directory entry.
+        host, (_, second, _) = self.host_clone_two_commits_behind_its_origin()
+        environment = GIT_ENVIRONMENT | {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
+
+        def deploy(steps):
+            return subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'source "$1"; parse_restart_args --revision "$2"; {steps}; echo "restart continued"',
+                    "restart-test",
+                    str(RESTART_SCRIPT),
+                    second,
+                ],
+                cwd=host,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        untrusted = deploy("select_release")
+        self.assertNotEqual(untrusted.returncode, 0)
+        self.assertIn("dubious ownership", untrusted.stderr)
+
+        trusted = deploy("trust_checkout; select_release")
+        self.assertEqual(trusted.returncode, 0, trusted.stderr)
+        self.assertIn("restart continued", trusted.stdout)
+        self.assertEqual(self.git(host, "rev-parse", "HEAD"), second)
+
+    def test_restart_and_rollback_trust_the_checkout_before_their_first_git_call(self):
+        script = RESTART_SCRIPT.read_text()
+        main = script[script.index("main() {") :]
+        trusted = main.index("\ncd cinematacms\ntrust_checkout\n")
+        self.assertLess(trusted, main.index("\nadopt_served_frontend\n"))
+        self.assertLess(trusted, main.index("git rev-parse"))
+
+        rollback = (PROJECT_ROOT / "rollback.sh").read_text()
+        trusted = rollback.index('source "$REPO_DIR/restart_script.sh"\ntrust_checkout\n')
+        self.assertLess(trusted, rollback.index("\nif ! git "))
+
     def test_restart_refuses_a_revision_that_the_checkout_already_contains(self):
         # `git merge --ff-only` succeeds here and moves nothing, so the deploy would report the
         # requested commit while the server runs a later one.

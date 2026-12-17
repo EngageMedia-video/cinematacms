@@ -965,19 +965,18 @@ Do these once, while the server still runs its old release.
    and check that the database has no migration that `e2cbc426` lacks. An
    earlier `rollback.sh` can leave such a migration applied while the checkout
    no longer has its file. Go on only when the block prints `MIGRATIONS OK`.
-   Git refuses to work as root in a checkout that `www-data` owns, so the block
-   first lets root use it, which the restart script needs too:
+   Git refuses to work as root in a checkout that `www-data` owns, so these
+   commands trust the checkout for that one git call. The restart script does
+   the same for its own git calls:
 
    ```bash
    (
    set -euo pipefail
    : "${PGPORT:?find the application cluster first}"
    cd /home/cinemata/cinematacms
-   sudo git config --global --get-all safe.directory | grep -qx /home/cinemata/cinematacms \
-     || sudo git config --global --add safe.directory /home/cinemata/cinematacms
    db=$(sudo sed -n 's/^DATABASE_NAME=//p' /etc/cinematacms/app.env | tail -n 1 | tr -d "\"'")
    migrations() {
-     sudo git ls-tree -r --name-only "$1" \
+     sudo git -c safe.directory="$PWD" ls-tree -r --name-only "$1" \
        | sed -n 's#^\([^/]*\)/migrations/\([^/]*\)\.py$#\1.\2#p' | grep -v '\.__init__$'
    }
    target=$(migrations e2cbc426 | LC_ALL=C sort)
@@ -995,7 +994,7 @@ Do these once, while the server still runs its old release.
    ```bash
    cd /home/cinemata/cinematacms
    command -v pnpm || sudo ./install-nodejs.sh
-   sudo git checkout --detach e2cbc426
+   sudo git -c safe.directory="$PWD" checkout --detach e2cbc426
    sudo ./restart_script.sh --no-pull
    ```
 

@@ -53,6 +53,15 @@ parse_restart_args() {
   esac
 }
 
+# Git refuses to work in a checkout that another user owns, and this script runs git as root
+# in a checkout that www-data owns. This lets this script's git calls use the current
+# directory without adding it to root's git configuration.
+trust_checkout() {
+  local index=${GIT_CONFIG_COUNT:-0}
+  export "GIT_CONFIG_KEY_$index=safe.directory" "GIT_CONFIG_VALUE_$index=$PWD"
+  export GIT_CONFIG_COUNT=$((index + 1))
+}
+
 select_release() {
   if [ -n "$DEPLOY_REVISION" ]; then
     echo "Deploying requested commit $DEPLOY_REVISION..."
@@ -366,6 +375,7 @@ cd /home/cinemata
 
 # Navigate to cinematacms directory
 cd cinematacms
+trust_checkout
 
 # Activate virtual environment
 deploy/migrate-python-runtime.sh --adopt-legacy-venv
