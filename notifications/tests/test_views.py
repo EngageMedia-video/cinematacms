@@ -383,8 +383,9 @@ class AuthenticationTest(TestCase):
 
 PREFERENCES_URL = "/api/v2/notifications/preferences/"
 
-# The page for a member with no stored choice and no staff role: every type the settings page shows them, by
-# category, at its default. The review notice for moderators has no row.
+# The page for a member with no stored choice and no role: every type the settings page shows them, by category,
+# at its default. A member gets no Staff type, nothing sends the Following types yet, and the review notice for
+# moderators has no row, so none of those appear. test_role_coverage checks every role combination.
 DEFAULT_PAGE = {
     "delivery_channels": [{"key": "in_app", "label": "App"}, {"key": "email", "label": "Email"}],
     "categories": [
@@ -437,58 +438,6 @@ DEFAULT_PAGE = {
                     "group": "",
                     "user_can_disable": True,
                     "channels": ["in_app"],
-                },
-            ],
-        },
-        {
-            "key": "following",
-            "label": "Following",
-            "types": [
-                {
-                    "key": "follow",
-                    "label": "Someone followed you",
-                    "description": "",
-                    "group": "",
-                    "user_can_disable": True,
-                    "channels": ["in_app", "email"],
-                },
-                {
-                    "key": "new_media",
-                    "label": "New upload from someone you follow",
-                    "description": "",
-                    "group": "",
-                    "user_can_disable": True,
-                    "channels": ["in_app"],
-                },
-            ],
-        },
-        {
-            "key": "staff",
-            "label": "Staff",
-            "types": [
-                {
-                    "key": "media_uploaded",
-                    "label": "New media uploaded",
-                    "description": "",
-                    "group": "",
-                    "user_can_disable": False,
-                    "channels": ["in_app", "email"],
-                },
-                {
-                    "key": "media_reported",
-                    "label": "Media was reported",
-                    "description": "",
-                    "group": "",
-                    "user_can_disable": False,
-                    "channels": ["in_app", "email"],
-                },
-                {
-                    "key": "user_registered",
-                    "label": "New user registered",
-                    "description": "",
-                    "group": "",
-                    "user_can_disable": True,
-                    "channels": ["in_app", "email"],
                 },
             ],
         },
@@ -617,12 +566,23 @@ class NotificationPreferenceDetailTest(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), DEFAULT_PAGE)
 
-    def test_every_registry_type_appears_once(self):
-        data = self.client.get(PREFERENCES_URL).json()
+    def test_staff_see_their_rows_under_the_moderators_heading(self):
+        for role in ("is_manager", "is_editor"):
+            with self.subTest(role):
+                user = _create_user(f"staff_{role}")
+                setattr(user, role, True)
+                user.save(update_fields=[role])
+                self.client.force_login(user)
 
-        keys = [item["key"] for category in data["categories"] for item in category["types"]]
-        # Moderators get the review notice whatever they choose, so nobody has a row for it.
-        self.assertEqual(sorted(keys), sorted(set(NotificationType.values) - {"impact_moderation"}))
+                categories = {
+                    category["key"]: category for category in self.client.get(PREFERENCES_URL).json()["categories"]
+                }
+
+                self.assertEqual(categories["staff"]["label"], "Moderators")
+                self.assertEqual(
+                    [item["key"] for item in categories["staff"]["types"]],
+                    ["media_uploaded", "media_reported", "user_registered"],
+                )
 
     def test_get_reads_stored_channels(self):
         NotificationPreference.objects.create(
@@ -701,10 +661,10 @@ class NotificationPreferenceDetailTest(TestCase):
                 )
 
     def test_patch_stores_channels_in_delivery_channel_order(self):
-        self._patch({"follow": ["email", "in_app"]})
+        self._patch({"like": ["email", "in_app"]})
 
         self.assertEqual(
-            NotificationPreference.objects.get(user=self.user).channels_by_type, {"follow": ["in_app", "email"]}
+            NotificationPreference.objects.get(user=self.user).channels_by_type, {"like": ["in_app", "email"]}
         )
 
     def test_a_type_that_cannot_be_disabled_cannot_be_changed(self):
@@ -726,6 +686,8 @@ class NotificationPreferenceDetailTest(TestCase):
 
     def test_a_stored_choice_for_a_type_that_cannot_be_disabled_is_ignored(self):
         """Choices saved before these types were locked no longer count."""
+        self.user.is_editor = True
+        self.user.save(update_fields=["is_editor"])
         NotificationPreference.objects.create(
             user=self.user, channels_by_type={"media_reported": [], "role_upgraded": ["in_app"]}
         )

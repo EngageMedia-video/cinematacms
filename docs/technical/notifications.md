@@ -219,7 +219,14 @@ as `on_comment`, and was removed in #1150.
 Categories appear in the order `catalog.py` defines them, and types in the
 order of their `define()` calls. The page leaves out every type whose
 `shown_to` returns false for the user, and a category with no type left.
-For Community Impact, admins and editors (superusers, managers and editors) see
+Only Staff see the Staff types (`media_uploaded`, `media_reported` and
+`user_registered`), because only Staff receive them: their `shown_to` is
+`catalog.is_staff_member()`, the same rule `staff_members()` applies when it
+picks the Recipients. The page heads their group "Moderators", though the
+code and `GLOSSARY.md` still call these users Staff, until the site-wide terms
+review settles the word users see. Nobody sees `follow` or `new_media`, because nothing
+sends them until the follow API exists (#863), so the Following category does
+not appear. For Community Impact, admins and editors (superusers, managers and editors) see
 only "Impact you added was reviewed" and "Thanks for impact you added". Everyone
 else, curators included, also sees the film owner's rows and "Impact you added
 was deleted". Nobody sees `impact_moderation`, which moderators always get.
@@ -236,6 +243,21 @@ its own. A type with no channel ticked is off. A type that cannot be disabled
 shows every channel ticked and locked, with "App and Email are always on". A
 type's `description` shows under its label, and each `group` shows as a
 subheading above the first type in it.
+
+`notifications/tests/test_role_coverage.py` checks, for every combination of
+the five role flags, active and inactive, that the page lists a type exactly
+when the user can receive it, and that the Recipient queries match the same
+table.
+
+## Behaviour changes in the settings page role fix
+
+Copy these into the same release notes:
+
+- Only managers and editors see the upload, report and signup rows on the
+  notification settings page. Other users never received those notifications.
+- That group's heading reads "Moderators" instead of "Staff".
+- The Following rows ("Someone followed you" and "New upload from someone you
+  follow") are no longer shown, because following is not available yet.
 
 ## Behaviour changes in the #1150 follow-up
 
