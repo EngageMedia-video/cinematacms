@@ -226,7 +226,9 @@ picks the Recipients. The page heads their group "Moderators", though the
 code and `GLOSSARY.md` still call these users Staff, until the site-wide terms
 review settles the word users see. Nobody sees `follow` or `new_media`, because nothing
 sends them until the follow API exists (#863), so the Following category does
-not appear. For Community Impact, admins and editors (superusers, managers and editors) see
+not appear. Nobody sees `reply` either: no screen posts a reply to a comment,
+though the comment API still accepts a `parent`, and a reply posted through it
+still notifies the parent comment's author. For Community Impact, admins and editors (superusers, managers and editors) see
 only "Impact you added was reviewed" and "Thanks for impact you added". Everyone
 else, curators included, also sees the film owner's rows and "Impact you added
 was deleted". Nobody sees `impact_moderation`, which moderators always get.
@@ -258,6 +260,8 @@ Copy these into the same release notes:
 - That group's heading reads "Moderators" instead of "Staff".
 - The Following rows ("Someone followed you" and "New upload from someone you
   follow") are no longer shown, because following is not available yet.
+- The "Reply to your comment" row is no longer shown, because replying to a
+  comment is not available.
 
 ## Behaviour changes in the #1150 follow-up
 
