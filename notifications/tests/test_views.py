@@ -384,8 +384,8 @@ class AuthenticationTest(TestCase):
 PREFERENCES_URL = "/api/v2/notifications/preferences/"
 
 # The page for a member with no stored choice and no role: every type the settings page shows them, by category,
-# at its default. A member gets no Staff type, nothing sends the Following types yet, and the review notice for
-# moderators has no row, so none of those appear. test_role_coverage checks every role combination.
+# at its default. A member gets no Staff type, nothing sends the Following types yet, no screen posts a reply, and
+# the review notice for moderators has no row, so none of those appear. test_role_coverage checks every role combination.
 DEFAULT_PAGE = {
     "delivery_channels": [{"key": "in_app", "label": "App"}, {"key": "email", "label": "Email"}],
     "categories": [
@@ -396,14 +396,6 @@ DEFAULT_PAGE = {
                 {
                     "key": "comment",
                     "label": "New comment on your media",
-                    "description": "",
-                    "group": "",
-                    "user_can_disable": True,
-                    "channels": ["in_app", "email"],
-                },
-                {
-                    "key": "reply",
-                    "label": "Reply to your comment",
                     "description": "",
                     "group": "",
                     "user_can_disable": True,
@@ -601,7 +593,7 @@ class NotificationPreferenceDetailTest(TestCase):
         self.assertEqual(types["comment"]["channels"], [])
         self.assertEqual(types["like"]["channels"], ["in_app", "email"])
         self.assertEqual(types["mention"]["channels"], ["in_app"])
-        self.assertEqual(types["reply"]["channels"], ["in_app", "email"])
+        self.assertEqual(types["added_to_playlist"]["channels"], ["in_app"])
         self.assertEqual(types["impact_reviewed"]["channels"], [])
         self.assertEqual(types["impact_thanked"]["channels"], ["in_app", "email"])
 
@@ -629,7 +621,7 @@ class NotificationPreferenceDetailTest(TestCase):
         self.assertEqual(types["comment"]["channels"], ["in_app"])
         self.assertEqual(types["like"]["channels"], [])
         self.assertEqual(types["added_to_playlist"]["channels"], ["in_app", "email"])
-        self.assertEqual(types["reply"]["channels"], ["in_app", "email"])
+        self.assertEqual(types["mention"]["channels"], ["in_app", "email"])
         self.assertEqual(
             NotificationPreference.objects.get(user=self.user).channels_by_type,
             {"comment": ["in_app"], "like": [], "added_to_playlist": ["in_app", "email"]},

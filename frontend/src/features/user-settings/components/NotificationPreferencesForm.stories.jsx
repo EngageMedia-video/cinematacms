@@ -19,7 +19,6 @@ const PAGE = {
 					user_can_disable: true,
 					channels: ['in_app', 'email'],
 				},
-				{ key: 'reply', label: 'Reply to your comment', user_can_disable: true, channels: ['email'] },
 				{ key: 'mention', label: 'You were mentioned in a comment', user_can_disable: true, channels: [] },
 			],
 		},

@@ -436,7 +436,13 @@ def is_staff_member(user) -> bool:
 
 
 COMMENT = define(NotificationSpec("comment", "New comment on your media", COMMENTS, IN_APP_AND_EMAIL, render_comment))
-REPLY = define(NotificationSpec("reply", "Reply to your comment", COMMENTS, IN_APP_AND_EMAIL, render_reply))
+# No screen posts a reply to a comment, so the settings page leaves this type out. The comment API still accepts a
+# parent, and a reply posted through it still notifies the parent comment's author.
+REPLY = define(
+    NotificationSpec(
+        "reply", "Reply to your comment", COMMENTS, IN_APP_AND_EMAIL, render_reply, shown_to=_no_settings_row
+    )
+)
 LIKE = define(NotificationSpec("like", "Someone liked your media", ACTIVITY, IN_APP_ONLY, render_like))
 # Nothing sends follow or new_media until the follow API exists (#863), so the settings page leaves them out.
 FOLLOW = define(

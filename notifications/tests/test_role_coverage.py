@@ -10,8 +10,10 @@ The expected table below comes from the requirements, not from the code under te
   Community Impact type goes to the film's owner or the entry's contributor, and any signed-in user can be either.
 - ``GLOSSARY.md``: Staff are users with the manager or editor role; curators and superusers without one of those
   roles are not Staff.
-- Anyone may upload (``files.methods.can_upload_media`` only rate-limits) and comment, so any user can be an Owner,
-  a parent comment's author or a mentioned user.
+- Anyone may upload (``files.methods.can_upload_media`` only rate-limits) and comment, so any user can be an Owner
+  or a mentioned user.
+- Replying to a comment is not a feature: no screen posts a comment with a parent, so through the site nobody
+  receives ``reply``.
 
 Five role flags give 32 combinations, each checked as an active and as an inactive user.
 """
@@ -70,7 +72,7 @@ def nobody(roles):
 # only the role-filtered types are checked for inactive users.
 RECIPIENTS = {
     "comment": anyone,
-    "reply": anyone,
+    "reply": nobody,
     "mention": anyone,
     "like": anyone,
     "added_to_playlist": anyone,
