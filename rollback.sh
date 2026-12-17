@@ -68,6 +68,7 @@ cd "$REPO_DIR"
 # Loaded before the checkout below replaces the file on disk.
 # shellcheck source=restart_script.sh
 source "$REPO_DIR/restart_script.sh"
+trust_checkout
 deploy/migrate-python-runtime.sh --adopt-legacy-venv
 # shellcheck disable=SC1091
 source "${CINEMATA_HOME}/venv/bin/activate"
