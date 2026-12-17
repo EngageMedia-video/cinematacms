@@ -1369,7 +1369,7 @@ sources may still name the old release, so check them in step 2 of
     `/etc/logrotate.d/cloud-init` next to `cloud-init-base`. Logrotate then
     reports a duplicate log entry and stops. The block moves each such
     leftover to `/root` when dpkg marks it obsolete and another file in
-    `/etc/logrotate.d` has the same content. It then prints `LOGROTATE OK`
+    `/etc/logrotate.d`, one that logrotate reads, has the same content. It then prints `LOGROTATE OK`
     or the errors that are left:
 
     ```bash
@@ -1380,15 +1380,25 @@ sources may still name the old release, so check them in step 2 of
       | while read -r old; do
           [ -f "$old" ] || continue
           for other in /etc/logrotate.d/*; do
-            if [ "$other" != "$old" ] && cmp -s "$old" "$other"; then
+            # Logrotate skips backups like these, so they cannot replace the leftover.
+            case "$other" in
+              "$old" | */.* | *~ | *,v | *.dpkg-* | *.ucf-* | *.rpm* | *.disabled | *.cfsaved | *.swp) continue ;;
+            esac
+            if [ -f "$other" ] && cmp -s "$old" "$other"; then
               sudo mv "$old" "/root/$(basename "$old").logrotate-obsolete"
               echo "moved $old, a copy of $other"
               break
             fi
           done
         done
-    errors=$(sudo logrotate --debug /etc/logrotate.conf 2>&1 | { grep '^error:' || true; })
-    [ -z "$errors" ] || { echo "STOP: logrotate reports:"; echo "$errors"; exit 1; }
+    status=0
+    output=$(sudo logrotate --debug /etc/logrotate.conf 2>&1) || status=$?
+    errors=$(grep '^error:' <<< "$output" || true)
+    if [ "$status" -ne 0 ] || [ -n "$errors" ]; then
+      echo "STOP: logrotate exited with $status:"
+      echo "${errors:-$output}" | tail -n 20
+      exit 1
+    fi
     echo "LOGROTATE OK"
     )
     ```
