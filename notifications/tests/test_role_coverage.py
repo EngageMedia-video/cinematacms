@@ -123,10 +123,14 @@ def _label(roles):
     return "+".join(flags) + ("" if roles.is_active else " (inactive)")
 
 
-def _create_user(roles, prefix="user"):
-    name = "_".join(flag for flag in ROLE_FLAGS if getattr(roles, flag)) or "member"
-    username = f"{prefix}_{name}_{'on' if roles.is_active else 'off'}"[:150]
-    return create_test_user(username=username, email=f"{username}@example.com", **roles._asdict())
+def _create_user(roles=None, prefix="user", username=None):
+    """A user with these roles. The tests log in with force_login, so the password stays unusable and unhashed:
+    hashing one for each of the 40-odd users in every test class adds about 15 seconds per class."""
+    fields = roles._asdict() if roles else {}
+    if username is None:
+        name = "_".join(flag for flag in ROLE_FLAGS if getattr(roles, flag)) or "member"
+        username = f"{prefix}_{name}_{'on' if roles.is_active else 'off'}"[:150]
+    return create_test_user(username=username, email=f"{username}@example.com", password=None, **fields)
 
 
 def _stub_render(*, recipient, actor, target, context):
@@ -141,8 +145,8 @@ class RoleCoverageTestCase(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.users = {roles: _create_user(roles) for roles in ROLE_COMBINATIONS + INACTIVE_COMBINATIONS}
-        cls.outsider = create_test_user(username="outsider", email="outsider@example.com")
-        cls.owner = create_test_user(username="film_owner", email="film_owner@example.com")
+        cls.outsider = _create_user(username="outsider")
+        cls.owner = _create_user(username="film_owner")
 
     def setUp(self):
         deliver = patch("notifications.channels.EmailChannel.deliver")
