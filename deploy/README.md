@@ -1362,6 +1362,37 @@ sources may still name the old release, so check them in step 2 of
    sudo certbot renew --dry-run
    ```
 
+11. Check that the daily log rotation still works. `systemctl --failed` in
+    step 6 does not show this yet, because the timer first runs it the next
+    day. A package that the new release renamed can leave its old logrotate
+    file behind next to the renamed one. On 26.04, `cloud-init` leaves
+    `/etc/logrotate.d/cloud-init` next to `cloud-init-base`. Logrotate then
+    reports a duplicate log entry and stops. The block moves each such
+    leftover to `/root` when dpkg marks it obsolete and another file in
+    `/etc/logrotate.d` has the same content. It then prints `LOGROTATE OK`
+    or the errors that are left:
+
+    ```bash
+    (
+    set -euo pipefail
+    dpkg-query -W -f='${Conffiles}\n' \
+      | awk '$3 == "obsolete" && $1 ~ "^/etc/logrotate[.]d/" {print $1}' | sort -u \
+      | while read -r old; do
+          [ -f "$old" ] || continue
+          for other in /etc/logrotate.d/*; do
+            if [ "$other" != "$old" ] && cmp -s "$old" "$other"; then
+              sudo mv "$old" "/root/$(basename "$old").logrotate-obsolete"
+              echo "moved $old, a copy of $other"
+              break
+            fi
+          done
+        done
+    errors=$(sudo logrotate --debug /etc/logrotate.conf 2>&1 | { grep '^error:' || true; })
+    [ -z "$errors" ] || { echo "STOP: logrotate reports:"; echo "$errors"; exit 1; }
+    echo "LOGROTATE OK"
+    )
+    ```
+
 ### Changes in Ubuntu 26.04
 
 Ubuntu 26.04 replaces two basic tools. Check your own scripts and `sudoers`
