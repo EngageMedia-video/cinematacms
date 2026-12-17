@@ -11,7 +11,9 @@ from .registry import EMAIL, IN_APP, NotificationCategory, NotificationSpec, Ren
 COMMENTS = define_category(NotificationCategory("comments", "Comments")).key
 ACTIVITY = define_category(NotificationCategory("activity", "Activity")).key
 FOLLOWING = define_category(NotificationCategory("following", "Following")).key
-STAFF = define_category(NotificationCategory("staff", "Staff")).key
+# The code and GLOSSARY.md call these users Staff. The settings page heading says "Moderators" until the site-wide
+# terms review (#1019) settles the word users see.
+STAFF = define_category(NotificationCategory("staff", "Moderators")).key
 ACCOUNT = define_category(NotificationCategory("account", "Account")).key
 MY_MEDIA = define_category(NotificationCategory("my_media", "My media")).key
 COMMUNITY_IMPACT = define_category(NotificationCategory("community_impact", "Community Impact")).key
@@ -423,10 +425,25 @@ def _no_settings_row(user) -> bool:
     return False
 
 
+# Staff (GLOSSARY.md): active users with the manager or editor role. ``staff_members()`` selects the same users.
+STAFF_ROLE_FIELDS = ("is_manager", "is_editor")
+
+
+def is_staff_member(user) -> bool:
+    """Whether ``user`` is Staff, so receives the Staff types and sees their settings rows."""
+
+    return bool(user.is_active and any(getattr(user, field) for field in STAFF_ROLE_FIELDS))
+
+
 COMMENT = define(NotificationSpec("comment", "New comment on your media", COMMENTS, IN_APP_AND_EMAIL, render_comment))
 REPLY = define(NotificationSpec("reply", "Reply to your comment", COMMENTS, IN_APP_AND_EMAIL, render_reply))
 LIKE = define(NotificationSpec("like", "Someone liked your media", ACTIVITY, IN_APP_ONLY, render_like))
-FOLLOW = define(NotificationSpec("follow", "Someone followed you", FOLLOWING, IN_APP_AND_EMAIL, render_follow))
+# Nothing sends follow or new_media until the follow API exists (#863), so the settings page leaves them out.
+FOLLOW = define(
+    NotificationSpec(
+        "follow", "Someone followed you", FOLLOWING, IN_APP_AND_EMAIL, render_follow, shown_to=_no_settings_row
+    )
+)
 # Each mention is its own comment, so a second one minutes later must still reach the person.
 MENTION = define(
     NotificationSpec(
@@ -439,14 +456,22 @@ MENTION = define(
     )
 )
 NEW_MEDIA = define(
-    NotificationSpec("new_media", "New upload from someone you follow", FOLLOWING, IN_APP_ONLY, render_new_media)
+    NotificationSpec(
+        "new_media",
+        "New upload from someone you follow",
+        FOLLOWING,
+        IN_APP_ONLY,
+        render_new_media,
+        shown_to=_no_settings_row,
+    )
 )
 ADDED_TO_PLAYLIST = define(
     NotificationSpec(
         "added_to_playlist", "Your media was added to a playlist", ACTIVITY, IN_APP_ONLY, render_added_to_playlist
     )
 )
-# Staff need these two to run the review queue and handle reports.
+# Staff need these two to run the review queue and handle reports. Only Staff receive the Staff types, so only
+# Staff see their rows.
 MEDIA_UPLOADED = define(
     NotificationSpec(
         "media_uploaded",
@@ -455,6 +480,7 @@ MEDIA_UPLOADED = define(
         IN_APP_AND_EMAIL,
         render_media_uploaded,
         user_can_disable=False,
+        shown_to=is_staff_member,
     )
 )
 MEDIA_REPORTED = define(
@@ -465,6 +491,7 @@ MEDIA_REPORTED = define(
         IN_APP_AND_EMAIL,
         render_media_reported,
         user_can_disable=False,
+        shown_to=is_staff_member,
     )
 )
 ROLE_UPGRADED = define(
@@ -480,7 +507,14 @@ ROLE_UPGRADED = define(
     )
 )
 USER_REGISTERED = define(
-    NotificationSpec("user_registered", "New user registered", STAFF, IN_APP_AND_EMAIL, render_user_registered)
+    NotificationSpec(
+        "user_registered",
+        "New user registered",
+        STAFF,
+        IN_APP_AND_EMAIL,
+        render_user_registered,
+        shown_to=is_staff_member,
+    )
 )
 # The owner's own upload: the one notification an Actor gets about their own change.
 UPLOAD_RECEIVED = define(

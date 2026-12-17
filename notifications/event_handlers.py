@@ -7,18 +7,26 @@ Each handler finds its subject, returns quietly when the subject is gone, and ca
 from events.registry import handles
 
 from . import community_impact
+from .catalog import STAFF_ROLE_FIELDS
 from .models import Notification
 from .services import Outcome, notify, notify_many
 
 
 def staff_members():
-    """The Staff who hear about uploads, reports and signups: active managers and editors."""
+    """The Staff who hear about uploads, reports and signups: active managers and editors.
+
+    ``catalog.is_staff_member()`` is the same rule for one user, which the settings page uses for these types.
+    """
+
+    from functools import reduce
+    from operator import or_
 
     from django.db.models import Q
 
     from users.models import User
 
-    return User.objects.filter(Q(is_manager=True) | Q(is_editor=True), is_active=True).order_by("pk")
+    any_staff_role = reduce(or_, (Q(**{field: True}) for field in STAFF_ROLE_FIELDS))
+    return User.objects.filter(any_staff_role, is_active=True).order_by("pk")
 
 
 def _media(media_id):
