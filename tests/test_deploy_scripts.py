@@ -4849,6 +4849,29 @@ class RestartScriptTests(unittest.TestCase):
         trusted = rollback.index('source "$REPO_DIR/restart_script.sh"\ntrust_checkout\n')
         self.assertLess(trusted, rollback.index("\nif ! git "))
 
+    def test_every_git_command_of_the_deploy_guide_trusts_the_checkout(self):
+        # The guide's commands run git as root in a checkout that www-data owns, which git refuses
+        # without a safe.directory entry, and a server need not have one in root's git config.
+        guide = (PROJECT_ROOT / "deploy" / "README.md").read_text()
+        blocks = re.findall(r"```bash\n(.*?)```", guide, re.DOTALL)
+        untrusted = []
+        for block in blocks:
+            trusted_from = block.find("export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory")
+            for match in re.finditer(r"(?<![\w./-])git (?!config)", block):
+                line = block[block.rfind("\n", 0, match.start()) + 1 : block.find("\n", match.start())]
+                if "safe.directory" not in line and not 0 <= trusted_from < match.start():
+                    untrusted.append(line.strip())
+
+        self.assertEqual(untrusted, [])
+
+    def test_the_guide_passes_checkout_trust_to_a_restart_script_that_predates_it(self):
+        guide = (PROJECT_ROOT / "deploy" / "README.md").read_text()
+        deploy = guide[guide.index("checkout --detach e2cbc426") :]
+        deploy = deploy[: deploy.index("```")]
+
+        self.assertIn('GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"', deploy)
+        self.assertIn("./restart_script.sh --no-pull", deploy)
+
     def test_restart_refuses_a_revision_that_the_checkout_already_contains(self):
         # `git merge --ff-only` succeeds here and moves nothing, so the deploy would report the
         # requested commit while the server runs a later one.

@@ -30,7 +30,7 @@ Existing installations must provision the runtime environment before installing
 or restarting the new systemd units:
 
 ```bash
-sudo git -C /home/cinemata/cinematacms pull --ff-only
+sudo git -c safe.directory=/home/cinemata/cinematacms -C /home/cinemata/cinematacms pull --ff-only
 sudo /home/cinemata/cinematacms/deploy/apply-release-config.sh --no-restart
 sudo /home/cinemata/cinematacms/restart_script.sh
 ```
@@ -266,9 +266,9 @@ installs `libatomic1` with `apt-get`, because Node.js 26 does not start without
 
 ```bash
 cd /home/cinemata/cinematacms
-git fetch origin
-git show <commit-sha>:install-nodejs.sh > /tmp/install-nodejs.sh
-git show <commit-sha>:frontend/package.json > /tmp/frontend-package.json
+sudo git -c safe.directory="$PWD" fetch origin
+sudo git -c safe.directory="$PWD" show <commit-sha>:install-nodejs.sh > /tmp/install-nodejs.sh
+sudo git -c safe.directory="$PWD" show <commit-sha>:frontend/package.json > /tmp/frontend-package.json
 sudo bash /tmp/install-nodejs.sh /tmp/frontend-package.json
 sudo sh -c 'command -v node; command -v pnpm; node --version; pnpm --version'
 ```
@@ -296,7 +296,7 @@ checkout, and older checkouts do not have it.
 
    ```bash
    cd /home/cinemata/cinematacms
-   git show <commit-sha>:restart_script.sh > /tmp/restart_script.sh
+   sudo git -c safe.directory="$PWD" show <commit-sha>:restart_script.sh > /tmp/restart_script.sh
    sudo bash /tmp/restart_script.sh --revision <commit-sha>
    ```
 
@@ -966,8 +966,7 @@ Do these once, while the server still runs its old release.
    earlier `rollback.sh` can leave such a migration applied while the checkout
    no longer has its file. Go on only when the block prints `MIGRATIONS OK`.
    Git refuses to work as root in a checkout that `www-data` owns, so these
-   commands trust the checkout for that one git call. The restart script does
-   the same for its own git calls:
+   commands trust the checkout for that one git call:
 
    ```bash
    (
@@ -989,13 +988,15 @@ Do these once, while the server still runs its old release.
    )
    ```
 
-   Then deploy `e2cbc426`:
+   Then deploy `e2cbc426`. Its restart script does not trust the checkout by
+   itself, so the last command passes the setting to it:
 
    ```bash
    cd /home/cinemata/cinematacms
    command -v pnpm || sudo ./install-nodejs.sh
    sudo git -c safe.directory="$PWD" checkout --detach e2cbc426
-   sudo ./restart_script.sh --no-pull
+   sudo env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD" \
+     ./restart_script.sh --no-pull
    ```
 
    `install-nodejs.sh` runs when pnpm is missing, which is the case on a server
@@ -1776,6 +1777,8 @@ fails. Fix the reported cause and run the remaining commands by hand.
 ```bash
 set -Eeuo pipefail
 cd /home/cinemata/cinematacms
+# Git refuses to work as root in a checkout that www-data owns.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"
 source restart_script.sh
 deploy/migrate-python-runtime.sh --adopt-legacy-venv
 source /home/cinemata/venv/bin/activate
