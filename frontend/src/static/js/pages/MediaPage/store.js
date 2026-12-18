@@ -1533,6 +1533,7 @@ class MediaPageStore extends EventEmitter {
 							url: '/playlists/' + playlistId,
 							add_date: playlist.add_date,
 							curator_name: member.name || member.username,
+							curator_url: member.username ? '/user/' + encodeURIComponent(member.username) + '/' : '',
 						},
 					].concat(others)
 				: others;

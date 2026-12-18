@@ -277,6 +277,7 @@ CommunityImpactSection.propTypes = {
 				PropTypes.shape({
 					add_date: PropTypes.string,
 					curator_name: PropTypes.string,
+					curator_url: PropTypes.string,
 					friendly_token: PropTypes.string,
 					title: PropTypes.string.isRequired,
 					url: PropTypes.string,
