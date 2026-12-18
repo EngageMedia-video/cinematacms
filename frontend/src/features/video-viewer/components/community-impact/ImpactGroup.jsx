@@ -105,7 +105,17 @@ export function ImpactPlaylistItem({ playlist }) {
 					{created ? <p className="body-body-12-regular m-0 text-text-muted">Created {created}</p> : null}
 					{playlist.curator_name ? (
 						<p className="body-body-12-regular m-0 text-text-muted">
-							By <span className="text-text-link">{playlist.curator_name}</span>
+							By{' '}
+							{playlist.curator_url ? (
+								<a
+									href={playlist.curator_url}
+									className="text-text-link no-underline hover:underline focus-visible:ring-2 focus-visible:ring-ring-focus"
+								>
+									{playlist.curator_name}
+								</a>
+							) : (
+								<span className="text-text-link">{playlist.curator_name}</span>
+							)}
 						</p>
 					) : null}
 				</div>
@@ -118,6 +128,7 @@ ImpactPlaylistItem.propTypes = {
 	playlist: PropTypes.shape({
 		add_date: PropTypes.string,
 		curator_name: PropTypes.string,
+		curator_url: PropTypes.string,
 		title: PropTypes.string.isRequired,
 		url: PropTypes.string,
 	}).isRequired,
