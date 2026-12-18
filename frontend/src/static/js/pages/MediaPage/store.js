@@ -1111,7 +1111,10 @@ class MediaPageStore extends EventEmitter {
 				r =
 					void 0 !== MediaPageStoreData[this.id].data &&
 					void 0 !== MediaPageStoreData[this.id].data.author_thumbnail
-						? formatInnerLink(MediaPageStoreData[this.id].data.author_thumbnail, this.mediacms_config.site.url)
+						? formatInnerLink(
+								MediaPageStoreData[this.id].data.author_thumbnail,
+								this.mediacms_config.site.url
+							)
 						: null;
 				break;
 			case 'playlist-data':

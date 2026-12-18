@@ -17,20 +17,22 @@ describe('MediaPageStore media-author-thumbnail-url', () => {
 
 	function loadMedia(authorThumbnail) {
 		MediaPageActions.loadMediaData();
-		network.get.findLast(({ url }) => url.includes('media/a')).onSuccess({
-			data: {
-				friendly_token: 'a',
-				uid: '00000000-0000-4000-8000-000000000001',
-				title: 'A title',
-				media_type: 'video',
-				state: 'public',
-				author_thumbnail: authorThumbnail,
-				related_media: [],
-				encodings_info: {},
-				hls_info: {},
-				reported_times: 0,
-			},
-		});
+		network.get
+			.findLast(({ url }) => url.includes('media/a'))
+			.onSuccess({
+				data: {
+					friendly_token: 'a',
+					uid: '00000000-0000-4000-8000-000000000001',
+					title: 'A title',
+					media_type: 'video',
+					state: 'public',
+					author_thumbnail: authorThumbnail,
+					related_media: [],
+					encodings_info: {},
+					hls_info: {},
+					reported_times: 0,
+				},
+			});
 	}
 
 	beforeAll(async () => {
@@ -51,7 +53,7 @@ describe('MediaPageStore media-author-thumbnail-url', () => {
 		loadMedia('/media/userlogos/2025/07/25/unnamed.jpg');
 
 		expect(MediaPageStore.get('media-author-thumbnail-url')).toBe(
-			'https://cinemata.test/media/userlogos/2025/07/25/unnamed.jpg',
+			'https://cinemata.test/media/userlogos/2025/07/25/unnamed.jpg'
 		);
 	});
 
