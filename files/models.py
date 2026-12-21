@@ -3047,6 +3047,7 @@ def media_file_pre_delete(sender, instance, **kwargs):
             cs.update_sensitivity_media()
 
 
+# A receiver for the reason above media_file_pre_delete.
 @receiver(post_delete, sender=Media)
 def media_file_delete(sender, instance, **kwargs):
     """
@@ -3088,6 +3089,7 @@ def media_m2m(sender, instance, **kwargs):
             tag.update_tag_media()
 
 
+# m2m_changed, as above media_m2m.
 @receiver(m2m_changed, sender=Media.topics.through)
 def media_topics_m2m(sender, instance, action, pk_set, **kwargs):
     # Update topic media counts when topics are added or removed
@@ -3104,6 +3106,7 @@ def media_topics_m2m(sender, instance, action, pk_set, **kwargs):
                 topic.update_tag_media()
 
 
+# m2m_changed, as above media_m2m.
 @receiver(m2m_changed, sender=Media.content_sensitivity.through)
 def media_content_sensitivity_m2m(sender, instance, action, pk_set, **kwargs):
     if action == "pre_clear":
@@ -3555,6 +3558,7 @@ def encoding_file_delete(sender, instance, **kwargs):
     _schedule_storage_usage_refresh_for_media(instance.media_id)
 
 
+# CASCADE from the Media, as above encoding_file_delete.
 @receiver(post_delete, sender=Subtitle)
 def subtitle_file_delete(sender, instance, **kwargs):
     """Remove the deleted Subtitle's file and refresh its media's storage usage."""
@@ -3563,6 +3567,7 @@ def subtitle_file_delete(sender, instance, **kwargs):
     _schedule_storage_usage_refresh_for_media(instance.media_id)
 
 
+# CASCADE from the Media, the author or the parent comment, as above encoding_file_delete.
 @receiver(post_delete, sender=Comment)
 def comment_delete(sender, instance, **kwargs):
     Media.objects.filter(pk=instance.media_id, comment_count__gt=0).update(comment_count=models.F("comment_count") - 1)

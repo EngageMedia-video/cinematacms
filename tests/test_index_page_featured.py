@@ -235,7 +235,7 @@ class GetCurrentFeaturedMediaTest(TestCase):
         return media
 
     def _schedule(self, media, start_days_ago, end_days_ago=None, **kwargs):
-        """Create a schedule row. The post_save signal marks the media featured."""
+        """Create a schedule row. FeaturedVideo.save() marks the media featured."""
         end_date = None if end_days_ago is None else self.now - timedelta(days=end_days_ago)
         return FeaturedVideo.objects.create(
             media=media,
