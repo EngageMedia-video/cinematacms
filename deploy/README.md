@@ -50,8 +50,8 @@ fail. A Celery worker in that state can lose its tracing, which
 `restart_script.sh` and `rollback.sh` restart the seven application units
 (`mediacms`, `cinematacms-ws`, `celery_long`, `celery_short`, `celery_whisper`,
 `celery_email`, and `celery_beat`) once `pip install -r requirements.txt`
-starts. They restart `mediacms` and `cinematacms-ws` first, then reload nginx,
-then restart the Celery units, so nginx
+starts. They restart `mediacms` first, which restarts `cinematacms-ws` with
+it, then reload nginx, then restart the Celery units, so nginx
 serves the new site configuration as soon as gunicorn listens. A failed nginx
 reload fails the deploy, and the Celery units still restart. They restart
 the units even when a later step fails or the script receives `SIGTERM` or
@@ -651,18 +651,17 @@ PY
 It prints `pong`. A restart of `cinematacms-ws` closes every open connection,
 and clients reconnect.
 
-The first deploy of this unit runs the `restart_script.sh` of the release it
-replaces. The updater installs the unit, but that script neither enables nor
-starts it, so `/ws/` answers `502` until the next deploy. Start it at once
-with:
+`mediacms.service` wants `cinematacms-ws.service`, which is part of it, so
+every restart of `mediacms` starts or restarts the WebSocket server, whatever
+release's script runs it. The first deploy of this unit runs the
+`restart_script.sh` of the release it replaces. The updater installs the new
+`mediacms.service` and this unit, and that script's `daemon-reload` and
+restart of `mediacms` then start `cinematacms-ws`.
 
-```bash
-sudo systemctl enable --now cinematacms-ws
-```
-
-`rollback.sh` to a release without `deploy/cinematacms-ws.service` stops and
-disables the unit, because that release has no `cms/asgi.py` for it to run.
-The next deploy enables it again.
+The unit starts only when the checkout has `cms/asgi.py`. After `rollback.sh`
+to a release without it, the restart of `mediacms` leaves `cinematacms-ws`
+inactive and `/ws/` answers `502`; nginx keeps the `/ws/` location and still
+accepts its configuration. Undoing the rollback starts it again.
 
 ## Apply release configuration
 

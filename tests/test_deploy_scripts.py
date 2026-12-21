@@ -129,11 +129,9 @@ def gunicorn_settings(environment):
 
 APPLICATION_PASS = "proxy_pass http://cinematacms_app;"
 WEBSOCKET_UNIT = PROJECT_ROOT / "deploy/cinematacms-ws.service"
-# The systemctl calls with which restart_script.sh and rollback.sh restart the application
-# of a release that has the WebSocket unit.
+# The systemctl calls with which restart_script.sh and rollback.sh restart the application.
 APPLICATION_RESTART = [
     "systemctl restart mediacms",
-    "systemctl restart cinematacms-ws",
     "systemctl reload-or-restart nginx",
     "systemctl restart celery_long celery_short celery_whisper celery_email celery_beat",
 ]
@@ -355,6 +353,11 @@ def uvicorn_bind():
     return f"{arguments[arguments.index('--host') + 1]}:{arguments[arguments.index('--port') + 1]}"
 
 
+def unit_section(unit, name):
+    """The lines of one [section] of a systemd unit file."""
+    return re.search(rf"(?ms)^\[{name}\]\n(.*?)(?=^\[|\Z)", unit)[1].splitlines()
+
+
 class WebsocketUnitTests(unittest.TestCase):
     def test_unit_runs_one_uvicorn_of_the_asgi_application_as_the_web_server_user(self):
         unit = WEBSOCKET_UNIT.read_text()
@@ -374,6 +377,23 @@ class WebsocketUnitTests(unittest.TestCase):
         )
         self.assertIn("\nRestart=always\n", unit)
         self.assertIn("\nWantedBy=multi-user.target\n", unit)
+
+    def test_every_restart_of_the_web_unit_starts_or_restarts_the_websocket_unit(self):
+        # An older restart_script.sh, or rollback.sh, restarts only mediacms. Wants= starts
+        # an inactive WebSocket unit with it, and PartOf= restarts a running one.
+        web_unit = unit_section((PROJECT_ROOT / "deploy/mediacms.service").read_text(), "Unit")
+        websocket_unit = unit_section(WEBSOCKET_UNIT.read_text(), "Unit")
+
+        self.assertIn("Wants=cinematacms-ws.service", web_unit)
+        self.assertIn("PartOf=mediacms.service", websocket_unit)
+
+    def test_websocket_unit_stays_inactive_in_a_checkout_without_the_asgi_application(self):
+        # A rollback leaves the unit installed beside a release that has no cms/asgi.py.
+        working_directory = re.search(r"(?m)^WorkingDirectory=(.*)$", WEBSOCKET_UNIT.read_text())[1]
+
+        self.assertIn(
+            f"ConditionPathExists={working_directory}/cms/asgi.py", unit_section(WEBSOCKET_UNIT.read_text(), "Unit")
+        )
 
 
 class GunicornConfigTests(unittest.TestCase):
@@ -3568,12 +3588,9 @@ class RestartScriptTests(unittest.TestCase):
             [leg["python"] for leg in job["strategy"]["matrix"]["include"] if leg["uploads-coverage"]], ["3.14"]
         )
 
-    def run_with_service_restart_armed(self, command, *, failing_systemctl="", release_has_websocket_unit=True):
+    def run_with_service_restart_armed(self, command, *, failing_systemctl=""):
         fake_bin = self.test_root / "bin"
         fake_bin.mkdir(exist_ok=True)
-        if release_has_websocket_unit:
-            (self.test_root / "deploy").mkdir(exist_ok=True)
-            shutil.copy(WEBSOCKET_UNIT, self.test_root / "deploy")
         command_log = self.test_root / "commands.log"
         systemctl = fake_bin / "systemctl"
         systemctl.write_text(
@@ -3654,25 +3671,6 @@ class RestartScriptTests(unittest.TestCase):
         self.assertEqual(commands[: len(APPLICATION_RESTART)], APPLICATION_RESTART)
         self.assertEqual(commands[len(APPLICATION_RESTART) :], ["systemctl daemon-reload", *APPLICATION_RESTART])
         self.assertIn("Restart them by hand", result.stderr)
-
-    def test_rollback_to_a_release_without_the_websocket_unit_stops_it(self):
-        # That release has no cms/asgi.py, so the unit would fail and restart forever.
-        # systemctl fails when the unit was never installed, which must not fail the rollback.
-        result, commands = self.run_with_service_restart_armed(
-            "restart_application_services; trap - EXIT",
-            failing_systemctl="systemctl disable --now cinematacms-ws",
-            release_has_websocket_unit=False,
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            commands,
-            [
-                "systemctl restart mediacms",
-                "systemctl disable --now cinematacms-ws",
-                *APPLICATION_RESTART[2:],
-            ],
-        )
 
     def test_deploy_restarts_services_once_packages_may_have_changed(self):
         script = RESTART_SCRIPT.read_text()
@@ -4144,7 +4142,7 @@ class StaticReleaseTests(unittest.TestCase):
     def host_checkout(self, **other_commands):
         checkout = self.test_root / "cinematacms"
         (checkout / "deploy").mkdir(parents=True)
-        for tool in (FRONTEND_ARTIFACT_TOOL, PATH_EXCHANGE_TOOL, WEBSOCKET_UNIT):
+        for tool in (FRONTEND_ARTIFACT_TOOL, PATH_EXCHANGE_TOOL):
             shutil.copy(tool, checkout / "deploy")
         (checkout / "frontend").mkdir()
         write_tree(checkout / "cms", {"__init__.py": "", "settings.py": self.SETTINGS})

@@ -1,5 +1,9 @@
 [Unit]
 Description=CinemataCMS WebSocket server (uvicorn)
+PartOf=mediacms.service
+# A checkout of a release without the WebSocket server has no cms/asgi.py.
+# There a restart leaves this unit inactive instead of failing forever.
+ConditionPathExists=/home/cinemata/cinematacms/cms/asgi.py
 
 [Service]
 User=www-data
