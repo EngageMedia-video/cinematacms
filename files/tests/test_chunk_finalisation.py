@@ -467,10 +467,13 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         def concat_stopped_by_sigterm(command):
             return {"error": "Exiting normally, received signal 15."}
 
-        stack, _ = self._merging(run_command=concat_stopped_by_sigterm)
+        stack, run_command = self._merging(run_command=concat_stopped_by_sigterm)
         with stack:
             self._run_encode_task_as_the_worker_does(last_chunk)
 
+        self.assertEqual(len(concat_calls(run_command)), 1)
+        last_chunk.refresh_from_db()
+        self.assertIn("concat_failed", last_chunk.logs)
         self.assertEqual(rows.filter(media=self.media, chunk=True, status="success").count(), CHUNK_COUNT)
         self.assertFalse(rows.filter(media=self.media, profile=self.profile, chunk=False).exists())
         self.assertEqual(len(models.chunk_groups_awaiting_merge()), 1)

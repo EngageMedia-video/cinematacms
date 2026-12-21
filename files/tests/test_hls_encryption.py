@@ -568,11 +568,12 @@ class CreateHlsVersionedDirectoryTests(TestCase):
 
         with (
             patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master) as mock_run,
-            patch("files.tasks.create_hls.apply_async"),
+            patch("files.tasks.create_hls.apply_async") as mock_follow_up_async,
         ):
             self.assertTrue(tasks.create_hls(*follow_up.kwargs["args"], **follow_up.kwargs["kwargs"]))
 
         mock_run.assert_called_once()
+        mock_follow_up_async.assert_not_called()
         self.media.refresh_from_db()
         self.assertTrue(os.path.exists(self.media.hls_file_path))
 

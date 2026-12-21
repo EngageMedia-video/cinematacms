@@ -468,7 +468,12 @@ class EncodingSimulationTests(TransactionTestCase):
         # and waiting for each WAL flush would cost more than the rest of the run.
         with connection.cursor() as cursor:
             cursor.execute("SET synchronous_commit TO OFF")
-        self.addCleanup(lambda: connection.cursor().execute("RESET synchronous_commit"))
+
+        def reset_synchronous_commit():
+            with connection.cursor() as cursor:
+                cursor.execute("RESET synchronous_commit")
+
+        self.addCleanup(reset_synchronous_commit)
         self.chunked_profile, self.other_profile = (
             cast(Any, EncodeProfile).objects.create(
                 name=f"{resolution}p", extension="mp4", codec="h264", resolution=resolution

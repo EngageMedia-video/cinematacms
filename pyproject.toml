@@ -68,7 +68,7 @@ branch = true
 source = ["actions", "cms", "email_delivery", "events", "files", "notifications", "uploader", "users"]
 
 [tool.coverage.report]
-omit = ["*/migrations/*", "*/tests/*", "*/tests.py"]
+omit = ["*/migrations/*", "*/tests/*", "*/tests.py", "*/tests_*.py", "*/test_*.py"]
 skip_empty = true
 
 # ── Ruff (linter + formatter) ──────────────────────────────

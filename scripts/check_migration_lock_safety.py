@@ -254,8 +254,13 @@ class AppState:
             fields = self.models.setdefault(text(call, "name"), {})
             listed = argument(call, "fields")
             for pair in listed.elts if isinstance(listed, ast.List) else []:
-                if isinstance(pair, ast.Tuple) and len(pair.elts) == 2 and isinstance(pair.elts[0], ast.Constant):
-                    fields[pair.elts[0].value] = field(pair.elts[1])
+                if (
+                    isinstance(pair, ast.Tuple)
+                    and len(pair.elts) == 2
+                    and isinstance(pair.elts[0], ast.Constant)
+                    and isinstance(pair.elts[0].value, str)
+                ):
+                    fields[pair.elts[0].value.lower()] = field(pair.elts[1])
         elif operation == "DeleteModel":
             self.models.pop(text(call, "name"), None)
         elif operation == "RenameModel" and text(call, "old_name") in self.models:

@@ -72,26 +72,29 @@ describe('selecting a result', () => {
 		// jsdom cannot navigate, so stop the link after React has seen the click.
 		const stopNavigation = (event) => event.preventDefault();
 		document.addEventListener('click', stopNavigation);
-		render(<VideoResultRow item={{ title: 'Film', url: '/view?m=a' }} onSelect={onSelect} />);
-		const link = screen.getByRole('link');
+		try {
+			render(<VideoResultRow item={{ title: 'Film', url: '/view?m=a' }} onSelect={onSelect} />);
+			const link = screen.getByRole('link');
 
-		for (const modifier of [
-			{ ctrlKey: true },
-			{ metaKey: true },
-			{ shiftKey: true },
-			{ altKey: true },
-			{ button: 1 },
-		]) {
-			fireEvent.click(link, modifier);
+			for (const modifier of [
+				{ ctrlKey: true },
+				{ metaKey: true },
+				{ shiftKey: true },
+				{ altKey: true },
+				{ button: 1 },
+			]) {
+				fireEvent.click(link, modifier);
+			}
+			expect(onSelect).not.toHaveBeenCalled();
+
+			fireEvent.click(link);
+			expect(onSelect).toHaveBeenCalledTimes(1);
+
+			link.addEventListener('click', (event) => event.preventDefault());
+			fireEvent.click(link);
+			expect(onSelect).toHaveBeenCalledTimes(1);
+		} finally {
+			document.removeEventListener('click', stopNavigation);
 		}
-		expect(onSelect).not.toHaveBeenCalled();
-
-		fireEvent.click(link);
-		expect(onSelect).toHaveBeenCalledTimes(1);
-
-		link.addEventListener('click', (event) => event.preventDefault());
-		fireEvent.click(link);
-		expect(onSelect).toHaveBeenCalledTimes(1);
-		document.removeEventListener('click', stopNavigation);
 	});
 });

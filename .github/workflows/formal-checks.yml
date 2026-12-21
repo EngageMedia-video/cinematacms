@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: formal-checks-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   TLA_TOOLS_VERSION: "1.8.0"

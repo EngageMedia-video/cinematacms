@@ -615,6 +615,7 @@ def encode_media(
 
         success = False
         encoding.status = "fail"
+        update_fields = ["status", "logs", "progress", "total_run_time", "update_date"]
         if os.path.exists(tf) and os.path.getsize(tf) != 0:
             ret = media_file_info(tf)
             if ret.get("is_video") or ret.get("is_audio"):
@@ -624,11 +625,15 @@ def encode_media(
                 with open(tf, "rb") as f:
                     myfile = File(f)
                     output_name = f"{get_file_name(original_media_path)}.{profile.extension}"
-                    encoding.media_file.save(content=myfile, name=output_name)
-                encoding.total_run_time = (encoding.update_date - encoding.add_date).seconds
+                    encoding.media_file.save(content=myfile, name=output_name, save=False)
+                encoding.total_run_time = max(  # pyright: ignore[reportAttributeAccessIssue]
+                    0,
+                    int((timezone.now() - encoding.add_date).total_seconds()),  # pyright: ignore[reportOperatorIssue]
+                )
+                update_fields.append("media_file")
 
         try:
-            encoding.save(update_fields=["status", "logs", "progress", "total_run_time"])
+            encoding.save(update_fields=update_fields)
         except (Encoding.DoesNotExist, django.db.DatabaseError) as e:
             logger.warning(
                 f"Failed to save final encoding state for encoding {encoding.id}: {e}. Media may have been deleted."
@@ -929,6 +934,18 @@ def create_hls(friendly_token, follow_up=False):
         return True
 
     try:
+        # When running as a delayed follow-up, clear the pending marker before reading state
+        # so this run satisfies prior requests without scheduling a duplicate pass, while
+        # requests arriving after this point still set pending_key and trigger one follow-up.
+        if follow_up:
+            hls_coordination_cache.delete(pending_key)
+        try:
+            media.refresh_from_db()
+        except Media.DoesNotExist:  # pyright: ignore[reportAttributeAccessIssue]
+            logger.info("media %s deleted before create_hls started", friendly_token)
+            record_domain_outcome("hls", "failed", "media_not_found")
+            return False
+
         version = produce_friendly_token()
         output_dir = os.path.join(uid_dir, version)
         # mp4hls creates output_dir itself with os.mkdir and exits 1 if it
@@ -2052,7 +2069,7 @@ def _apply_visibility_schedules_inner():
                 # between the queryset evaluation and this point isn't overwritten.
                 try:
                     media = Media.objects.select_for_update().get(pk=media.pk)
-                except Media.DoesNotExist:
+                except Media.DoesNotExist:  # pyright: ignore[reportAttributeAccessIssue]
                     continue
 
                 expected = media.expected_visibility_state(now)

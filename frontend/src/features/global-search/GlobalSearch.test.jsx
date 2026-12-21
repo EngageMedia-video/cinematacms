@@ -215,13 +215,16 @@ describe('GlobalSearchDropdown', () => {
 		// jsdom cannot navigate, so stop the link once React has handled the click.
 		const stopNavigation = (event) => event.preventDefault();
 		document.addEventListener('click', stopNavigation);
-		const { user, input } = renderDropdown();
+		try {
+			const { user, input } = renderDropdown();
 
-		await user.type(input, 'turtle');
-		await user.click(await screen.findByRole('link', { name: /Turtle film 1/ }));
+			await user.type(input, 'turtle');
+			await user.click(await screen.findByRole('link', { name: /Turtle film 1/ }));
 
-		expect(input).toHaveAttribute('aria-expanded', 'false');
-		document.removeEventListener('click', stopNavigation);
+			expect(input).toHaveAttribute('aria-expanded', 'false');
+		} finally {
+			document.removeEventListener('click', stopNavigation);
+		}
 	});
 });
 
@@ -261,15 +264,18 @@ describe('GlobalSearchMobileOverlay', () => {
 		stubSearchApi(someResults);
 		const stopNavigation = (event) => event.preventDefault();
 		document.addEventListener('click', stopNavigation);
-		const user = userEvent.setup();
-		const onClose = vi.fn();
-		render(<GlobalSearchMobileOverlay isOpen onClose={onClose} />);
+		try {
+			const user = userEvent.setup();
+			const onClose = vi.fn();
+			render(<GlobalSearchMobileOverlay isOpen onClose={onClose} />);
 
-		await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'diver');
-		await user.click(await screen.findByRole('link', { name: /Diver 1/ }));
+			await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'diver');
+			await user.click(await screen.findByRole('link', { name: /Diver 1/ }));
 
-		expect(onClose).toHaveBeenCalledTimes(1);
-		document.removeEventListener('click', stopNavigation);
+			expect(onClose).toHaveBeenCalledTimes(1);
+		} finally {
+			document.removeEventListener('click', stopNavigation);
+		}
 	});
 
 	it('goes to the search page on submit', async () => {
