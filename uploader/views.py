@@ -40,7 +40,7 @@ class UploadTargetMixin:
             try:
                 self.target_media = Media.objects.get(friendly_token=friendly_token)
             except Media.DoesNotExist:
-                raise PermissionDenied("Media not found")
+                raise PermissionDenied("Media not found") from None
 
             # Check if user has permission to update this media
             from files.methods import is_mediacms_editor, is_mediacms_manager
