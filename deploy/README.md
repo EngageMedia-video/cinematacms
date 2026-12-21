@@ -663,6 +663,12 @@ to a release without it, the restart of `mediacms` leaves `cinematacms-ws`
 inactive and `/ws/` answers `502`; nginx keeps the `/ws/` location and still
 accepts its configuration. Undoing the rollback starts it again.
 
+A deploy of a release without the WebSocket server runs its own updater, which
+installs a `mediacms.service` without `Wants=cinematacms-ws.service`. A later
+`rollback.sh` to a release with it installs no unit, so `cinematacms-ws` stays
+inactive and `/ws/` answers `502` until the next deploy. Start it by hand:
+`sudo systemctl start cinematacms-ws`.
+
 ## Apply release configuration
 
 The installer saves the selected domain, proxy, and observability modes in
