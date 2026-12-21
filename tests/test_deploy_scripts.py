@@ -6394,7 +6394,7 @@ class DeploymentHealthCheckTests(unittest.TestCase):
             [
                 "http://127.0.0.1:9123/health/live",
                 "http://127.0.0.1:9123/health/ready",
-                f"http://127.0.0.1/static/{self.ASSET}",
+                f"https://127.0.0.1/static/{self.ASSET}",
             ],
         )
         for unit in self.UNITS:

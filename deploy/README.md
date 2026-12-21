@@ -75,7 +75,7 @@ After the restart, `restart_script.sh` checks the new release, trying a probe
 that fails while the services start up to 8 times, 2 seconds apart.
 `/health/live` and `/health/ready` must answer 200 with
 `"status": "ok"` from gunicorn on loopback, and nginx must serve the entry file
-that the served Vite manifest names. Each application unit and nginx must be
+that the served Vite manifest names at `https://127.0.0.1/static/`. Each application unit and nginx must be
 active, and the `short`, `long`, `whisper` and `email` Celery workers must
 answer a ping. A failed check fails the deploy and prints the `rollback.sh`
 commands. The script does not roll back by itself, because a rollback does not

@@ -379,15 +379,18 @@ application_answers_health_probes() {
 }
 
 # /health/ready checks that the manifest exists. Requesting a file that the manifest
-# names from nginx also catches a broken release link or file permission.
+# names from nginx also catches a broken release link or file permission. The
+# request goes to port 443, because certbot can turn port 80 into a redirect that
+# answers 404 to any other host name. --insecure accepts this host's own certificate
+# for 127.0.0.1.
 static_asset_is_served() {
   local manifest=$STATIC_RELEASES/current/build/.vite/manifest.json asset url code
   if ! asset=$(python3 -c 'import json, sys; print(next(chunk["file"] for chunk in json.load(open(sys.argv[1])).values() if chunk.get("isEntry")))' "$manifest" 2>/dev/null); then
     echo "Error: found no entry file in $manifest." >&2
     return 1
   fi
-  url="http://127.0.0.1/static/$asset"
-  code=$(curl --silent --output /dev/null --max-time 5 --write-out '%{http_code}' "$url") || code=000
+  url="https://127.0.0.1/static/$asset"
+  code=$(curl --silent --insecure --output /dev/null --max-time 5 --write-out '%{http_code}' "$url") || code=000
   [ "$code" = 200 ] && return 0
   echo "Error: nginx answered $code for $url, which the served manifest names." >&2
   return 1
@@ -408,14 +411,15 @@ application_units_are_active() {
 
 # celery inspect ping succeeds when any one worker answers, so the reply must name
 # each worker of the units. celery_beat runs no worker. The ping runs as the
-# workers' user, so no log file that Django opens becomes root's.
+# workers' user, so no log file that Django opens becomes root's. The broker
+# connection has no time limit of its own.
 celery_workers_answer() {
   local host workers=() worker replies
   host=$(hostname)
   for worker in short long whisper email; do
     workers+=("$worker@$host")
   done
-  replies=$(runuser -u www-data -- "$(command -v celery)" -A cms inspect ping --timeout=5 --json \
+  replies=$(timeout 30 runuser -u www-data -- "$(command -v celery)" -A cms inspect ping --timeout=5 --json \
     --destination "$(IFS=,; echo "${workers[*]}")") || replies='{}'
   if printf '%s' "$replies" |
     python3 -c 'import json, sys; replies = json.load(sys.stdin); sys.exit(any(worker not in replies for worker in sys.argv[1:]))' \
@@ -485,6 +489,7 @@ trust_checkout
 
 # Activate virtual environment
 deploy/migrate-python-runtime.sh --adopt-legacy-venv
+# shellcheck source=/dev/null
 source /home/cinemata/venv/bin/activate
 
 # Both steps can fail, and neither changes what is served, so they run before the
@@ -521,7 +526,7 @@ install_python_requirements
 # Reconcile the single runtime environment before Django or systemd reads it.
 deploy/apply-release-config.sh --no-restart
 set -a
-# shellcheck source=/etc/cinematacms/app.env
+# shellcheck source=/dev/null
 source /etc/cinematacms/app.env
 set +a
 
