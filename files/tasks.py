@@ -630,7 +630,7 @@ def encode_media(
                     0,
                     int((timezone.now() - encoding.add_date).total_seconds()),  # pyright: ignore[reportOperatorIssue]
                 )
-                update_fields.append("media_file")
+                update_fields.extend(["media_file", "filename", "size"])
 
         try:
             encoding.save(update_fields=update_fields)

@@ -2185,6 +2185,9 @@ class Encoding(models.Model):
                     self.size = helpers.show_file_size(size)
             except (OSError, ValueError) as e:
                 logger.warning(f"Failed to get size for encoding {self.id}: {e}")
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None and "media_file" in update_fields:
+                kwargs["update_fields"] = list({*update_fields, "filename", "size"})
         if self.chunk_file_path and not self.md5sum:
             cmd = ["md5sum", self.chunk_file_path]
             stdout = helpers.run_command(cmd).get("out")

@@ -474,6 +474,8 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         self.assertEqual(len(concat_calls(run_command)), 1)
         last_chunk.refresh_from_db()
         self.assertIn("concat_failed", last_chunk.logs)
+        self.assertEqual(last_chunk.filename, os.path.basename(last_chunk.media_file.name))
+        self.assertTrue(last_chunk.size)
         self.assertEqual(rows.filter(media=self.media, chunk=True, status="success").count(), CHUNK_COUNT)
         self.assertFalse(rows.filter(media=self.media, profile=self.profile, chunk=False).exists())
         self.assertEqual(len(models.chunk_groups_awaiting_merge()), 1)
