@@ -360,8 +360,12 @@ def alive(pid):
     except ProcessLookupError:
         return False
     # A killed process stays a zombie until init reaps it; on Linux that counts as stopped.
-    stat = Path(f"/proc/{pid}/stat")
-    return not (stat.exists() and stat.read_text().split(")")[-1].split()[0] == "Z")
+    if not Path("/proc").is_dir():
+        return True
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] != "Z"
+    except FileNotFoundError, ProcessLookupError:
+        return False
 
 
 if __name__ == "__main__":
