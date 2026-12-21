@@ -77,6 +77,14 @@ jobs:
           path: frontend/coverage/coverage-summary.json
           retention-days: 30
 
+      # Stories import the workspace packages from their dist/ too, so this runs
+      # after the package build. A story that fails to compile fails this step.
+      - name: Build Storybook
+        working-directory: frontend
+        env:
+          STORYBOOK_DISABLE_TELEMETRY: "1"
+        run: pnpm run build-storybook --output-dir "$RUNNER_TEMP/storybook-static"
+
       - name: Build frontend
         working-directory: frontend
         run: pnpm run build
@@ -107,6 +115,47 @@ jobs:
           path: ${{ runner.temp }}/frontend-artifact/
           if-no-files-found: error
           retention-days: 30
+
+  dependency-audit:
+    name: Dependency Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      # Servers install requirements.txt, the export of uv.lock. pip resolves it
+      # on the production Python so the git-pinned django-tinymce is audited too.
+      # pip-audit fails on any known advisory, whatever its severity.
+      - name: Audit Python dependencies
+        run: >-
+          uvx --managed-python --python 3.14 --from 'pip-audit>=2.10,<3'
+          pip-audit --requirement requirements.txt --strict --desc on --progress-spinner off
+
+      - name: Setup pnpm
+        if: ${{ !cancelled() }}
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+
+      - name: Setup Node.js
+        if: ${{ !cancelled() }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      # Reads pnpm-lock.yaml only, so no install is needed.
+      - name: Audit frontend dependencies
+        if: ${{ !cancelled() }}
+        run: pnpm --dir frontend audit --audit-level=high
 
   backend-migrations:
     name: Backend — Migrations Check
