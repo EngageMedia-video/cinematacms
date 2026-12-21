@@ -322,6 +322,11 @@ export default [
 							group: ['**/stores/*'],
 							message: 'Modern track must use Zustand stores (useFooStore.js), not legacy Flux stores.',
 						},
+						{
+							regex: '(^|/)static/js(/|$)',
+							message:
+								'Modern track must not import from legacy src/static/js/. Move the code into src/features/shared/ and import it from there. See CODING_STANDARDS.md.',
+						},
 					],
 				},
 			],

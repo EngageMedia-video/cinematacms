@@ -231,6 +231,13 @@ modern frontend. The directory determines which rules apply.
 `frontend/src/static/js/components/-NEW-/` belongs to the legacy track despite
 its directory name.
 
+Modern code does not import from `frontend/src/static/js/`. When a feature
+needs legacy code, move that code into `frontend/src/features/shared/` and
+import it from there in both tracks. The imports that predate this rule are
+listed in `frontend/eslint-suppressions.json`, so a new one fails
+`lint:modern`. After you remove a listed import, run
+`pnpm --dir frontend run lint:modern --prune-suppressions` so the list shrinks.
+
 ## Write predictable React components
 
 The modern track follows the [Rules of React](https://react.dev/reference/rules).

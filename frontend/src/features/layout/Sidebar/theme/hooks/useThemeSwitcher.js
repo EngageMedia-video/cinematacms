@@ -1,4 +1,3 @@
-/* eslint-disable no-restricted-imports */
 import { useState, useEffect } from 'react';
 
 import ThemeStore from '../../../../../static/js/stores/ThemeStore.js';

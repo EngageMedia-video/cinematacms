@@ -4,9 +4,7 @@ import { useEffect, useState } from 'react';
 // site.html's logo + logo.mobile JSON config). The store stays the
 // single source of truth — duplicating it into a Zustand store would
 // force two writers of the same value.
-/* eslint-disable no-restricted-imports */
 import ThemeStore from '../../../static/js/stores/ThemeStore';
-/* eslint-enable no-restricted-imports */
 
 export function useThemeLogo(variant = 'desktop') {
 	const key = variant === 'mobile' ? 'logo-mobile' : 'logo';
