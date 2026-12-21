@@ -28,10 +28,10 @@ PORTAL_LOGO_MOBILE = os.getenv("PORTAL_LOGO_MOBILE", "images/placeholder-logo-mo
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Europe/London"
 ALLOWED_HOSTS = env_csv("ALLOWED_HOSTS", ["127.0.0.1", "localhost"])
-# Import default headers to extend them
-# In production, override with explicit CORS_ALLOWED_ORIGINS list.
-# CORS_ORIGIN_ALLOW_ALL = True is kept for local development only.
-CORS_ORIGIN_ALLOW_ALL = env_bool("CORS_ALLOW_ALL_ORIGINS", True)
+DEBUG = env_bool("DEBUG", False)
+# Every origin may make cross-origin requests only in development. A server lists its origins in
+# CORS_ALLOWED_ORIGINS, and cms/checks.py fails `manage.py check --deploy` while this stays on without DEBUG.
+CORS_ORIGIN_ALLOW_ALL = env_bool("CORS_ALLOW_ALL_ORIGINS", DEBUG)
 CORS_ALLOWED_ORIGINS = env_csv("CORS_ALLOWED_ORIGINS", [])
 CORS_ALLOW_HEADERS = default_headers + (
     "x-requested-with",  # Add X-Requested-With
@@ -746,8 +746,6 @@ UNLISTED_WORKFLOW_MAKE_PRIVATE_UPON_COMMENTARY_DELETE = False
 
 MP4HLS_COMMAND = os.getenv("MP4HLS_COMMAND", "/opt/bento4/bin/mp4hls")
 
-
-DEBUG = env_bool("DEBUG", False)
 
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "info@mediacms.io")
 SERVER_EMAIL = os.getenv("SERVER_EMAIL", DEFAULT_FROM_EMAIL)

@@ -282,6 +282,7 @@ class UploadLifecycleLogTests(TestCase):
         self.assertEqual(record.upload_ref, str(UploadSession.objects.get().uuid))
 
 
+@override_settings(CORS_ALLOWED_ORIGINS=["https://cinemata.org"])
 class UploadIdCorsTests(SimpleTestCase):
     def test_preflight_allows_the_upload_id_header(self):
         response = Client().options(
