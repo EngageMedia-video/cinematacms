@@ -114,6 +114,17 @@ repos:
         pass_filenames: false
         files: ^scripts/
 
+  # ── Migrations ─────────────────────────────────────────
+  # Standard library only, so CI can run it before installing anything.
+  - repo: local
+    hooks:
+      - id: migration-lock-safety
+        name: new migrations do not lock large tables
+        entry: python scripts/check_migration_lock_safety.py
+        language: python
+        pass_filenames: false
+        files: (^|/)migrations/\d{4}_\w+\.py$|^scripts/check_migration_lock_safety\.py$
+
   # ── API contract (config/contracts/openapi.yaml) ───────
   # PyYAML comes from the project environment, so this runs through uv.
   - repo: local

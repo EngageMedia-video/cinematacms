@@ -183,6 +183,10 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: python3 scripts/check_migrations_append_only.py "origin/$BASE_REF"
 
+      # An index build, a column rewrite or a computed default can block writes to a large table.
+      - name: Check that new migrations are lock-safe
+        run: python3 scripts/check_migration_lock_safety.py
+
       - name: Install uv
         uses: astral-sh/setup-uv@v4
         with:
