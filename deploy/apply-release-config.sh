@@ -240,8 +240,10 @@ fi
 NGINX_SNIPPET="$(root_path /etc/nginx/snippets/cinematacms-metrics.conf)"
 NGINX_RATE_LIMITS="$(root_path /etc/nginx/snippets/cinematacms-rate-limits.conf)"
 NGINX_PROXY="$(root_path /etc/nginx/snippets/cinematacms-proxy.conf)"
+NGINX_WEBSOCKET="$(root_path /etc/nginx/snippets/cinematacms-websocket.conf)"
 NGINX_HTTP_POLICY="$(root_path /etc/nginx/conf.d/cinematacms-http.conf)"
 NGINX_UPSTREAM="$(root_path /etc/nginx/conf.d/cinematacms-upstream.conf)"
+NGINX_WS_UPSTREAM="$(root_path /etc/nginx/conf.d/cinematacms-ws-upstream.conf)"
 NGINX_LOG_DIR="$(root_path /var/log/cinematacms/nginx)"
 NGINX_LOGROTATE="$(root_path /etc/logrotate.d/cinematacms-nginx)"
 NGINX_SITE="$(root_path /etc/nginx/sites-available/mediacms.io)"
@@ -253,8 +255,10 @@ NGINX_CLOUDFLARE="$(root_path /etc/nginx/conf.d/cloudflare_real_ip.conf)"
 install_managed_file "$SCRIPT_DIR/nginx/cinematacms-metrics.conf" "$NGINX_SNIPPET"
 install_managed_file "$SCRIPT_DIR/nginx/cinematacms-rate-limits.conf" "$NGINX_RATE_LIMITS"
 install_managed_file "$SCRIPT_DIR/nginx/cinematacms-proxy.conf" "$NGINX_PROXY"
+install_managed_file "$SCRIPT_DIR/nginx/cinematacms-websocket.conf" "$NGINX_WEBSOCKET"
 install_managed_file "$SCRIPT_DIR/nginx/cinematacms-http.conf" "$NGINX_HTTP_POLICY"
 install_managed_file "$SCRIPT_DIR/nginx/cinematacms-upstream.conf" "$NGINX_UPSTREAM"
+install_managed_file "$SCRIPT_DIR/nginx/cinematacms-ws-upstream.conf" "$NGINX_WS_UPSTREAM"
 install_managed_file "$SCRIPT_DIR/logrotate-cinematacms-nginx" "$NGINX_LOGROTATE"
 # Site logs hold raw client IPs. Only root and the nginx workers, which must
 # reopen the logs after rotation, may enter the directory.
@@ -309,6 +313,9 @@ elif ! grep -qE 'location = /metrics|cinematacms-metrics\.conf' "$NGINX_SITE"; t
 fi
 if ! grep -q 'cinematacms-rate-limits\.conf' "$NGINX_SITE"; then
     include_before_root_locations "/etc/nginx/snippets/cinematacms-rate-limits.conf"
+fi
+if ! grep -q 'cinematacms-websocket\.conf' "$NGINX_SITE"; then
+    include_before_root_locations "/etc/nginx/snippets/cinematacms-websocket.conf"
 fi
 
 # cinematacms-proxy.conf sets the request body limit for every location that
@@ -539,7 +546,7 @@ if [ ! -e "$NGINX_ENABLED" ] && [ ! -L "$NGINX_ENABLED" ]; then
     ln -s ../sites-available/mediacms.io "$NGINX_ENABLED"
 fi
 
-for unit in mediacms celery_long celery_short celery_whisper celery_email celery_beat; do
+for unit in mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat; do
     install_managed_file "$SCRIPT_DIR/$unit.service" "$(root_path /etc/systemd/system/$unit.service)"
 done
 
@@ -571,7 +578,7 @@ trap - ERR
 
 systemctl daemon-reload
 if [ "$NO_RESTART" = false ]; then
-    systemctl enable mediacms celery_long celery_short celery_whisper celery_email celery_beat
+    systemctl enable mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
     systemctl restart mediacms celery_long celery_short celery_whisper celery_email celery_beat
     if [ "$OBSERVABILITY_MODE" = "local" ]; then
         systemctl enable --now cinematacms-prometheus cinematacms-otelcol
