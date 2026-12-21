@@ -1,4 +1,4 @@
-import React, { useContext } from 'react';
+import { useContext } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 
 import UserContext from '../../../static/js/contexts/UserContext';

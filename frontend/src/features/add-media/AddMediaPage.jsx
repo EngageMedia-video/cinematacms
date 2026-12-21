@@ -1,7 +1,6 @@
 import '../../static/css/tailwind.css';
 import '../../static/js/static_pages/styles/AddMediaPage.scss';
 
-import React from 'react';
 import { Button } from '../shared/components/Button';
 import { ConfirmationDialogContent } from '../shared/components/ConfirmationDialog';
 import { Dialog } from '../shared/components/Dialog';

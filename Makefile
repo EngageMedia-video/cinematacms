@@ -333,6 +333,7 @@ agent-check:
 	$(MAKE) lint
 	pnpm --dir frontend run lint:modern
 	pnpm --dir frontend run lint:legacy
+	pnpm --dir frontend run lint:static
 	node .github/scripts/analytics-coverage.mjs
 	node --test .github/scripts/analytics-coverage.test.mjs .github/scripts/analytics-declaration.test.mjs
 	uv run python scripts/validate_observability_coverage.py

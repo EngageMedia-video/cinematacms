@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import { useRef, useEffect } from 'react';
 import { NotificationDialog } from './NotificationDialog';
 import { NotificationItem } from './NotificationItem';
 import { useNotifications } from '../hooks/useNotifications';

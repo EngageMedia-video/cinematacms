@@ -1,5 +1,3 @@
-import React from 'react';
-
 // Sidebar reads from LayoutStore + LayoutActions; mirroring the
 // toggle action in a Zustand store would force two sources of truth.
 import * as LayoutActions from '../../../static/js/actions/LayoutActions.js';

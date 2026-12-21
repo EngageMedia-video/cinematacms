@@ -1,4 +1,3 @@
-import React from 'react';
 import { format } from 'timeago.js';
 import { useMarkAsRead } from '../hooks/useMarkAsRead';
 import { getBadgeForType, isImpactNotification } from '../notificationBadge';

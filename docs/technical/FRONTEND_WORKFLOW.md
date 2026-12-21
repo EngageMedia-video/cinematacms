@@ -94,7 +94,7 @@ cd frontend
 pnpm run test:run
 ```
 
-Use this for shared modern-track components such as the SVG icon system. Legacy package subprojects still keep their own build/test setups.
+Use this for shared modern-track components such as the SVG icon system. `test:run` first runs the `packages/vjs-plugin` tests (`pnpm run test:packages`), then the app suite. CI runs `test:packages` as its own step beside `test:coverage`.
 
 ### Design-System Export
 

@@ -19,12 +19,14 @@
 		"build-storybook": "storybook build",
 		"build:design-system": "vite build -c design-system/vite.config.js",
 		"test": "vitest",
-		"test:run": "vitest run",
+		"test:run": "pnpm run test:packages && vitest run",
+		"test:packages": "vitest run --root packages/vjs-plugin --globals",
 		"test:coverage": "vitest run --coverage",
 		"test:components": "vitest run",
 		"test:components:watch": "vitest",
 		"lint:modern": "eslint .storybook src/features vitest.config.js src/test design-system",
-		"lint:legacy": "eslint src/static/js/pages/ src/static/js/components/"
+		"lint:legacy": "eslint src/static/js src/entries packages",
+		"lint:static": "cd .. && eslint -c frontend/eslint.config.mjs static/js/cinemata-analytics.js"
 	},
 	"devDependencies": {
 		"@mediacms/vjs-plugin": "workspace:*",

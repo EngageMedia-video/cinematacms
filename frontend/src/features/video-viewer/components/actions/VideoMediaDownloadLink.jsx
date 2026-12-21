@@ -1,4 +1,4 @@
-import React, { Fragment, useContext } from 'react';
+import { Fragment, useContext } from 'react';
 import PropTypes from 'prop-types';
 import SiteContext from '../../../../static/js/contexts/SiteContext';
 import MediaPageStore from '../../../../static/js/pages/MediaPage/store.js';

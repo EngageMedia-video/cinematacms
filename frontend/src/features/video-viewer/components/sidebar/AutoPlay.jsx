@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import MediaPageStore from '../../../../static/js/pages/MediaPage/store.js';
 

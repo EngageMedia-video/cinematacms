@@ -62,9 +62,17 @@ jobs:
         working-directory: frontend
         run: pnpm run lint:legacy
 
+      - name: Lint Django static scripts
+        working-directory: frontend
+        run: pnpm run lint:static
+
       - name: Test frontend with coverage
         working-directory: frontend
         run: pnpm run test:coverage
+
+      - name: Test workspace packages
+        working-directory: frontend
+        run: pnpm run test:packages
 
       - name: Publish frontend coverage
         working-directory: frontend
