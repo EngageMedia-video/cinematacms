@@ -1020,6 +1020,11 @@ Do these once, while the server still runs its old release.
    sudo systemctl disable mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
    ```
 
+   A server on a release without the WebSocket server, such as `e2cbc426`,
+   has no `cinematacms-ws` unit. There, leave `cinematacms-ws` out of this
+   command and of the unit lists in the rest of this procedure, and expect six
+   units where it says seven.
+
    Disable every other service that uses a database on this server too. With the
    observability stack, that includes `postgres-exporter`:
 
@@ -1161,7 +1166,8 @@ Do these once, while the server still runs its old release.
      that runs Docker, the current rules also hold Docker's own chains, which
      do not belong in the saved file.
 3. When the upgrader finishes, check that each application unit is still
-   disabled. This must print `disabled` seven times:
+   disabled. This must print `disabled` seven times, or six without
+   `cinematacms-ws`:
 
    ```bash
    systemctl is-enabled mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
