@@ -1,12 +1,16 @@
 """Fail when the agent instruction files drift from their structural contract.
 
 Checks: CLAUDE.md is only the AGENTS.md import, relative links in agent-facing
-documents resolve, and AGENTS.md uses no emphasis boosters.
+documents resolve, AGENTS.md uses no emphasis boosters, and every skill vendored
+from an opt-in source sets disable-model-invocation, so its description stays
+out of each agent turn until someone invokes it.
 
-docs/technical/agent-instructions-ablation.md records why the repository keeps
-only a short AGENTS.md and no shared skills.
+docs/technical/agent-instructions-ablation.md records why AGENTS.md stays short.
+Its runs never opened an animation or UI skill, so their descriptions in every
+turn bought nothing; the skills in .agents/skills/ stay for anyone who asks.
 """
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -15,6 +19,17 @@ LINKED_DOCUMENTS = ("AGENTS.md", "CONTRIBUTING.md", "CODING_STANDARDS.md")
 BOOSTER = re.compile(r"\b(IMPORTANT|MUST|CRITICAL|NEVER|ALWAYS)\b")
 # A link destination is <any text> or a run without spaces, optionally followed by a "title".
 MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(\s*(?:<([^>]*)>|([^)\s]+))(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
+SKILLS = Path(".agents/skills")
+# Skills from these sources build on motion, vaul and sonner, which frontend/package.json does not install.
+OPT_IN_SKILL_SOURCES = ("emilkowalski/skills",)
+DISABLE_MODEL_INVOCATION = "disable-model-invocation: true"
+
+
+def frontmatter(skill: Path) -> list[str]:
+    lines = skill.read_text().splitlines()
+    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+        return []
+    return lines[1 : lines.index("---", 1)]
 
 
 def check(root: Path) -> list[str]:
@@ -46,6 +61,15 @@ def check(root: Path) -> list[str]:
                 errors.append(
                     f"AGENTS.md:{line_number}: state the reason instead of an emphasis word ({match.group(0)})"
                 )
+
+    for manifest in sorted((root / SKILLS).glob("SOURCES.*.json")):
+        sources = json.loads(manifest.read_text())
+        if sources.get("source") not in OPT_IN_SKILL_SOURCES:
+            continue
+        for name in sources.get("skills", {}):
+            skill = SKILLS / name / "SKILL.md"
+            if (root / skill).is_file() and DISABLE_MODEL_INVOCATION not in frontmatter(root / skill):
+                errors.append(f"{skill}: a skill from {sources['source']} needs {DISABLE_MODEL_INVOCATION}")
 
     return errors
 
