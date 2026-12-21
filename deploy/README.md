@@ -367,7 +367,7 @@ for url in sorted(broker_urls()):
 
 If every line shows 6.2 or newer, deploy as usual. `restart_script.sh`
 installs the new Celery, Kombu and redis-py from `requirements.txt` and restarts
-the six application units (see
+the seven application units (see
 [Restart after a Python package change](#restart-after-a-python-package-change)):
 
 ```bash
@@ -1017,7 +1017,7 @@ Do these once, while the server still runs its old release.
    indexes are rebuilt after the hop:
 
    ```bash
-   sudo systemctl disable mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   sudo systemctl disable mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
    ```
 
    Disable every other service that uses a database on this server too. With the
@@ -1161,10 +1161,10 @@ Do these once, while the server still runs its old release.
      that runs Docker, the current rules also hold Docker's own chains, which
      do not belong in the saved file.
 3. When the upgrader finishes, check that each application unit is still
-   disabled. This must print `disabled` six times:
+   disabled. This must print `disabled` seven times:
 
    ```bash
-   systemctl is-enabled mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   systemctl is-enabled mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
    ```
 
    Then reboot.
@@ -1428,7 +1428,7 @@ The copy was taken with the application units disabled. After you restore it,
 enable and start them, and any other service that you disabled:
 
 ```bash
-sudo systemctl enable --now mediacms celery_long celery_short celery_whisper celery_email celery_beat
+sudo systemctl enable --now mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
 ```
 
 With a provider snapshot, restore the snapshot.
