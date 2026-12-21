@@ -15,17 +15,17 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config" / "ruff-ratchet.json"
 
 
-def current_counts(rules):
+def current_counts(rules, root=ROOT):
     result = subprocess.run(
         ["ruff", "check", ".", "--select", ",".join(rules), "--output-format", "json", "--exit-zero", "--no-cache"],
-        cwd=ROOT,
+        cwd=root,
         capture_output=True,
         text=True,
         check=True,
     )
     counts = Counter()
     for violation in json.loads(result.stdout):
-        path = Path(violation["filename"]).resolve().relative_to(ROOT).as_posix()
+        path = Path(violation["filename"]).resolve().relative_to(root).as_posix()
         counts[(path, violation["code"])] += 1
     return counts
 

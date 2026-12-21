@@ -86,7 +86,7 @@ addopts = "--tb=short"
 
 [tool.coverage.run]
 branch = true
-source = ["actions", "cms", "files", "notifications", "uploader", "users"]
+source = ["actions", "cms", "email_delivery", "events", "files", "notifications", "uploader", "users"]
 
 [tool.coverage.report]
 omit = ["*/migrations/*", "*/tests/*", "*/tests.py"]
@@ -156,7 +156,7 @@ ignore = [
 "deploy/**" = ["T20"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["cms", "files", "users", "uploader", "actions"]
+known-first-party = ["cms", "files", "users", "uploader", "actions", "email_delivery", "events"]
 
 [tool.ruff.format]
 quote-style = "double"

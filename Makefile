@@ -331,6 +331,11 @@ agent-check:
 	git diff --cached --check
 	uv run python scripts/check_untracked_files.py
 	$(MAKE) lint
+	pnpm --dir frontend run lint:modern
+	pnpm --dir frontend run lint:legacy
+	node .github/scripts/analytics-coverage.mjs
+	node --test .github/scripts/analytics-coverage.test.mjs .github/scripts/analytics-declaration.test.mjs
+	uv run python scripts/validate_observability_coverage.py
 
 test-ci:
 	@echo "Running tests with --keepdb --parallel..."

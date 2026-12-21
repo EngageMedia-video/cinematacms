@@ -1,6 +1,9 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
-from scripts.check_ruff_ratchet import compare, pruned
+from scripts.check_ruff_ratchet import CONFIG, compare, current_counts, pruned
 
 
 class RuffRatchetTests(unittest.TestCase):
@@ -27,6 +30,14 @@ class RuffRatchetTests(unittest.TestCase):
         baseline = {"a.py": {"E722": 2, "T201": 1}, "b.py": {"G004": 3}}
         counts = {("a.py", "E722"): 1, ("b.py", "G004"): 4}
         self.assertEqual(pruned(baseline, counts), {"a.py": {"E722": 1}, "b.py": {"G004": 3}})
+
+    def test_a_new_raise_without_from_inside_except_fails(self):
+        rules = json.loads(CONFIG.read_text())["rules"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "new.py").write_text("try:\n    pass\nexcept KeyError:\n    raise ValueError('missing')\n")
+            errors = compare({}, current_counts(rules, root))
+        self.assertEqual(errors, ["new.py: B904 has 1 violations, the baseline allows 0"])
 
 
 if __name__ == "__main__":

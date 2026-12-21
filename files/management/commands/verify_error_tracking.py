@@ -56,7 +56,7 @@ class Command(BaseCommand):
         self.stdout.write(f"web_requests={repeat} celery_task_id={task.id}")
 
     def _send_web_failure(self, token):
-        request = Request(  # noqa: S310 - the URL is a module constant on loopback
+        request = Request(
             DIAGNOSTIC_URL,
             data=b"",
             headers={"Authorization": f"Bearer {token}"},

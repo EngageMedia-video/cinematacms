@@ -19,10 +19,11 @@ contribution workflow. This file defines the rules for the change itself.
 `pyproject.toml` and `.pre-commit-config.yaml` define Python formatting, lint,
 import ordering and Django upgrade rules. `make agent-check` runs them.
 `config/ruff-ratchet.json` lists the stricter rules (naive datetimes, `print`,
-log formatting, bare `except`, model conventions) and each file's current
-violation count per rule. A file may not gain violations for a rule (the count
-is compared, so swapping one violation for another passes). After a fix, run
-`uv run --with ruff==0.15.2 python scripts/check_ruff_ratchet.py --prune`.
+log formatting, bare `except`, `raise` without `from` inside `except`, model
+conventions) and each file's current violation count per rule. A file may not
+gain violations for a rule (the count is compared, so swapping one violation for
+another passes). After a fix, run
+`uv run python scripts/check_ruff_ratchet.py --prune`.
 `scripts/check_media_listing_writes.py` fails when a Media's `state`,
 `is_reviewed` or `encoding_status` changes outside `files/media_operations.py`
 (see [ADR 0002](docs/adr/0002-media-listing-changes-go-through-domain-operations.md)).
