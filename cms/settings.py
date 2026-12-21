@@ -1,38 +1,39 @@
 import os
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from celery.schedules import crontab
 from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
+from dotenv import load_dotenv
 
 from .csp import build_policy, frame_ancestors_only
-from .runtime_config import (
-    env_bool,
-    env_csv,
-    env_float,
-    env_int,
-    env_optional_bool,
-    env_optional_csv,
-    env_optional_str,
-)
+from .env_schema import CSP_DIRECTIVES, EnvError, csp_variable, load_env
 from .settings_utils import get_whisper_cpp_paths
 
+# A developer's .env fills in what the process environment leaves unset. cms/env_schema.py declares every variable.
+load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+try:
+    ENV = load_env()
+except EnvError as error:
+    raise ImproperlyConfigured(str(error)) from None
+
 # PORTAL SETTINGS
-PORTAL_NAME = os.getenv("PORTAL_NAME", "EngageMedia Video")
+PORTAL_NAME = ENV["PORTAL_NAME"]
 # The site logo, as paths under the static directories; empty shows none (docs/customization/site-branding.md).
 # The topbar shows the desktop file from the sm breakpoint and the mobile one below it. Profile share cards draw the
 # desktop file.
-PORTAL_LOGO_DESKTOP = os.getenv("PORTAL_LOGO_DESKTOP", "images/placeholder-logo-desktop.svg")
-PORTAL_LOGO_MOBILE = os.getenv("PORTAL_LOGO_MOBILE", "images/placeholder-logo-mobile.svg")
+PORTAL_LOGO_DESKTOP = ENV["PORTAL_LOGO_DESKTOP"]
+PORTAL_LOGO_MOBILE = ENV["PORTAL_LOGO_MOBILE"]
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Europe/London"
-ALLOWED_HOSTS = env_csv("ALLOWED_HOSTS", ["127.0.0.1", "localhost"])
-DEBUG = env_bool("DEBUG", False)
+ALLOWED_HOSTS = ENV["ALLOWED_HOSTS"]
+DEBUG = ENV["DEBUG"]
 # Every origin may make cross-origin requests only in development. A server lists its origins in
 # CORS_ALLOWED_ORIGINS, and cms/checks.py fails `manage.py check --deploy` while this stays on without DEBUG.
-CORS_ORIGIN_ALLOW_ALL = env_bool("CORS_ALLOW_ALL_ORIGINS", DEBUG)
-CORS_ALLOWED_ORIGINS = env_csv("CORS_ALLOWED_ORIGINS", [])
+CORS_ORIGIN_ALLOW_ALL = ENV["CORS_ALLOW_ALL_ORIGINS"]
+CORS_ALLOWED_ORIGINS = ENV["CORS_ALLOWED_ORIGINS"]
 CORS_ALLOW_HEADERS = default_headers + (
     "x-requested-with",  # Add X-Requested-With
     "if-modified-since",  # Add If-Modified-Since
@@ -52,12 +53,10 @@ CORS_EXPOSE_HEADERS = [
 
 
 INTERNAL_IPS = ["127.0.0.1", "0.0.0.0"]
-FRONTEND_HOST = os.getenv("FRONTEND_HOST", "https://cinemata.org")
-if "://" not in FRONTEND_HOST:
-    FRONTEND_HOST = f"https://{FRONTEND_HOST}"
+FRONTEND_HOST = ENV["FRONTEND_HOST"]
 SSL_FRONTEND_HOST = urlunsplit(urlsplit(FRONTEND_HOST)._replace(scheme="https"))
-SECRET_KEY = os.getenv("SECRET_KEY", "")
-LOCAL_INSTALL = env_bool("LOCAL_INSTALL", False)
+SECRET_KEY = ENV["SECRET_KEY"]
+LOCAL_INSTALL = ENV["LOCAL_INSTALL"]
 if not SECRET_KEY and os.getenv("DJANGO_SETTINGS_MODULE") != "cms.ci_settings":
     raise ImproperlyConfigured("SECRET_KEY must be set in the runtime environment")
 
@@ -186,45 +185,45 @@ FILE_UPLOAD_HANDLERS = [
 
 LOGS_DIR = os.path.join(BASE_DIR, "logs")
 
-OTEL_ENABLED = env_bool("OTEL_ENABLED", False)
-OTEL_SERVICE_NAME = os.getenv("OTEL_SERVICE_NAME", "cinematacms")
-OTEL_SERVICE_NAMESPACE = os.getenv("OTEL_SERVICE_NAMESPACE", "CinemataCMS")
-OTEL_SERVICE_ROLE = os.getenv("OTEL_SERVICE_ROLE", "web")
-OTEL_ENVIRONMENT = os.getenv("OTEL_ENVIRONMENT", "development")
-OTEL_INSTANCE_ID = os.getenv("OTEL_INSTANCE_ID", "unknown")
-TELEMETRY_WORKER_ID = os.getenv("TELEMETRY_WORKER_ID", "")
-TELEMETRY_WORKER_HMAC_KEY = os.getenv("TELEMETRY_WORKER_HMAC_KEY", "")
-OTEL_EXPORTER_OTLP_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318/v1/traces")
-OTEL_EXPORTER_OTLP_HEADERS = os.getenv("OTEL_EXPORTER_OTLP_HEADERS", "")
-OTEL_TRACES_SAMPLER_ARG = env_float("OTEL_TRACES_SAMPLER_ARG", 1.0)
-OTEL_PRIORITY_TRACES_SAMPLER_ARG = env_float("OTEL_PRIORITY_TRACES_SAMPLER_ARG", 1.0)
-SENTRY_DSN = os.getenv("SENTRY_DSN", "")
-ANALYTICS_ENABLED = env_bool("ANALYTICS_ENABLED", False)
-ANALYTICS_URL = os.getenv("ANALYTICS_URL", "").rstrip("/")
-ANALYTICS_WEBSITE_ID = os.getenv("ANALYTICS_WEBSITE_ID", "")
-ANALYTICS_API_KEY = os.getenv("ANALYTICS_API_KEY", "")
-ANALYTICS_IDENTIFY_SIGNED_IN_VISITORS = env_bool("ANALYTICS_IDENTIFY_SIGNED_IN_VISITORS", False)
-SENTRY_ENVIRONMENT = os.getenv("SENTRY_ENVIRONMENT", OTEL_ENVIRONMENT)
-SENTRY_SAMPLE_RATE = env_float("SENTRY_SAMPLE_RATE", 1.0)
-ERROR_TRACKING_DIAGNOSTICS_ENABLED = env_bool("ERROR_TRACKING_DIAGNOSTICS_ENABLED", False)
-ERROR_TRACKING_DIAGNOSTICS_TOKEN = os.getenv("ERROR_TRACKING_DIAGNOSTICS_TOKEN", "")
-ERROR_TRACKING_DIAGNOSTICS_RATE_LIMIT = env_int("ERROR_TRACKING_DIAGNOSTICS_RATE_LIMIT", 50)
-ERROR_TRACKING_DIAGNOSTICS_RATE_WINDOW_SECONDS = env_int("ERROR_TRACKING_DIAGNOSTICS_RATE_WINDOW_SECONDS", 3600)
+OTEL_ENABLED = ENV["OTEL_ENABLED"]
+OTEL_SERVICE_NAME = ENV["OTEL_SERVICE_NAME"]
+OTEL_SERVICE_NAMESPACE = ENV["OTEL_SERVICE_NAMESPACE"]
+OTEL_SERVICE_ROLE = ENV["OTEL_SERVICE_ROLE"]
+OTEL_ENVIRONMENT = ENV["OTEL_ENVIRONMENT"]
+OTEL_INSTANCE_ID = ENV["OTEL_INSTANCE_ID"]
+TELEMETRY_WORKER_ID = ENV["TELEMETRY_WORKER_ID"]
+TELEMETRY_WORKER_HMAC_KEY = ENV["TELEMETRY_WORKER_HMAC_KEY"]
+OTEL_EXPORTER_OTLP_ENDPOINT = ENV["OTEL_EXPORTER_OTLP_ENDPOINT"]
+OTEL_EXPORTER_OTLP_HEADERS = ENV["OTEL_EXPORTER_OTLP_HEADERS"]
+OTEL_TRACES_SAMPLER_ARG = ENV["OTEL_TRACES_SAMPLER_ARG"]
+OTEL_PRIORITY_TRACES_SAMPLER_ARG = ENV["OTEL_PRIORITY_TRACES_SAMPLER_ARG"]
+SENTRY_DSN = ENV["SENTRY_DSN"]
+ANALYTICS_ENABLED = ENV["ANALYTICS_ENABLED"]
+ANALYTICS_URL = ENV["ANALYTICS_URL"].rstrip("/")
+ANALYTICS_WEBSITE_ID = ENV["ANALYTICS_WEBSITE_ID"]
+ANALYTICS_API_KEY = ENV["ANALYTICS_API_KEY"]
+ANALYTICS_IDENTIFY_SIGNED_IN_VISITORS = ENV["ANALYTICS_IDENTIFY_SIGNED_IN_VISITORS"]
+SENTRY_ENVIRONMENT = ENV["SENTRY_ENVIRONMENT"]
+SENTRY_SAMPLE_RATE = ENV["SENTRY_SAMPLE_RATE"]
+ERROR_TRACKING_DIAGNOSTICS_ENABLED = ENV["ERROR_TRACKING_DIAGNOSTICS_ENABLED"]
+ERROR_TRACKING_DIAGNOSTICS_TOKEN = ENV["ERROR_TRACKING_DIAGNOSTICS_TOKEN"]
+ERROR_TRACKING_DIAGNOSTICS_RATE_LIMIT = ENV["ERROR_TRACKING_DIAGNOSTICS_RATE_LIMIT"]
+ERROR_TRACKING_DIAGNOSTICS_RATE_WINDOW_SECONDS = ENV["ERROR_TRACKING_DIAGNOSTICS_RATE_WINDOW_SECONDS"]
 OBSERVABILITY_CELERY_QUEUES = ["long_tasks", "short_tasks", "whisper_tasks", "email_tasks"]
-EMAIL_RECIPIENT_HMAC_VERSION = os.getenv("EMAIL_RECIPIENT_HMAC_VERSION", "v1")
-EMAIL_RECIPIENT_HMAC_KEY = os.getenv("EMAIL_RECIPIENT_HMAC_KEY", "")
-EMAIL_RECIPIENT_HMAC_PREVIOUS_KEY = os.getenv("EMAIL_RECIPIENT_HMAC_PREVIOUS_KEY", "")
-EMAIL_RECIPIENT_HMAC_PREVIOUS_VERSION = os.getenv("EMAIL_RECIPIENT_HMAC_PREVIOUS_VERSION", "previous")
-OBSERVABILITY_REFERENCE_HMAC_VERSION = os.getenv("OBSERVABILITY_REFERENCE_HMAC_VERSION", "v1")
-OBSERVABILITY_REFERENCE_HMAC_KEY = os.getenv("OBSERVABILITY_REFERENCE_HMAC_KEY", "")
-OBSERVABILITY_REFERENCE_LOOKUP_TOKEN = os.getenv("OBSERVABILITY_REFERENCE_LOOKUP_TOKEN", "")
-OBSERVABILITY_REFERENCE_ALLOWED_IPS = env_csv("OBSERVABILITY_REFERENCE_ALLOWED_IPS", ["127.0.0.1", "::1"])
-OBSERVABILITY_REFERENCE_RATE_LIMIT = env_int("OBSERVABILITY_REFERENCE_RATE_LIMIT", 30)
-OBSERVABILITY_REFERENCE_RATE_WINDOW_SECONDS = env_int("OBSERVABILITY_REFERENCE_RATE_WINDOW_SECONDS", 60)
-OBSERVABILITY_REFERENCE_MAX_BODY_BYTES = env_int("OBSERVABILITY_REFERENCE_MAX_BODY_BYTES", 1024)
-OBSERVABILITY_SLOW_REQUEST_SECONDS = env_float("OBSERVABILITY_SLOW_REQUEST_SECONDS", 2.0)
-OBSERVABILITY_SLOW_QUERY_SECONDS = env_float("OBSERVABILITY_SLOW_QUERY_SECONDS", 1.0)
-OBSERVABILITY_SLOW_CACHE_SECONDS = env_float("OBSERVABILITY_SLOW_CACHE_SECONDS", 0.1)
+EMAIL_RECIPIENT_HMAC_VERSION = ENV["EMAIL_RECIPIENT_HMAC_VERSION"]
+EMAIL_RECIPIENT_HMAC_KEY = ENV["EMAIL_RECIPIENT_HMAC_KEY"]
+EMAIL_RECIPIENT_HMAC_PREVIOUS_KEY = ENV["EMAIL_RECIPIENT_HMAC_PREVIOUS_KEY"]
+EMAIL_RECIPIENT_HMAC_PREVIOUS_VERSION = ENV["EMAIL_RECIPIENT_HMAC_PREVIOUS_VERSION"]
+OBSERVABILITY_REFERENCE_HMAC_VERSION = ENV["OBSERVABILITY_REFERENCE_HMAC_VERSION"]
+OBSERVABILITY_REFERENCE_HMAC_KEY = ENV["OBSERVABILITY_REFERENCE_HMAC_KEY"]
+OBSERVABILITY_REFERENCE_LOOKUP_TOKEN = ENV["OBSERVABILITY_REFERENCE_LOOKUP_TOKEN"]
+OBSERVABILITY_REFERENCE_ALLOWED_IPS = ENV["OBSERVABILITY_REFERENCE_ALLOWED_IPS"]
+OBSERVABILITY_REFERENCE_RATE_LIMIT = ENV["OBSERVABILITY_REFERENCE_RATE_LIMIT"]
+OBSERVABILITY_REFERENCE_RATE_WINDOW_SECONDS = ENV["OBSERVABILITY_REFERENCE_RATE_WINDOW_SECONDS"]
+OBSERVABILITY_REFERENCE_MAX_BODY_BYTES = ENV["OBSERVABILITY_REFERENCE_MAX_BODY_BYTES"]
+OBSERVABILITY_SLOW_REQUEST_SECONDS = ENV["OBSERVABILITY_SLOW_REQUEST_SECONDS"]
+OBSERVABILITY_SLOW_QUERY_SECONDS = ENV["OBSERVABILITY_SLOW_QUERY_SECONDS"]
+OBSERVABILITY_SLOW_CACHE_SECONDS = ENV["OBSERVABILITY_SLOW_CACHE_SECONDS"]
 
 LOGGING = {
     "version": 1,
@@ -294,11 +293,11 @@ CELERY_WORKER_TASK_LOG_FORMAT = "%(message)s"
 DATABASES = {
     "default": {
         "ENGINE": "cms.db_backend.postgresql",
-        "NAME": os.getenv("DATABASE_NAME", "mediacms"),
-        "HOST": os.getenv("DATABASE_HOST", "127.0.0.1"),
-        "PORT": os.getenv("DATABASE_PORT", "5432"),
-        "USER": os.getenv("DATABASE_USER", "mediacms"),
-        "PASSWORD": os.getenv("DATABASE_PASSWORD", "mediacms"),
+        "NAME": ENV["DATABASE_NAME"],
+        "HOST": ENV["DATABASE_HOST"],
+        "PORT": ENV["DATABASE_PORT"],
+        "USER": ENV["DATABASE_USER"],
+        "PASSWORD": ENV["DATABASE_PASSWORD"],
         "TEST": {
             "MIRROR": "default",  # mirror - default enables you to work on the database's copy
             "MIGRATE": False,
@@ -309,7 +308,7 @@ DATABASES = {
 DEFAULT_AUTO_FIELD = "django.db.models.AutoField"
 
 
-REDIS_LOCATION = os.getenv("REDIS_LOCATION", "redis://127.0.0.1:6379/1")
+REDIS_LOCATION = ENV["REDIS_LOCATION"]
 CACHES = {
     "default": {
         "BACKEND": "django_redis.cache.RedisCache",
@@ -324,20 +323,20 @@ SESSION_ENGINE = "django.contrib.sessions.backends.cache"
 SESSION_CACHE_ALIAS = "default"
 USE_I18N = True
 USE_TZ = True
-SITE_ID = env_int("SITE_ID", 1)
+SITE_ID = ENV["SITE_ID"]
 
 # Security improvements
 # Seconds without a request that end a signed-in session; 8 hours by default.
-SESSION_COOKIE_AGE = env_int("SESSION_COOKIE_AGE", 28800)
+SESSION_COOKIE_AGE = ENV["SESSION_COOKIE_AGE"]
 CSRF_COOKIE_AGE = None  # Make CSRF token session-based
-SESSION_COOKIE_DOMAIN = env_optional_str("SESSION_COOKIE_DOMAIN")
-SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME", "sessionid")
-SESSION_COOKIE_SAMESITE = env_optional_str("SESSION_COOKIE_SAMESITE", "Lax")
-SESSION_COOKIE_SECURE = env_optional_bool("SESSION_COOKIE_SECURE", False)
-CSRF_COOKIE_DOMAIN = env_optional_str("CSRF_COOKIE_DOMAIN")
-CSRF_COOKIE_SAMESITE = env_optional_str("CSRF_COOKIE_SAMESITE", "Lax")
-CSRF_COOKIE_SECURE = env_optional_bool("CSRF_COOKIE_SECURE", False)
-CSRF_TRUSTED_ORIGINS = env_optional_csv("CSRF_TRUSTED_ORIGINS", []) or []
+SESSION_COOKIE_DOMAIN = ENV["SESSION_COOKIE_DOMAIN"]
+SESSION_COOKIE_NAME = ENV["SESSION_COOKIE_NAME"]
+SESSION_COOKIE_SAMESITE = ENV["SESSION_COOKIE_SAMESITE"]
+SESSION_COOKIE_SECURE = ENV["SESSION_COOKIE_SECURE"]
+CSRF_COOKIE_DOMAIN = ENV["CSRF_COOKIE_DOMAIN"]
+CSRF_COOKIE_SAMESITE = ENV["CSRF_COOKIE_SAMESITE"]
+CSRF_COOKIE_SECURE = ENV["CSRF_COOKIE_SECURE"]
+CSRF_TRUSTED_ORIGINS = ENV["CSRF_TRUSTED_ORIGINS"] or []
 
 STATIC_URL = "/static/"  #  where js/css files are stored on the filesystem
 MEDIA_ROOT = BASE_DIR + "/media_files/"  #  where uploaded + encoded media are stored
@@ -375,7 +374,7 @@ LOGIN_REDIRECT_URL = "/"
 # production if DEBUG=True reaches it. Requires explicit opt-in.
 DJANGO_VITE = {
     "default": {
-        "dev_mode": os.getenv("VITE_DEV_MODE", "").lower() in ("1", "true", "yes"),
+        "dev_mode": ENV["VITE_DEV_MODE"],
         # Point directly at the build output — Django's collectstatic ignores
         # dot-directories by default ('.*' in StaticFilesConfig.ignore_patterns),
         # so .vite/manifest.json never gets copied to static_collected/.
@@ -385,8 +384,8 @@ DJANGO_VITE = {
 
 
 # CELERY STUFF
-CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", REDIS_LOCATION)
-CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
+CELERY_BROKER_URL = ENV["CELERY_BROKER_URL"]
+CELERY_RESULT_BACKEND = ENV["CELERY_RESULT_BACKEND"]
 CELERY_ACCEPT_CONTENT = ["application/json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
@@ -490,7 +489,7 @@ ACCOUNT_SESSION_REMEMBER = True
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = urlsplit(FRONTEND_HOST).scheme
 ACCOUNT_LOGIN_METHODS = {"username", "email"}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "username*", "password1*"]
-ACCOUNT_EMAIL_VERIFICATION = os.getenv("ACCOUNT_EMAIL_VERIFICATION", "mandatory")
+ACCOUNT_EMAIL_VERIFICATION = ENV["ACCOUNT_EMAIL_VERIFICATION"]
 ACCOUNT_LOGIN_ON_EMAIL_CONFIRMATION = True
 ACCOUNT_USERNAME_MIN_LENGTH = "4"
 ACCOUNT_ADAPTER = "users.adapter.MyAccountAdapter"
@@ -519,7 +518,7 @@ RESTRICTED_DOMAINS_FOR_USER_REGISTRATION = ["xxx.com", "emaildomainwhatever.com"
 
 # The most social links a profile shows. 0 turns social links off.
 # See docs/customization/profile-social-links.md.
-SOCIAL_MEDIA_LINKS_MAX = max(env_int("SOCIAL_MEDIA_LINKS_MAX", 5), 0)
+SOCIAL_MEDIA_LINKS_MAX = max(ENV["SOCIAL_MEDIA_LINKS_MAX"], 0)
 
 # valid options include 'all', 'email_verified', 'advancedUser'
 CAN_ADD_MEDIA = "all"
@@ -589,7 +588,7 @@ SPRITE_MAX_TILES = 100
 
 ALLOW_ANONYMOUS_ACTIONS = ["watch"]  # need be a list - only watching allowed for anonymous users
 MASK_IPS_FOR_ACTIONS = True
-MEDIA_ACTION_IP_HMAC_KEY = os.getenv("MEDIA_ACTION_IP_HMAC_KEY", "")
+MEDIA_ACTION_IP_HMAC_KEY = ENV["MEDIA_ACTION_IP_HMAC_KEY"]
 # how many seconds a process in running state without reporting progress is
 # considered as stale...unfortunately v9 seems to not include time
 # some times so raising this high
@@ -615,7 +614,7 @@ SHOW_ORIGINAL_MEDIA = True
 # X-Accel-Redirect settings for secure media serving
 # Set to True when using Nginx with X-Accel-Redirect (production)
 # Set to False when using Django development server
-USE_X_ACCEL_REDIRECT = env_bool("USE_X_ACCEL_REDIRECT", True)
+USE_X_ACCEL_REDIRECT = ENV["USE_X_ACCEL_REDIRECT"]
 
 # Permission cache settings
 # Set to True to enable Redis caching for permission checks (recommended)
@@ -635,11 +634,11 @@ RESTRICTED_MEDIA_TOKEN_TTL = 14400  # 4 hours
 # Password brute-force protection
 PASSWORD_BRUTE_FORCE_MAX_ATTEMPTS = 5
 PASSWORD_BRUTE_FORCE_WINDOW = 900  # 15 minutes
-TRUSTED_PROXIES = [proxy.strip() for proxy in os.getenv("TRUSTED_PROXIES", "127.0.0.1,::1").split(",") if proxy.strip()]
+TRUSTED_PROXIES = ENV["TRUSTED_PROXIES"]
 
 # Shared secret required to access /health/ready from anonymous callers.
 # Operators on the box and authenticated staff bypass the gate.
-HEALTH_READY_TOKEN = os.getenv("HEALTH_READY_TOKEN", "")
+HEALTH_READY_TOKEN = ENV["HEALTH_READY_TOKEN"]
 
 # Media password validation
 MEDIA_PASSWORD_MIN_LENGTH = 8
@@ -677,14 +676,14 @@ ORPHANED_DRAFT_CLEANUP_HOURS = 168
 # (each delete fires the post_delete file/HLS cascade). The next run drains the rest.
 ORPHANED_DRAFT_CLEANUP_BATCH_SIZE = 2000
 # bytes, size of uploaded media
-UPLOAD_MAX_SIZE = env_int("UPLOAD_MAX_SIZE", 800 * 1024 * 1000 * 5)
+UPLOAD_MAX_SIZE = ENV["UPLOAD_MAX_SIZE"]
 
 # Default file count for the single-upload page. NOTE: this value
 # is overridden per-user in files/context_processors.py (advanced users -> 10,
 # everyone else -> 1), so the 100 here is only a ceiling/fallback. The dedicated
 # bulk-upload flow (issue #524) uses its own per-role limits instead — see
 # BULK_UPLOAD_MAX_FILES_* below and cms.permissions.max_bulk_upload_files.
-UPLOAD_MAX_FILES_NUMBER = env_int("UPLOAD_MAX_FILES_NUMBER", 100)
+UPLOAD_MAX_FILES_NUMBER = ENV["UPLOAD_MAX_FILES_NUMBER"]
 
 # Per-batch file limits for the bulk-upload flow (issue #524). Trusted uploaders
 # (superuser/manager/editor/advancedUser, see cms.permissions.is_trusted_uploader)
@@ -714,25 +713,13 @@ ALLOW_RATINGS_CONFIRMED_EMAIL_ONLY = False
 
 # SAMEORIGIN by default; embed view uses @xframe_options_exempt decorator.
 X_FRAME_OPTIONS = "SAMEORIGIN"
-CSP_REPORT_ONLY = env_bool("CSP_REPORT_ONLY", True)
-CSP_REPORT_URI = os.getenv("CSP_REPORT_URI", "")
-CSP_EXTRA_SOURCES = {
-    directive: env_csv(f"CSP_{directive.upper().replace('-', '_')}", [])
-    for directive in (
-        "script-src",
-        "style-src",
-        "img-src",
-        "font-src",
-        "media-src",
-        "connect-src",
-        "frame-src",
-        "worker-src",
-    )
-}
+CSP_REPORT_ONLY = ENV["CSP_REPORT_ONLY"]
+CSP_REPORT_URI = ENV["CSP_REPORT_URI"]
+CSP_EXTRA_SOURCES = {directive: ENV[csp_variable(directive)] for directive in CSP_DIRECTIVES}
 _csp_policy = build_policy(
     static_url=STATIC_URL,
     media_url=MEDIA_URL,
-    upload_url=os.getenv("UPLOAD_HOST", FRONTEND_HOST),
+    upload_url=ENV["UPLOAD_HOST"],
     vite=DJANGO_VITE.get("default", {}),
     analytics_url=ANALYTICS_URL if ANALYTICS_ENABLED else "",
     extra_sources=CSP_EXTRA_SOURCES,
@@ -755,24 +742,25 @@ CANNOT_ADD_MEDIA_MESSAGE = ""
 UNLISTED_WORKFLOW_MAKE_PUBLIC_UPON_COMMENTARY_ADD = False
 UNLISTED_WORKFLOW_MAKE_PRIVATE_UPON_COMMENTARY_DELETE = False
 
+# The installer test reads this default; cms/env_schema.py declares the same one.
 MP4HLS_COMMAND = os.getenv("MP4HLS_COMMAND", "/opt/bento4/bin/mp4hls")
 
 
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "info@mediacms.io")
-SERVER_EMAIL = os.getenv("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
+DEFAULT_FROM_EMAIL = ENV["DEFAULT_FROM_EMAIL"]
+SERVER_EMAIL = ENV["SERVER_EMAIL"]
 # "default" queues each message as a delivery receipt; the deliver_email task sends it through "transport".
 _SMTP_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-_email_transport_backend = os.getenv("EMAIL_TRANSPORT_BACKEND", _SMTP_BACKEND)
+_email_transport_backend = ENV["EMAIL_TRANSPORT_BACKEND"]
 MAILERS = {
     "default": {"BACKEND": "email_delivery.backend.EmailBackend"},
     "transport": {
         "BACKEND": _email_transport_backend,
         "OPTIONS": {
-            "host": os.getenv("EMAIL_HOST", "mediacms.io"),
-            "port": env_int("EMAIL_PORT", 587),
-            "username": os.getenv("EMAIL_HOST_USER", "info@mediacms.io"),
-            "password": os.getenv("EMAIL_HOST_PASSWORD", ""),
-            "use_tls": env_bool("EMAIL_USE_TLS", True),
+            "host": ENV["EMAIL_HOST"],
+            "port": ENV["EMAIL_PORT"],
+            "username": ENV["EMAIL_HOST_USER"],
+            "password": ENV["EMAIL_HOST_PASSWORD"],
+            "use_tls": ENV["EMAIL_USE_TLS"],
             "timeout": 30,
         }
         if _email_transport_backend == _SMTP_BACKEND
@@ -781,7 +769,7 @@ MAILERS = {
 }
 # Addresses that are not users, such as a shared inbox: the contact form writes to them. Staff notifications
 # go to managers and editors through the notifications app instead.
-ADMIN_EMAIL_LIST = env_csv("ADMIN_EMAIL_LIST", ["info@mediacms.io"])
+ADMIN_EMAIL_LIST = ENV["ADMIN_EMAIL_LIST"]
 
 # django-tinymce bundles TinyMCE 7.8.0, which has known XSS advisories. See docs/features/tinymce.md.
 TINYMCE_JS_URL = f"{STATIC_URL}lib/tinymce/8.11.1/tinymce.min.js"
@@ -847,20 +835,20 @@ WAFFLE_FLAG_DEFAULT = None
 WAFFLE_SECURE = SESSION_COOKIE_SECURE
 
 # allow option to override the default admin url
-DJANGO_ADMIN_URL = os.getenv("DJANGO_ADMIN_URL", "admin/")
+DJANGO_ADMIN_URL = ENV["DJANGO_ADMIN_URL"]
 
 # additional MFA-permission configs
-MFA_REQUIRED_ROLES = env_csv("MFA_REQUIRED_ROLES", ["superuser", "manager", "curator"])
+MFA_REQUIRED_ROLES = ENV["MFA_REQUIRED_ROLES"]
 MFA_ENFORCE_ON_PATHS = [f"/{DJANGO_ADMIN_URL}"]
 MFA_EXCLUDE_PATHS = ["/fu/", "/api/", "/manage/", "/accounts/"]
 
 # Whisper ASR model selection. See VALID_WHISPER_MODELS in settings_utils.py for accepted values.
 # Can be set via WHISPER_MODEL_SIZE environment variable for container deployments.
-_whisper_model_requested = os.getenv("WHISPER_MODEL_SIZE", "base").strip()
+_whisper_model_requested = ENV["WHISPER_MODEL_SIZE"]
 WHISPER_CPP_DIR, WHISPER_CPP_COMMAND, WHISPER_CPP_MODEL, WHISPER_MODEL = get_whisper_cpp_paths(_whisper_model_requested)
-WHISPER_CPP_DIR = os.getenv("WHISPER_CPP_DIR", WHISPER_CPP_DIR)
-WHISPER_CPP_COMMAND = os.getenv("WHISPER_CPP_COMMAND", WHISPER_CPP_COMMAND)
-WHISPER_CPP_MODEL = os.getenv("WHISPER_CPP_MODEL", WHISPER_CPP_MODEL)
+WHISPER_CPP_DIR = ENV.get("WHISPER_CPP_DIR", WHISPER_CPP_DIR)
+WHISPER_CPP_COMMAND = ENV.get("WHISPER_CPP_COMMAND", WHISPER_CPP_COMMAND)
+WHISPER_CPP_MODEL = ENV.get("WHISPER_CPP_MODEL", WHISPER_CPP_MODEL)
 
 # Threads each whisper-cli process may open; it defaults to 4 when unset.
 # deploy/celery_whisper.service runs a single worker, because a large-v3 model
@@ -868,29 +856,18 @@ WHISPER_CPP_MODEL = os.getenv("WHISPER_CPP_MODEL", WHISPER_CPP_MODEL)
 WHISPER_CPP_THREADS = 2
 
 # django-maintenance-mode settings
-MAINTENANCE_MODE = env_optional_bool("MAINTENANCE_MODE")
-MAINTENANCE_MODE_TEMPLATE = os.getenv("MAINTENANCE_MODE_TEMPLATE", "503.html")
+MAINTENANCE_MODE = ENV["MAINTENANCE_MODE"]
+MAINTENANCE_MODE_TEMPLATE = ENV["MAINTENANCE_MODE_TEMPLATE"]
 # if True the superuser will not see the maintenance-mode page
-MAINTENANCE_MODE_IGNORE_SUPERUSER = env_bool("MAINTENANCE_MODE_IGNORE_SUPERUSER", True)
+MAINTENANCE_MODE_IGNORE_SUPERUSER = ENV["MAINTENANCE_MODE_IGNORE_SUPERUSER"]
 # if True the staff users will not see the maintenance-mode page
-MAINTENANCE_MODE_IGNORE_STAFF = env_bool("MAINTENANCE_MODE_IGNORE_STAFF", True)
+MAINTENANCE_MODE_IGNORE_STAFF = ENV["MAINTENANCE_MODE_IGNORE_STAFF"]
 # if True admin site will not be affected by the maintenance-mode page
-MAINTENANCE_MODE_IGNORE_ADMIN_SITE = env_bool("MAINTENANCE_MODE_IGNORE_ADMIN_SITE", True)
+MAINTENANCE_MODE_IGNORE_ADMIN_SITE = ENV["MAINTENANCE_MODE_IGNORE_ADMIN_SITE"]
 # the value in seconds of the Retry-After header during maintenance-mode
-MAINTENANCE_MODE_RETRY_AFTER = env_int("MAINTENANCE_MODE_RETRY_AFTER", 3600)
+MAINTENANCE_MODE_RETRY_AFTER = ENV["MAINTENANCE_MODE_RETRY_AFTER"]
 # URLs that should be accessible during maintenance mode
-MAINTENANCE_MODE_IGNORE_URLS = env_csv(
-    "MAINTENANCE_MODE_IGNORE_URLS",
-    [
-        r"^/static/.*$",  # Allow static files
-        r"^/media/.*$",  # Allow media files if needed
-        r"^/favicon\.ico$",  # Allow favicon
-        r"^/robots\.txt$",  # Allow robots.txt if present
-        r"^/apple-touch-icon.*\.png$",  # Allow Apple touch icons
-        r"^/manifest\.json$",  # Allow web app manifest
-        r"^/browserconfig\.xml$",  # Allow Windows tile config
-    ],
-)
+MAINTENANCE_MODE_IGNORE_URLS = ENV["MAINTENANCE_MODE_IGNORE_URLS"]
 
 
 ALLOWED_HOSTS.append(FRONTEND_HOST.replace("http://", "").replace("https://", ""))
@@ -898,13 +875,13 @@ ALLOWED_HOSTS.append(FRONTEND_HOST.replace("http://", "").replace("https://", ""
 
 ALLOWED_MEDIA_UPLOAD_TYPES = ["video"]
 
-RECAPTCHA_PRIVATE_KEY = os.getenv("RECAPTCHA_PRIVATE_KEY", "")
-RECAPTCHA_PUBLIC_KEY = os.getenv("RECAPTCHA_PUBLIC_KEY", "")
+RECAPTCHA_PRIVATE_KEY = ENV["RECAPTCHA_PRIVATE_KEY"]
+RECAPTCHA_PUBLIC_KEY = ENV["RECAPTCHA_PUBLIC_KEY"]
 
-SECURE_CONTENT_TYPE_NOSNIFF = env_bool("SECURE_CONTENT_TYPE_NOSNIFF", True)
-SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", False)
-SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", False)
-SECURE_HSTS_SECONDS = env_int("SECURE_HSTS_SECONDS", 0)
+SECURE_CONTENT_TYPE_NOSNIFF = ENV["SECURE_CONTENT_TYPE_NOSNIFF"]
+SECURE_HSTS_INCLUDE_SUBDOMAINS = ENV["SECURE_HSTS_INCLUDE_SUBDOMAINS"]
+SECURE_HSTS_PRELOAD = ENV["SECURE_HSTS_PRELOAD"]
+SECURE_HSTS_SECONDS = ENV["SECURE_HSTS_SECONDS"]
 # nginx forwards these from loopback over plain HTTP (deploy/nginx/cinematacms-metrics.conf,
 # deploy/observability/templates/nginx-app-metrics.conf), so an https redirect would break them.
 LOOPBACK_HTTP_PATHS = [
@@ -912,8 +889,8 @@ LOOPBACK_HTTP_PATHS = [
     r"^internal/observability/references$",
     r"^internal/observability/error-probe$",
 ]
-SECURE_REDIRECT_EXEMPT = [*LOOPBACK_HTTP_PATHS, *env_csv("SECURE_REDIRECT_EXEMPT", [])]
-SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", False)
+SECURE_REDIRECT_EXEMPT = [*LOOPBACK_HTTP_PATHS, *ENV["SECURE_REDIRECT_EXEMPT"]]
+SECURE_SSL_REDIRECT = ENV["SECURE_SSL_REDIRECT"]
 
 CRISPY_TEMPLATE_PACK = "bootstrap"
 
@@ -926,6 +903,7 @@ NEWSLETTER_LIST_IDS = [2]
 import sys
 
 _is_testing = "test" in sys.argv or "pytest" in sys.modules
+_DEBUG_TOOLBAR_FORCED = ENV["ENABLE_DEBUG_TOOLBAR"]
 
 # Add debug_toolbar for local dev only — not during test runs.
 # Django's test runner sets DEBUG=False at runtime, but MIDDLEWARE is already
@@ -941,7 +919,7 @@ if DEBUG and not _is_testing:
     # Debug toolbar configuration for 6.0.0
     def show_toolbar(request):
         """Show the toolbar only for local development unless explicitly enabled."""
-        if os.getenv("ENABLE_DEBUG_TOOLBAR", "").lower() in ("1", "true", "yes"):
+        if _DEBUG_TOOLBAR_FORCED:
             return True
 
         request_host = request.get_host().lower()

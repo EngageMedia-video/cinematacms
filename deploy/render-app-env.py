@@ -11,6 +11,9 @@ import shlex
 import uuid
 from pathlib import Path
 
+# cms/env_schema.py declares each variable this script writes, with its type and the default the application uses.
+# This script runs alone under the host's python3, so it keeps its own lists; tests/test_env_schema.py holds them
+# equal to the schema.
 DIRECT_SETTINGS = (
     "SECRET_KEY",
     "PORTAL_NAME",
@@ -91,6 +94,7 @@ NULLABLE_SETTINGS = {
     "CSRF_COOKIE_SAMESITE",
     "CSRF_COOKIE_SECURE",
     "CSRF_TRUSTED_ORIGINS",
+    "MAINTENANCE_MODE",
     "SESSION_COOKIE_DOMAIN",
     "SESSION_COOKIE_SAMESITE",
     "SESSION_COOKIE_SECURE",

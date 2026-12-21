@@ -900,7 +900,7 @@ make test-ci
 cinematacms/
 ├── cms/                    # Django project settings
 │   ├── settings.py         # Main configuration
-│   ├── runtime_config.py   # Typed environment parsing
+│   ├── env_schema.py       # Every environment variable, typed and validated
 │   └── celery.py          # Celery config
 ├── files/                  # Media management (9,585 LOC)
 │   ├── models.py          # Media, Encoding, Category
