@@ -483,6 +483,39 @@ jobs:
                fi'
           fi
 
+      # The restart script checks the site on loopback. This checks it the way
+      # visitors reach it, through DNS, TLS and any proxy in front of nginx.
+      - name: Smoke-test the dev site
+        env:
+          DEV_SITE_URL: ${{ vars.DEPLOY_DEV_SITE_URL }}
+          HEALTH_READY_TOKEN: ${{ secrets.DEPLOY_DEV_HEALTH_READY_TOKEN }}
+        run: |
+          if ! [[ "$DEV_SITE_URL" =~ ^https://[^/]+$ ]]; then
+            echo "::error::Set the repository variable DEPLOY_DEV_SITE_URL to the dev site's origin, such as https://dev.example.org."
+            exit 1
+          fi
+          ready_headers=()
+          if [ -n "$HEALTH_READY_TOKEN" ]; then
+            ready_headers=(--header "X-Healthcheck-Token: $HEALTH_READY_TOKEN")
+          fi
+          failed=0
+          check() {
+            local path=$1 code
+            shift
+            code=$(curl --silent --output /dev/null --max-time 10 --retry 3 --retry-delay 5 \
+              --write-out '%{http_code}' "$@" "$DEV_SITE_URL$path") || code=000
+            if [ "$code" = 200 ]; then
+              echo "$path answered 200."
+            else
+              echo "::error::$DEV_SITE_URL$path answered $code, not 200."
+              failed=1
+            fi
+          }
+          check /health/live
+          check /health/ready "${ready_headers[@]}"
+          check /
+          exit "$failed"
+
       - name: Set deployment success
         if: success()
         uses: actions/github-script@v7

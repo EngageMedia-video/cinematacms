@@ -69,6 +69,25 @@ anything else:
 sudo systemctl restart mediacms celery_long celery_short celery_whisper celery_email celery_beat
 ```
 
+### Health check after a restart
+
+After the restart, `restart_script.sh` checks the new release, trying a probe
+that fails while the services start up to 8 times, 2 seconds apart.
+`/health/live` and `/health/ready` must answer 200 with
+`"status": "ok"` from gunicorn on loopback, and nginx must serve the entry file
+that the served Vite manifest names. Each application unit and nginx must be
+active, and the `short`, `long`, `whisper` and `email` Celery workers must
+answer a ping. A failed check fails the deploy and prints the `rollback.sh`
+commands. The script does not roll back by itself, because a rollback does not
+reverse migrations.
+
+The `deploy-dev` job then requests `/health/live`, `/health/ready` and the
+homepage from the dev site's public address. Set that origin, such as
+`https://dev.example.org`, in the repository variable `DEPLOY_DEV_SITE_URL`.
+The job fails while the variable is unset. When the dev server sets
+`HEALTH_READY_TOKEN`, put the same value in the repository secret
+`DEPLOY_DEV_HEALTH_READY_TOKEN`.
+
 ## Size the process budget for a small server
 
 The released process counts suit a server with memory to spare. On a small
