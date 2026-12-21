@@ -133,6 +133,7 @@ export function ImpactEntry({ entry, onDelete, onEdit, onThank }) {
 	const badge = entry.viewer_sees_status ? STATUS_BADGES[entry.status] : null;
 	const year = impactYear(entry);
 	const author = entry.author_name || entry.author_username;
+	const authorProfile = entry.author_username ? `/user/${encodeURIComponent(entry.author_username)}/` : '';
 	const href = getSafeHref(entry.url);
 
 	return (
@@ -169,7 +170,17 @@ export function ImpactEntry({ entry, onDelete, onEdit, onThank }) {
 					{year ? <p className="body-body-14-regular m-0 text-text-muted">{year}</p> : null}
 					{author ? (
 						<p className="body-body-12-regular m-0 text-text-muted">
-							Added by <span className="text-text-link">{author}</span>
+							Added by{' '}
+							{authorProfile ? (
+								<a
+									href={authorProfile}
+									className="text-text-link no-underline hover:underline focus-visible:ring-2 focus-visible:ring-ring-focus"
+								>
+									{author}
+								</a>
+							) : (
+								<span className="text-text-link">{author}</span>
+							)}
 						</p>
 					) : null}
 				</div>
