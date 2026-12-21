@@ -461,9 +461,11 @@ The deployment files split nginx ownership as follows:
 - `deploy/nginx/cinematacms-websocket.conf` owns the `/ws/` location in each
   server. It passes WebSocket upgrades to the `cinematacms_ws` upstream, which
   `deploy/nginx/cinematacms-ws-upstream.conf` points at `127.0.0.1:9002`, and
-  waits up to an hour between messages in either direction.
-  `cinematacms-http.conf` maps the `Upgrade` header to the `Connection` header
-  it sends. See [WebSocket server](#websocket-server).
+  waits up to an hour between messages in either direction. It replaces
+  `X-Forwarded-For` with the client address, which uvicorn trusts from nginx,
+  and uses no variable of `cinematacms-http.conf`, so nginx still accepts it
+  after a rollback to a release without it. See
+  [WebSocket server](#websocket-server).
 - `deploy/nginx/cinematacms-metrics.conf` owns the loopback-only `/metrics`
   location. It is not a user-request path, so it keeps the nginx proxy timeout
   defaults.

@@ -316,24 +316,27 @@ class NginxConfigTests(unittest.TestCase):
 
     def test_websocket_location_passes_the_upgrade_to_the_address_uvicorn_listens_on(self):
         snippet = (PROJECT_ROOT / "deploy/nginx/cinematacms-websocket.conf").read_text()
-        http_policy = (PROJECT_ROOT / "deploy/nginx/cinematacms-http.conf").read_text()
         location = re.fullmatch(r"(?s).*location \^~ /ws/ \{(?P<body>[^{}]*)\}\s*", snippet)
-        connection_map = re.search(r"map \$http_upgrade \$cinematacms_connection_upgrade \{([^}]*)\}", http_policy)
 
         self.assertIsNotNone(location, snippet)
         body = location.group("body")
         self.assertIn("include /etc/nginx/snippets/cinematacms-proxy.conf;", body)
         self.assertIn("proxy_http_version 1.1;", body)
         self.assertIn("proxy_set_header Upgrade $http_upgrade;", body)
-        self.assertIn("proxy_set_header Connection $cinematacms_connection_upgrade;", body)
+        self.assertIn('proxy_set_header Connection "upgrade";', body)
         self.assertIn("proxy_read_timeout 3600s;", body)
         self.assertIn("proxy_send_timeout 3600s;", body)
-        self.assertIsNotNone(connection_map)
-        self.assertEqual(
-            dict(re.findall(r"(\S+)\s+(\w+);", connection_map.group(1))), {"default": "upgrade", '""': "close"}
-        )
+        # uvicorn trusts X-Forwarded-For from nginx for the client address.
+        self.assertIn("proxy_set_header X-Forwarded-For $remote_addr;", body)
         (target,) = proxy_pass_targets(body)
         self.assertEqual(nginx_upstreams(PROJECT_ROOT / "deploy/nginx")[target], uvicorn_bind())
+
+    def test_websocket_location_uses_no_variable_of_the_http_policy(self):
+        # After a rollback the location stays in the site beside the cinematacms-http.conf
+        # of a release without it, so a variable mapped there would fail nginx -t.
+        snippet = (PROJECT_ROOT / "deploy/nginx/cinematacms-websocket.conf").read_text()
+
+        self.assertEqual(re.findall(r"\$cinematacms_\w+", snippet), [])
 
     def test_every_server_with_a_root_location_includes_the_websocket_location(self):
         site_config = (PROJECT_ROOT / "deploy/mediacms.io").read_text()
