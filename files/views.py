@@ -2631,21 +2631,16 @@ class PlaylistDetail(APIView):
             # Import helper functions
             from .helpers import can_user_see_video_in_playlist, is_advanced_user
 
-            # Determine media query based on user permissions
-            if is_advanced_user(request.user) and playlist.user == request.user:
-                # Advanced users can add public, unlisted, and restricted videos
-                media = (
-                    Media.objects.filter(friendly_token=media_friendly_token, media_type="video")
-                    .exclude(state="private")
-                    .first()
-                )
+            media = Media.objects.filter(friendly_token=media_friendly_token, media_type="video")
+            if action == "add" and not (is_advanced_user(request.user) and playlist.user == request.user):
+                # Regular users add only Listed videos. Advanced users adding to
+                # their own playlist may also add unlisted and restricted ones.
+                media = media.listed()
             else:
-                # Regular users can only add public videos (existing behavior)
-                media = Media.objects.filter(
-                    friendly_token=media_friendly_token,
-                    media_type="video",
-                    state="public",
-                ).first()
+                # Removing or reordering also reaches an entry whose media has
+                # left the listings since it was added.
+                media = media.exclude(state="private")
+            media = media.first()
 
             if media:
                 # Additional access check - ensure user can see this video in playlist
@@ -2870,7 +2865,7 @@ class CommentList(APIView):
     def get(self, request, format=None):
         pagination_class = api_settings.DEFAULT_PAGINATION_CLASS
         paginator = pagination_class()
-        comments = Comment.objects.filter(media__state="public").order_by("-add_date")
+        comments = Comment.objects.filter(listed_q("media")).order_by("-add_date")
         comments = comments.prefetch_related("user")
         comments = comments.prefetch_related("media")
         params = self.request.query_params

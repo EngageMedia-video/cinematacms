@@ -2345,15 +2345,15 @@ class Playlist(models.Model):
     def visible_playlist_media(self, user):
         """Return the PlaylistMedia rows `user` may see, in playlist order.
 
-        Mirrors `helpers.can_user_see_video_in_playlist`: anonymous viewers see
-        public media, signed-in viewers also see unlisted and restricted media,
-        and private media is hidden from everyone. Rows are kept when media
-        turns non-public, so publishing it again restores it in place.
+        Anonymous viewers see Listed media. Signed-in viewers see every media
+        that is not private, as `helpers.can_user_see_video_in_playlist`
+        allows. Rows are kept when media leaves the listings, so listing it
+        again restores it in place.
         """
         playlist_media = self.playlistmedia_set.all()
         if user is not None and user.is_authenticated:
             return playlist_media.exclude(media__state="private")
-        return playlist_media.filter(media__state="public")
+        return playlist_media.filter(listed_q("media"))
 
     def visible_media_count(self, user):
         return self.visible_playlist_media(user).count()
@@ -3607,10 +3607,11 @@ def invalidate_playlist_composites_on_state_change(sender, instance, created, up
     visibility state changes.
 
     Playlist payloads (visible items, count, and cover) depend on every state,
-    so any transition invalidates them. The composite is filtered to
-    `state="public"` media only (see `generate_composite_thumbnail` in
-    files/helpers.py), so it is deleted only when the media transitions into
-    or out of the public state.
+    so any transition invalidates them. The composite holds Listed media only
+    (see `generate_composite_thumbnail` in files/helpers.py), so it is deleted
+    only when the media transitions into or out of the public state. A change
+    to review or encoding moves Media in or out of the listings without a
+    state change; `media_operations` invalidates those.
     """
     if created:
         return
@@ -3640,13 +3641,21 @@ def invalidate_playlists_after_state_change(original_states, new_state):
     changed = {pk for pk, state in original_states.items() if state != new_state}
     if not changed:
         return
-    # The composite holds public media only, so it changes only when public is involved.
+    # The composite holds Listed media only, so it changes only when public is involved.
     composite_changed = {pk for pk in changed if "public" in (original_states[pk], new_state)}
+    invalidate_playlists_containing(changed, composite_changed)
+
+
+def invalidate_playlists_containing(media_ids, composite_media_ids):
+    """Invalidate cached playlists that contain any of `media_ids`.
+
+    A playlist that contains any of `composite_media_ids` also loses its composite.
+    """
     tokens = {}
-    for friendly_token, media_id in PlaylistMedia.objects.filter(media_id__in=changed).values_list(
+    for friendly_token, media_id in PlaylistMedia.objects.filter(media_id__in=media_ids).values_list(
         "playlist__friendly_token", "media_id"
     ):
-        tokens[friendly_token] = tokens.get(friendly_token, False) or media_id in composite_changed
+        tokens[friendly_token] = tokens.get(friendly_token, False) or media_id in composite_media_ids
     for friendly_token, delete_composite in tokens.items():
         if delete_composite:
             delete_composite_thumbnail(friendly_token)
