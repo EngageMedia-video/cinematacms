@@ -218,9 +218,33 @@ const analyticsSelectors = [
 	},
 ];
 
+// Raw HTML reaches React only as { __html: DOMPurify.sanitize(html) }, written where it is
+// passed, so a reader sees the sanitizer at the point of use. A JSX spread ({...props}) can
+// still carry dangerouslySetInnerHTML past these selectors.
+const htmlKey = ":matches([key.name='__html'], [key.value='__html'])";
+const sanitizeCall = "[type='CallExpression'][callee.object.name='DOMPurify'][callee.property.name='sanitize']";
+const inlineHtmlObject = `ObjectExpression[properties.length=1]:has(> Property[computed=false]${htmlKey})`;
+const rawHtmlMessage = 'Pass raw HTML as dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }}.';
+const rawHtmlSelectors = [
+	{
+		selector: `Property${htmlKey}:not(:has(> ${sanitizeCall}.value))`,
+		message: rawHtmlMessage,
+	},
+	{
+		// esquery never matches a multi-step :has(> A > B), so the container carries the check.
+		selector: `JSXAttribute[name.name='dangerouslySetInnerHTML']:not(:has(> JSXExpressionContainer)), JSXAttribute[name.name='dangerouslySetInnerHTML'] > JSXExpressionContainer:not(:has(> ${inlineHtmlObject}.expression))`,
+		message: rawHtmlMessage,
+	},
+	{
+		selector: `Property:matches([key.name='dangerouslySetInnerHTML'], [key.value='dangerouslySetInnerHTML']):not(:has(> ${inlineHtmlObject}.value))`,
+		message: rawHtmlMessage,
+	},
+];
+
 // tailwind.css carries a preflight reset that restyles the legacy SCSS around a legacy component.
 const featureSelectorsExceptRawColor = [
 	legacyContextAccess,
+	...rawHtmlSelectors,
 	...transitionAllSelectors,
 	...fetchInEffectSelectors,
 	...reactBestPracticeSelectors,
@@ -271,6 +295,7 @@ export default [
 		},
 		rules: {
 			'no-undef': 'error',
+			'no-restricted-syntax': ['error', ...rawHtmlSelectors],
 		},
 	},
 
@@ -308,7 +333,7 @@ export default [
 	{
 		files: ['src/features/**/*.test.{js,jsx}'],
 		rules: {
-			'no-restricted-syntax': ['error', legacyContextAccess],
+			'no-restricted-syntax': ['error', legacyContextAccess, ...rawHtmlSelectors],
 		},
 	},
 
@@ -350,7 +375,7 @@ export default [
 					],
 				},
 			],
-			'no-restricted-syntax': ['error', legacyTailwindImport, ...analyticsSelectors],
+			'no-restricted-syntax': ['error', legacyTailwindImport, ...rawHtmlSelectors, ...analyticsSelectors],
 			'no-undef': 'error',
 			'no-unused-vars': [
 				'warn',

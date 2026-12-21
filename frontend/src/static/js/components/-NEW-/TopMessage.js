@@ -1,4 +1,5 @@
 import React from 'react';
+import DOMPurify from 'dompurify';
 
 function TopMessage({ onClick, message }) {
 	return (
@@ -26,7 +27,7 @@ function TopMessage({ onClick, message }) {
 				</svg>
 			</button>
 
-			<div className="top-message--text" dangerouslySetInnerHTML={{ __html: message }} />
+			<div className="top-message--text" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(message) }} />
 		</div>
 	);
 }
