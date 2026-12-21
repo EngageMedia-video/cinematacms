@@ -42,4 +42,16 @@ describe('AboutSection biography security', () => {
 		expect(bio).not.toBeNull();
 		expect(bio.textContent).toContain('First paragraph.\n\nSecond paragraph.');
 	});
+
+	it('falls back to the empty biography message when markup sanitizes to empty', () => {
+		const author = { ...AUTHOR, description: '<script>alert(1)</script>' };
+		const { container } = render(
+			<QueryClientProvider client={profileQueryClient}>
+				<AboutSection author={author} />
+			</QueryClientProvider>
+		);
+
+		expect(container.querySelector('.whitespace-pre-line')).toBeNull();
+		expect(container).toHaveTextContent('Jen Tarnate has not added a biography yet.');
+	});
 });

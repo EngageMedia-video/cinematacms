@@ -65,7 +65,7 @@ function SectionRowDescription({ text }) {
 }
 
 function SectionRowHtmlDescription({ html }) {
-	if (!html) return null;
+	if (!html || !DOMPurify.sanitize(html)) return null;
 
 	return (
 		<div

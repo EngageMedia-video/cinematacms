@@ -187,7 +187,7 @@ export function AboutSection({ author }) {
 			<div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
 				<section className="rounded-lg border border-border p-4">
 					<ProfileSectionHeader icon="profileBionote" title="Bionote" />
-					{author.description ? (
+					{author.description && DOMPurify.sanitize(author.description) ? (
 						<div
 							className="body-body-14-regular mt-4 space-y-3 whitespace-pre-line text-text sm:ml-10 [&_a]:text-text-link [&_p]:m-0"
 							dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(author.description) }}

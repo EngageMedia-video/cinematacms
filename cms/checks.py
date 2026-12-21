@@ -5,7 +5,8 @@ from django.core.checks import Warning as CheckWarning
 
 @register(Tags.security, deploy=True)
 def cors_allows_listed_origins_only(app_configs, **kwargs):
-    if settings.DEBUG or not settings.CORS_ORIGIN_ALLOW_ALL:
+    allow_all = getattr(settings, "CORS_ALLOW_ALL_ORIGINS", settings.CORS_ORIGIN_ALLOW_ALL)
+    if settings.DEBUG or not allow_all:
         return []
     return [
         Error(

@@ -222,12 +222,13 @@ const analyticsSelectors = [
 // passed, so a reader sees the sanitizer at the point of use. A JSX spread ({...props}) can
 // still carry dangerouslySetInnerHTML past these selectors.
 const htmlKey = ":matches([key.name='__html'], [key.value='__html'])";
-const sanitizeCall = "[type='CallExpression'][callee.object.name='DOMPurify'][callee.property.name='sanitize']";
+const sanitizeCall =
+	"[type='CallExpression'][callee.computed=false][callee.object.name='DOMPurify'][callee.property.name='sanitize']";
 const inlineHtmlObject = `ObjectExpression[properties.length=1]:has(> Property[computed=false]${htmlKey})`;
 const rawHtmlMessage = 'Pass raw HTML as dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }}.';
 const rawHtmlSelectors = [
 	{
-		selector: `Property${htmlKey}:not(:has(> ${sanitizeCall}.value))`,
+		selector: `ObjectExpression > Property${htmlKey}:not(:has(> ${sanitizeCall}.value))`,
 		message: rawHtmlMessage,
 	},
 	{
@@ -236,7 +237,7 @@ const rawHtmlSelectors = [
 		message: rawHtmlMessage,
 	},
 	{
-		selector: `Property:matches([key.name='dangerouslySetInnerHTML'], [key.value='dangerouslySetInnerHTML']):not(:has(> ${inlineHtmlObject}.value))`,
+		selector: `ObjectExpression > Property:matches([key.name='dangerouslySetInnerHTML'], [key.value='dangerouslySetInnerHTML']):not(:has(> ${inlineHtmlObject}.value))`,
 		message: rawHtmlMessage,
 	},
 ];

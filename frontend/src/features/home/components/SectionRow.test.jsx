@@ -188,4 +188,14 @@ describe('SectionRow', () => {
 		expect(anchor).toHaveTextContent('bad');
 		expect(anchor).not.toHaveAttribute('href');
 	});
+
+	it('HtmlDescription renders nothing when markup sanitizes to empty', () => {
+		const { container } = render(
+			<SectionRow items={ITEMS}>
+				<SectionRow.HtmlDescription html={'<script>alert(1)</script>'} />
+			</SectionRow>
+		);
+
+		expect(container.querySelector('section > div')).toBeNull();
+	});
 });
