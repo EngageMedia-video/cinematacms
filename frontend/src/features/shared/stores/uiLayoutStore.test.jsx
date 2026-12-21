@@ -1,5 +1,5 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // These tests run against the real legacy LayoutStore and ThemeStore, which read
 // window.MediaCMS when they are first imported, so every module loads after it is set.
@@ -35,6 +35,10 @@ afterEach(() => {
 	if (bridge.readLegacyUiLayout().themeMode !== 'light') bridge.toggleLegacyThemeMode();
 	delete window.CinemataAnalytics;
 });
+
+// Each sidebar toggle starts LayoutStore's body-class transition: a 20 ms timer, then a 220 ms one.
+// Let the last one finish while the document still exists.
+afterAll(() => new Promise((resolve) => setTimeout(resolve, 300)));
 
 describe('uiLayoutStore', () => {
 	it('starts from what the legacy stores hold', () => {
