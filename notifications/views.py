@@ -1,8 +1,11 @@
 from django.db import transaction
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from cms.openapi import paginated
 
 from .models import Notification, NotificationPreference, NotificationType
 from .preferences import get_or_create_preferences
@@ -17,6 +20,7 @@ from .serializers import (
 class NotificationList(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(responses=paginated(NotificationSerializer))
     def get(self, request):
         queryset = Notification.objects.filter(recipient=request.user, in_app=True).select_related("actor")
 
@@ -90,6 +94,7 @@ class NotificationPreferenceDetail(APIView):
         prefs = get_or_create_preferences(request.user)
         return Response(preferences_page(prefs))
 
+    @extend_schema(request=ChannelsByTypeSerializer)
     def patch(self, request):
         serializer = ChannelsByTypeSerializer(data=request.data, context={"user": request.user})
         if not serializer.is_valid():

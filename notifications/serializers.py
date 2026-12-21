@@ -1,3 +1,4 @@
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.pagination import PageNumberPagination
 
@@ -39,6 +40,7 @@ class NotificationSerializer(serializers.ModelSerializer):
             "read_at",
         ]
 
+    @extend_schema_field(NotificationActorSerializer(allow_null=True))
     def get_actor(self, obj):
         # A moderation result comes from Cinemata; it does not say which moderator acted.
         if obj.actor is None or obj.metadata.get("sender") == "cinemata":

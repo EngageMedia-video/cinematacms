@@ -1,5 +1,4 @@
-/* eslint-disable no-restricted-imports */
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 
 import { SidebarNavigationMenu } from '../navigation/SidebarNavigationMenu';
 import { StorageUsage } from '../storage';

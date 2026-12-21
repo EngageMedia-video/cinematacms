@@ -28,6 +28,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.csrf import ensure_csrf_cookie
+from drf_spectacular.utils import extend_schema
 from rest_framework import permissions, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.parsers import (
@@ -43,6 +44,7 @@ from rest_framework.views import APIView
 from actions.models import USER_MEDIA_ACTIONS, MediaAction, recount_reported_times
 from cms.custom_pagination import FastPaginationWithoutCount, SmallPreviewPagination
 from cms.error_tracking import capture_unexpected_exception
+from cms.openapi import paginated
 from cms.permissions import (
     IsAuthorizedToAdd,
     IsUserOrEditor,
@@ -1652,6 +1654,7 @@ class MediaList(APIView):
     permission_classes = (IsAuthorizedToAdd,)
     parser_classes = (JSONParser, MultiPartParser, FormParser, FileUploadParser)
 
+    @extend_schema(responses=paginated(MediaSerializer))
     def get(self, request, format=None):
         # Show media
         params = self.request.query_params
@@ -1737,6 +1740,7 @@ class MediaList(APIView):
 
         return response_data
 
+    @extend_schema(request=MediaSerializer, responses={201: MediaSerializer})
     def post(self, request, format=None):
         # Add new media
         serializer = MediaSerializer(data=request.data, context={"request": request})
@@ -1821,6 +1825,7 @@ class MediaDetail(APIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
+    @extend_schema(responses=SingleMediaSerializer)
     def get(self, request, friendly_token, format=None):
         # Get media details
         token = request.GET.get("token")
@@ -1896,6 +1901,7 @@ class MediaDetail(APIView):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
+    @extend_schema(request=MediaSerializer, responses={201: MediaSerializer})
     def put(self, request, friendly_token, format=None):
         # Update a media object
         media = self.get_object(friendly_token)
@@ -2265,6 +2271,7 @@ class MediaSearch(APIView):
         country_by_title = {title: code for code, title in lists.video_countries}
         return [country_by_title[value] for value in values if value in country_by_title]
 
+    @extend_schema(responses=paginated(MediaSearchSerializer))
     def get(self, request, format=None):
         params = self.request.query_params
         params.get("show", "")
@@ -2446,6 +2453,7 @@ class MediaSearch(APIView):
 
 
 class EncodeProfileList(APIView):
+    @extend_schema(responses=EncodeProfileSerializer(many=True))
     def get(self, request, format=None):
         profiles = EncodeProfile.objects.all()
         serializer = EncodeProfileSerializer(profiles, many=True, context={"request": request})
@@ -2477,6 +2485,7 @@ class PlaylistList(APIView):
     permission_classes = (permissions.IsAuthenticatedOrReadOnly, IsAuthorizedToAdd)
     parser_classes = (JSONParser, MultiPartParser, FormParser, FileUploadParser)
 
+    @extend_schema(responses=paginated(PlaylistSerializer))
     def get(self, request, format=None):
         # SmallPreviewPagination: default page_size remains 50; ?page_size=
         # up to 10 is honoured for preview callers (e.g. global-search).
@@ -2503,6 +2512,7 @@ class PlaylistList(APIView):
         serializer = PlaylistSerializer(page, many=True, context={"request": request})
         return paginator.get_paginated_response(serializer.data)
 
+    @extend_schema(request=PlaylistSerializer, responses={201: PlaylistSerializer})
     def post(self, request, format=None):
         serializer = PlaylistSerializer(data=request.data, context={"request": request})
         if serializer.is_valid():
@@ -2548,6 +2558,7 @@ class PlaylistDetail(APIView):
             raise ValidationError({"playlist_media_id": ["Not an entry of this media on this playlist."]})
         return entries
 
+    @extend_schema(responses=PlaylistDetailSerializer)
     def get(self, request, friendly_token, format=None):
         # Try cache first
         user_id = request.user.id if request.user.is_authenticated else None
@@ -2591,6 +2602,7 @@ class PlaylistDetail(APIView):
 
         return Response(ret)
 
+    @extend_schema(request=PlaylistDetailSerializer, responses={201: PlaylistDetailSerializer})
     def post(self, request, friendly_token, format=None):
         playlist = self.get_playlist(friendly_token)
         if isinstance(playlist, Response):
@@ -2854,6 +2866,7 @@ class CommentList(APIView):
     permission_classes = (permissions.IsAuthenticated, IsAuthorizedToAdd)
     parser_classes = (JSONParser, MultiPartParser, FormParser, FileUploadParser)
 
+    @extend_schema(responses=paginated(CommentSerializer))
     def get(self, request, format=None):
         pagination_class = api_settings.DEFAULT_PAGINATION_CLASS
         paginator = pagination_class()
@@ -2911,6 +2924,7 @@ class CommentDetail(APIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
+    @extend_schema(responses=paginated(CommentSerializer))
     def get(self, request, friendly_token):
         # list comments for a media
         media = self.get_object(friendly_token)
@@ -2944,6 +2958,7 @@ class CommentDetail(APIView):
                 return Response({"detail": "bad permissions"}, status=status.HTTP_400_BAD_REQUEST)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @extend_schema(request=CommentSerializer, responses={201: CommentSerializer})
     def post(self, request, friendly_token):
         media = self.get_object(friendly_token)
         if isinstance(media, Response):
@@ -2984,6 +2999,7 @@ class PrivateJournalNoteDetail(APIView):
             uid=uid,
         )
 
+    @extend_schema(responses=paginated(PrivateJournalNoteSerializer))
     def get(self, request, friendly_token, uid=None):
         media = self.get_media(request, friendly_token)
         if isinstance(media, Response):
@@ -3000,6 +3016,7 @@ class PrivateJournalNoteDetail(APIView):
         serializer = PrivateJournalNoteSerializer(page, many=True, context={"request": request})
         return paginator.get_paginated_response(serializer.data)
 
+    @extend_schema(request=PrivateJournalNoteSerializer, responses={201: PrivateJournalNoteSerializer})
     def post(self, request, friendly_token, uid=None):
         if uid is not None:
             return Response({"detail": "method not allowed"}, status=status.HTTP_405_METHOD_NOT_ALLOWED)
@@ -3014,6 +3031,7 @@ class PrivateJournalNoteDetail(APIView):
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @extend_schema(request=PrivateJournalNoteSerializer, responses=PrivateJournalNoteSerializer)
     def patch(self, request, friendly_token, uid=None):
         media = self.get_media(request, friendly_token)
         if isinstance(media, Response):
@@ -3053,6 +3071,7 @@ class CommunityImpactList(APIView):
             return Response({"detail": "bad permissions"}, status=status.HTTP_403_FORBIDDEN)
         return media
 
+    @extend_schema(responses=CommunityImpactSerializer(many=True))
     def get(self, request, friendly_token):
         media = self.get_object(friendly_token)
         if isinstance(media, Response):
@@ -3061,6 +3080,7 @@ class CommunityImpactList(APIView):
         serializer = CommunityImpactSerializer(entries, many=True, context={"request": request})
         return Response(serializer.data)
 
+    @extend_schema(request=CommunityImpactSerializer, responses={201: CommunityImpactSerializer})
     def post(self, request, friendly_token):
         media = self.get_object(friendly_token)
         if isinstance(media, Response):
@@ -3106,6 +3126,7 @@ class CommunityImpactDetail(APIView):
         impact = get_object_or_404(CommunityImpact.objects.select_related("user"), uid=impact_uid, media=media)
         return media, impact
 
+    @extend_schema(request=CommunityImpactEditSerializer, responses=CommunityImpactSerializer)
     def patch(self, request, friendly_token, uid):
         found = self.get_object(friendly_token, uid)
         if isinstance(found, Response):
@@ -3185,6 +3206,7 @@ class CommunityImpactThanks(CommunityImpactDetail):
 class UserActions(APIView):
     parser_classes = (JSONParser,)
 
+    @extend_schema(responses=paginated(MediaSerializer))
     def get(self, request, action):
         media = []
         if action in VALID_USER_ACTIONS:
@@ -3212,6 +3234,7 @@ class UserActions(APIView):
 
 
 class CategoryList(APIView):
+    @extend_schema(responses=CategorySerializer(many=True))
     def get(self, request, format=None):
         categories = Category.objects.filter().order_by("title")
         serializer = CategorySerializer(categories, many=True, context={"request": request})
@@ -3220,6 +3243,7 @@ class CategoryList(APIView):
 
 
 class TopicList(APIView):
+    @extend_schema(responses=TopicSerializer(many=True))
     def get(self, request, format=None):
         topics = Topic.objects.filter().order_by("title")
         serializer = TopicSerializer(topics, many=True, context={"request": request})
@@ -3228,6 +3252,7 @@ class TopicList(APIView):
 
 
 class ContentSensitivityList(APIView):
+    @extend_schema(responses=ContentSensitivitySerializer(many=True))
     def get(self, request, format=None):
         sensitivities = ContentSensitivity.objects.all().order_by("title")
         serializer = ContentSensitivitySerializer(sensitivities, many=True, context={"request": request})
@@ -3240,6 +3265,7 @@ class MediaLanguageList(APIView):
     This view retrieves languages that have a non-empty listings_thumbnail and a media_count greater than zero.
     """
 
+    @extend_schema(responses=MediaLanguageSerializer(many=True))
     def get(self, request, format=None):
         languages = MediaLanguage.objects.filter(media_count__gt=0).order_by("title")
         serializer = MediaLanguageSerializer(languages, many=True, context={"request": request})
@@ -3284,6 +3310,7 @@ class MediaCountryList(APIView):
 
 
 class TagList(APIView):
+    @extend_schema(responses=paginated(TagSerializer))
     def get(self, request, format=None):
         tags = (
             Tag.objects.exclude(listings_thumbnail=None)
@@ -3309,6 +3336,7 @@ class SubtitleLanguageList(APIView):
 
 
 class TopMessageList(APIView):
+    @extend_schema(responses=TopMessageSerializer)
     def get(self, request, format=None):
         top_message = TopMessage.objects.filter(active=True).order_by("-add_date").first()
         serializer = TopMessageSerializer(top_message, context={"request": request})
@@ -3316,6 +3344,7 @@ class TopMessageList(APIView):
 
 
 class HomepagePopupList(APIView):
+    @extend_schema(responses=HomepagePopupSerializer)
     def get(self, request, format=None):
         # return results only on the index page
         # referer = request.META.get('HTTP_REFERER', '')
@@ -3327,6 +3356,7 @@ class HomepagePopupList(APIView):
 
 
 class IndexPageFeaturedList(APIView):
+    @extend_schema(responses=IndexPageFeaturedSerializer(many=True))
     def get(self, request, format=None):
         return Response(_get_index_featured_payload(request))
 

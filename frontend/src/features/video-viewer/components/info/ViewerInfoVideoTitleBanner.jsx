@@ -1,5 +1,3 @@
-import React from 'react';
-
 import PageStore from '../../../../static/js/pages/_PageStore';
 
 import MediaPageStore from '../../../../static/js/pages/MediaPage/store.js';

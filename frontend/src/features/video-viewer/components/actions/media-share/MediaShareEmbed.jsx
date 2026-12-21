@@ -1,4 +1,4 @@
-import React, { useContext, useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 
 import LinksContext from '../../../../../static/js/contexts/LinksContext';

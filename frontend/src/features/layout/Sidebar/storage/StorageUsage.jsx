@@ -1,5 +1,3 @@
-import React from 'react';
-
 import PageStore from '../../../../static/js/pages/_PageStore.js';
 import { formatBytes } from '../../../shared/utils/formatBytes.js';
 

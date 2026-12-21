@@ -62,9 +62,17 @@ jobs:
         working-directory: frontend
         run: pnpm run lint:legacy
 
+      - name: Lint Django static scripts
+        working-directory: frontend
+        run: pnpm run lint:static
+
       - name: Test frontend with coverage
         working-directory: frontend
         run: pnpm run test:coverage
+
+      - name: Test workspace packages
+        working-directory: frontend
+        run: pnpm run test:packages
 
       - name: Publish frontend coverage
         working-directory: frontend
@@ -202,6 +210,41 @@ jobs:
           SECRET_KEY: ci-not-a-real-secret-key-do-not-use-in-prod
           MEDIA_ACTION_IP_HMAC_KEY: ci-action-ip-hmac-key-not-for-production
         run: uv run python manage.py makemigrations --check
+
+  backend-typecheck:
+    name: Backend — Type Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.14
+
+      - name: Install Python dependencies
+        run: uv sync --frozen
+
+      # Fails on any error that .basedpyright/baseline.json does not hold. In CI
+      # basedpyright also fails, without writing, when the baseline still holds
+      # errors the branch fixed: run it locally and commit the smaller baseline.
+      - name: Run basedpyright
+        run: uv run --frozen basedpyright
+
+      - name: Check that the baseline did not grow
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: uv run --frozen python scripts/check_basedpyright_baseline.py "origin/$BASE_REF"
 
   pre-commit-per-python:
     name: Pre-commit (Python ${{ matrix.python }})

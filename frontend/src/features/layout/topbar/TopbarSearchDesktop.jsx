@@ -1,5 +1,3 @@
-import React from 'react';
-
 import { GlobalSearchDropdown } from '../../global-search';
 
 export function TopbarSearchDesktop() {

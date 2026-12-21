@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 
 // Global styles.scss is loaded as a render-blocking <link> in root.html so the
 // page is styled before JS executes (avoids a flash of unstyled content on slow

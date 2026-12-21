@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 
 import ApiUrlContext from '../../../static/js/contexts/ApiUrlContext';
 import TopMessage from '../../../static/js/components/-NEW-/TopMessage';

@@ -7,6 +7,10 @@ asgiref==3.14.0
     #   django
     #   django-allauth
     #   django-cors-headers
+attrs==26.1.0
+    # via
+    #   jsonschema
+    #   referencing
 billiard==4.3.2
     # via celery
 celery==5.7.0
@@ -55,6 +59,7 @@ django==6.1.4
     #   django-vite
     #   django-waffle
     #   djangorestframework
+    #   drf-spectacular
 django-allauth==65.23.1
     # via cinemata
 django-appconf==1.2.0
@@ -90,6 +95,10 @@ django-vite==3.2.0
 django-waffle==6.0.0
     # via cinemata
 djangorestframework==3.18.3
+    # via
+    #   cinemata
+    #   drf-spectacular
+drf-spectacular==0.30.0
     # via cinemata
 fido2==2.3.0
     # via cinemata
@@ -101,6 +110,12 @@ gunicorn==27.0.1
     # via cinemata
 idna==3.22
     # via requests
+inflection==0.6.1
+    # via drf-spectacular
+jsonschema==4.26.0
+    # via drf-spectacular
+jsonschema-specifications==2025.9.1
+    # via jsonschema
 kombu==5.7.0
     # via celery
 m3u8==6.0.0
@@ -207,10 +222,16 @@ python-fsutil==0.19.0
     # via django-maintenance-mode
 python-json-logger==4.2.0
     # via cinemata
+pyyaml==6.0.5
+    # via drf-spectacular
 qrcode==8.3
     # via cinemata
 redis==8.2.1
     # via django-redis
+referencing==0.37.0
+    # via
+    #   jsonschema
+    #   jsonschema-specifications
 requests==2.34.2
     # via
     #   cinemata
@@ -218,6 +239,10 @@ requests==2.34.2
     #   opentelemetry-exporter-otlp-proto-http
 resvg-py==0.5.0
     # via cinemata
+rpds-py==2026.9.1
+    # via
+    #   jsonschema
+    #   referencing
 sentry-sdk==3.1.0
     # via cinemata
 six==1.17.0
@@ -240,6 +265,8 @@ tzdata==2026.6 ; sys_platform == 'win32'
     #   tzlocal
 tzlocal==5.4.5
     # via celery
+uritemplate==4.2.0
+    # via drf-spectacular
 urllib3==2.8.1
     # via
     #   cinemata

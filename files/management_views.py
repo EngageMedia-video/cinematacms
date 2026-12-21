@@ -2,12 +2,14 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
+from cms.openapi import paginated
 from users.models import User
 from users.serializers import UserSerializer
 
@@ -41,6 +43,7 @@ class MediaList(APIView):
     permission_classes = (IsMediacmsEditor,)
     parser_classes = (JSONParser,)
 
+    @extend_schema(responses=paginated(MediaSerializer))
     def get(self, request, format=None):
         params = self.request.query_params
         ordering = params.get("ordering", "").strip()
@@ -129,6 +132,7 @@ class MyUploadsList(APIView):
     permission_classes = (IsManageUploadsUser,)
     parser_classes = (JSONParser,)
 
+    @extend_schema(responses=paginated(ManageUploadSerializer))
     def get(self, request, format=None):
         params = self.request.query_params
         ordering = params.get("ordering", "").strip()
@@ -278,6 +282,7 @@ class CommentList(APIView):
     permission_classes = (IsMediacmsEditor,)
     parser_classes = (JSONParser,)
 
+    @extend_schema(responses=paginated(CommentSerializer))
     def get(self, request, format=None):
         params = self.request.query_params
         ordering = params.get("ordering", "").strip()
@@ -312,6 +317,7 @@ class UserList(APIView):
     permission_classes = (IsMediacmsEditor,)
     parser_classes = (JSONParser,)
 
+    @extend_schema(responses=paginated(UserSerializer))
     def get(self, request, format=None):
         params = self.request.query_params
         ordering = params.get("ordering", "").strip()
@@ -354,6 +360,7 @@ class CommunityImpactList(APIView):
     permission_classes = (IsFilmImpactManager,)
     parser_classes = (JSONParser,)
 
+    @extend_schema(responses=paginated(ManageCommunityImpactSerializer))
     def get(self, request, format=None):
         params = self.request.query_params
         category = params.get("category", "").strip()
@@ -440,11 +447,13 @@ class CommunityImpactDetail(APIView):
     def get_object(self, uid):
         return get_object_or_404(CommunityImpact.objects.select_related("media", "user", "edited_by"), uid=uid)
 
+    @extend_schema(responses=ManageCommunityImpactSerializer)
     def get(self, request, uid, format=None):
         impact = self.get_object(uid)
         serializer = ManageCommunityImpactSerializer(impact, context={"request": request})
         return Response(serializer.data)
 
+    @extend_schema(request=ManageCommunityImpactSerializer, responses=ManageCommunityImpactSerializer)
     def patch(self, request, uid, format=None):
         impact = self.get_object(uid)
         previous_status = impact.status
