@@ -30,7 +30,7 @@ class UploadMediaCsrfCookieTests(TestCase):
         # Mirror a real authenticated user: the view now reads role flags for the
         # bulk-upload config (is_trusted_user / max_bulk_files), which call
         # is_anonymous and the role attributes.
-        request.user = SimpleNamespace(
+        request.user = SimpleNamespace(  # pyright: ignore[reportAttributeAccessIssue]
             is_authenticated=True,
             is_anonymous=False,
             is_superuser=False,
@@ -43,7 +43,7 @@ class UploadMediaCsrfCookieTests(TestCase):
             patch("files.views.waffle.switch_is_active", return_value=True),
             patch("files.views.can_upload_media", return_value=True),
             patch("files.views.get_allowed_video_extensions", return_value=["mp4"]),
-            patch("files.views.render", return_value=HttpResponse("ok")),
+            patch("files.views.render", return_value=HttpResponse("ok")),  # pyright: ignore[reportArgumentType]
         ):
             response = upload_media(request)
 
@@ -120,11 +120,11 @@ class UploaderTestSuite(TestCase):
 
         # Test anonymous user (should not be allowed)
         request = HttpRequest()
-        request.user = AnonymousUser()
+        request.user = AnonymousUser()  # pyright: ignore[reportAttributeAccessIssue]
         self.assertFalse(user_allowed_to_upload(request))
 
         # Test regular user (depends on CAN_ADD_MEDIA setting)
-        request.user = self.user
+        request.user = self.user  # pyright: ignore[reportAttributeAccessIssue]
         user_can_upload = user_allowed_to_upload(request)
         # This will depend on your CAN_ADD_MEDIA setting
         if settings.CAN_ADD_MEDIA == "all":
@@ -133,11 +133,11 @@ class UploaderTestSuite(TestCase):
             self.assertFalse(user_can_upload)
 
         # Test advanced user
-        request.user = self.advanced_user
+        request.user = self.advanced_user  # pyright: ignore[reportAttributeAccessIssue]
         self.assertTrue(user_allowed_to_upload(request))
 
         # Test superuser
-        request.user = self.superuser
+        request.user = self.superuser  # pyright: ignore[reportAttributeAccessIssue]
         self.assertTrue(user_allowed_to_upload(request))
 
     def test_upload_page_access(self):
@@ -146,13 +146,13 @@ class UploaderTestSuite(TestCase):
 
         # Anonymous users are redirected to the redesigned allauth sign-in page.
         response = self.client.get(upload_url)
-        self.assertEqual(response.status_code, 302)
-        self.assertIn(reverse("account_login"), response["Location"])
+        self.assertEqual(response.status_code, 302)  # pyright: ignore[reportAttributeAccessIssue]
+        self.assertIn(reverse("account_login"), response["Location"])  # pyright: ignore[reportIndexIssue]
 
         # Test authenticated user access
         self.client.login(username=self.username, password=self.password)
         response = self.client.get(upload_url)
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 200)  # pyright: ignore[reportAttributeAccessIssue]
 
     def test_filename_cleaning_removes_delimiters_and_directories(self):
         cases = [
@@ -228,7 +228,7 @@ class UploadLifecycleLogTests(TestCase):
         return self._call(TusCollectionView, request)
 
     def _send(self, offset, size):
-        session = UploadSession.objects.get()
+        session = UploadSession.objects.get()  # pyright: ignore[reportAttributeAccessIssue]
         request = RequestFactory().patch(
             f"/fu/tus/{session.uuid}/",
             b"x" * size,
@@ -247,7 +247,7 @@ class UploadLifecycleLogTests(TestCase):
 
         self.assertEqual(response.status_code, 201)
         (record,) = self._events("cinematacms.upload.started")
-        self.assertEqual(record.upload_ref, str(UploadSession.objects.get().uuid))
+        self.assertEqual(record.upload_ref, str(UploadSession.objects.get().uuid))  # pyright: ignore[reportAttributeAccessIssue]
         self.assertNotEqual(record.upload_ref, FILE_UUID)
         self.assertEqual(record.actor_ref, self.actor_ref)
         self.assertTrue(hasattr(record, "trace_id"))
@@ -279,7 +279,7 @@ class UploadLifecycleLogTests(TestCase):
         self._create(upload_id="not-an-id\r\nforged=1")
 
         (record,) = self._events("cinematacms.upload.started")
-        self.assertEqual(record.upload_ref, str(UploadSession.objects.get().uuid))
+        self.assertEqual(record.upload_ref, str(UploadSession.objects.get().uuid))  # pyright: ignore[reportAttributeAccessIssue]
 
 
 @override_settings(CORS_ALLOWED_ORIGINS=["https://cinemata.org"])
@@ -292,5 +292,5 @@ class UploadIdCorsTests(SimpleTestCase):
             HTTP_ACCESS_CONTROL_REQUEST_HEADERS="x-csrftoken,x-upload-id",
         )
 
-        allowed = response.headers.get("Access-Control-Allow-Headers", "").split(", ")
+        allowed = response.headers.get("Access-Control-Allow-Headers", "").split(", ")  # pyright: ignore[reportAttributeAccessIssue]
         self.assertIn("x-upload-id", allowed)
