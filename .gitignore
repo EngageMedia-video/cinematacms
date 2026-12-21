@@ -59,3 +59,6 @@ docs/plans/
 docs/brainstorm/
 .env
 cms/local_settings.py
+
+# Output of scripts/verify_flow.py
+artifacts/

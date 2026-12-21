@@ -364,6 +364,101 @@ jobs:
           RESULT: ${{ needs.backend-tests-per-python.result }}
         run: test "$RESULT" = success
 
+  # Signs in and drives the viewer and search pages in Chromium against a seeded
+  # database. scripts/verify_flow.py fails on a page error, console error, failed
+  # same-origin response or request that leaves the runner.
+  browser-smoke:
+    name: Browser Smoke (verify_flow)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: mediacms
+          POSTGRES_PASSWORD: mediacms
+          POSTGRES_DB: mediacms
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      # Django serves the Vite build, and the build artifact uploads only from main.
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build:packages
+          pnpm run build
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.14
+
+      # seed_dev_sandbox generates its sample video with FFmpeg.
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg imagemagick libfribidi0 libmagic1
+
+      - name: Install Python dependencies and Chromium
+        run: |
+          uv sync --extra e2e
+          uv run --extra e2e playwright install --with-deps chromium
+
+      - name: Verify the video viewer
+        run: uv run --extra e2e python scripts/verify_flow.py video-viewer
+
+      - name: Verify search
+        if: ${{ !cancelled() }}
+        run: uv run --extra e2e python scripts/verify_flow.py search
+
+      - name: Upload traces and screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-flow-${{ github.sha }}
+          path: |
+            artifacts/verify/
+            !artifacts/verify/media/**
+          if-no-files-found: warn
+          retention-days: 14
+
   deploy-dev:
     name: Deploy to Dev VPS
     needs:
