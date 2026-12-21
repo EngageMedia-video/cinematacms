@@ -301,7 +301,7 @@ logging.getLogger('files.secure_media_views').setLevel(logging.DEBUG)
 2. **Stale permissions**
    - Use management command to clear cache
    - Check if automatic invalidation is working
-   - Verify signal handlers are connected
+   - Verify `Media.save()` sees the state or password change (a `QuerySet.update()` skips it)
 
 3. **Performance not improved**
    - Monitor cache hit/miss ratios

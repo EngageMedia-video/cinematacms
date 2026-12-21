@@ -161,8 +161,8 @@ def _change(media, field, value, actor, *, reason=""):
         transaction.on_commit(lambda: _invalidate_caches(friendly_token), using=media._state.db)
         listed = _is_listed({**stored, field: value})
         if field != "state" and listed != _is_listed(stored):
-            # Playlists show and tile only Listed media. The post_save handler
-            # in files/models.py invalidates them for a state change.
+            # Playlists show and tile only Listed media. Media.save() invalidates
+            # them for a state change.
             changed = {media.pk}
             transaction.on_commit(lambda: invalidate_playlists_containing(changed, changed), using=media._state.db)
         edit = _current_edit.get()

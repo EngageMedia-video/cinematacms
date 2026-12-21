@@ -307,7 +307,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         def finalise(chunk_pk):
             try:
                 chunk = Encoding.objects.get(pk=chunk_pk)
-                encoding_file_save(sender=Encoding, instance=chunk, created=False)
+                encoding_file_save(chunk)
             except Exception as exc:  # surfaced in the main thread
                 errors.append(exc)
             finally:
@@ -400,7 +400,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
 
         stack, _ = self._merging(run_command=concat_skips_an_unreadable_chunk)
         with stack, self.assertRaises(models.ChunkMergeError):
-            encoding_file_save(sender=Encoding, instance=last_chunk, created=False)
+            encoding_file_save(last_chunk)
 
         # the exception left encoding.save() in encode_media, so Celery runs on_failure
         task = EncodingTask()
@@ -546,11 +546,11 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         stale_chunk = Encoding.objects.filter(chunk=True).first()
         stack, run_command = self._merging()
         with stack:
-            encoding_file_save(sender=Encoding, instance=stale_chunk, created=False)
+            encoding_file_save(stale_chunk)
         merged = self._assert_one_merged_rendition()
 
         def success_callback():
-            encoding_file_save(sender=Encoding, instance=stale_chunk, created=False)
+            encoding_file_save(stale_chunk)
 
         def task_failure_after_publication():
             task = EncodingTask()
@@ -593,7 +593,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
 
         stack, run_command = self._merging()
         with stack:
-            encoding_file_save(sender=Encoding, instance=leftover, created=False)
+            encoding_file_save(leftover)
 
         self.assertEqual(concat_calls(run_command), [])
         self.assertEqual(self._assert_one_merged_rendition().pk, published.pk)
@@ -624,7 +624,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
             self.assertLogs("files.models", level="ERROR") as logs,
             self.assertRaises(ConnectionError),
         ):
-            encoding_file_save(sender=Encoding, instance=last_chunk, created=False)
+            encoding_file_save(last_chunk)
 
         merge_chunks.assert_not_called()
         (record,) = logs.records

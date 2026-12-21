@@ -96,31 +96,27 @@ featured_date = models.DateTimeField(
 **Properties:**
 - **Nullable:** Videos without a `featured_date` are treated as oldest in ordering
 - **Indexed:** Optimized for queries ordering by `featured_date`
-- **Auto-set:** Automatically populated by signals when featured or scheduled
+- **Auto-set:** Set by `Media.save()` and `FeaturedVideo.save()` when featured or scheduled
 
-### Signal Handlers
+### Save Hooks
 
-#### 1. `track_featured_change` (Pre-save)
+#### 1. `Media.save()` turns featured on
 
-**Location:** `files/models.py` (line 2245)
+**Location:** `Media._featured_turns_on()` and `_record_featured_from_frontend()` in `files/models.py`
 
-Detects when the `featured` field changes on a Media instance and stores the previous value.
+When a save writes `featured = True` over a stored `False` (frontend or admin):
 
-#### 2. `record_featured_from_frontend` (Post-save)
-
-**Location:** `files/models.py` (line 2259)
-
-When `featured` is set to `True` via frontend/admin:
-
-- Creates a FeaturedVideo entry with `start_date = now()`
+- Creates a FeaturedVideo entry with `start_date = now()`, unless an active schedule already covers now
 - Sets `Media.featured_date = now()` immediately (in-memory and DB)
 - Ensures the featured date displays in Django Admin without page refresh
 
-#### 3. `sync_media_featured_fields` (Post-save on FeaturedVideo)
+A save that leaves `featured` out of `update_fields` never changes it.
 
-**Location:** `files/models.py` (line 2282)
+#### 2. `FeaturedVideo.save()`
 
-When a FeaturedVideo becomes active:
+**Location:** `files/models.py`
+
+When an active FeaturedVideo is saved:
 
 - Sets `Media.featured = True`
 - Sets `Media.featured_date = FeaturedVideo.start_date`
@@ -283,7 +279,7 @@ Located in the Media list view in Django Admin, allowing admins to see when each
 **Cause:** The `featured_date` is set in the database but the in-memory admin form instance wasn't refreshed.
 
 **Solution (Fixed in PR #391):**
-The signal now updates both the in-memory instance and the database, so the Featured Date displays immediately without needing a page refresh.
+Media.save() now updates both the in-memory instance and the database, so the Featured Date displays immediately without needing a page refresh.
 
 ---
 
@@ -361,7 +357,7 @@ python manage.py migrate files
 
 - **Always use `.order_by(F('featured_date').desc(nulls_last=True))`** when querying featured videos
 - **Apply the scheduling filter** to ensure future-scheduled videos don't appear prematurely
-- **Don't manually modify featured_date**—let signals handle synchronization
+- **Don't manually modify featured_date**—let `Media.save()` and `FeaturedVideo.save()` handle synchronization
 - **Cache featured queries** but invalidate on Media/FeaturedVideo changes
 - **Test scheduling edge cases:** midnight rollovers, timezone changes, overlapping schedules
 

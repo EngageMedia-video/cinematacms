@@ -893,7 +893,7 @@ class StaleInstanceFileFieldSaveTest(TestCase):
     def test_scoped_save_indexes_search_from_the_stored_row(self):
         """A scoped save must not index the stale instance's text.
 
-        The media_save receiver rebuilds the search vector with its own UPDATE,
+        Media.save() rebuilds the search vector with its own UPDATE,
         outside update_fields. Built from a stale instance, it made the row
         findable by a title it no longer had while the title column itself was
         correct.
@@ -965,9 +965,9 @@ class StaleInstanceFileFieldSaveTest(TestCase):
                 self.assertEqual(invalidate_playlist.called, expected)
 
     def test_featured_follows_the_featured_a_save_persists(self):
-        """The featured receivers act only when a save writes featured.
+        """The featured hooks act only when a save writes featured.
 
-        track_featured_change compares the stored row with the instance. A
+        Media.save() compares the stored featured with the instance's. A
         stale instance still holding featured=True made a scoped file write look
         like "just featured", so it re-featured a media an admin had unfeatured
         in the meantime.

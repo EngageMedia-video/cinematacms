@@ -45,7 +45,7 @@ class StorageUsageTests(TestCase):
         instance.__class__.objects.filter(pk=instance.pk).update(**{field_name: stored_name})
         setattr(instance, field_name, stored_name)
         if isinstance(instance, Media) and field_name == "uploaded_poster":
-            instance._Media__original_uploaded_poster = instance.uploaded_poster
+            instance.mark_as_stored("uploaded_poster")
         return stored_name
 
     def _profile(self):

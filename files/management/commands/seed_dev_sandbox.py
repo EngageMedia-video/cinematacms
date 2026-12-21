@@ -18,8 +18,8 @@ import json
 import os
 import shutil
 import subprocess
-from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
@@ -27,11 +27,10 @@ from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from django.db.models.signals import post_save
 from django.utils import timezone
 
 from files.media_operations import change_listing
-from files.models import Category, EncodeProfile, License, Media, Playlist, PlaylistMedia, Topic, media_save
+from files.models import Category, EncodeProfile, License, Media, Playlist, PlaylistMedia, Topic
 
 User = get_user_model()
 
@@ -180,7 +179,6 @@ def fixture_problem(path):
     return None
 
 
-@contextmanager
 def media_init_skipped():
     """Insert Media without media_init.
 
@@ -188,11 +186,7 @@ def media_init_skipped():
     shared sandbox video that means Celery work in development and, when
     ffprobe fails, deleting the file every seeded row points at.
     """
-    post_save.disconnect(media_save, sender=Media)
-    try:
-        yield
-    finally:
-        post_save.connect(media_save, sender=Media)
+    return patch.object(Media, "media_init", return_value=None)
 
 
 def _accounts_help():

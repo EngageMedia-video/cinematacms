@@ -10,6 +10,7 @@ import uuid
 from contextvars import ContextVar
 from datetime import timedelta
 from functools import partial
+from types import MappingProxyType
 from urllib.parse import quote
 
 import m3u8
@@ -26,9 +27,7 @@ from django.db.models.functions import Coalesce, ExtractYear
 from django.db.models.signals import (
     m2m_changed,
     post_delete,
-    post_save,
     pre_delete,
-    pre_save,
 )
 from django.dispatch import receiver
 from django.template.defaultfilters import slugify
@@ -631,14 +630,13 @@ class Media(models.Model):
     year_produced = models.IntegerField(help_text="Year media was produced", blank=True, null=True)
     allow_whisper_transcribe = models.BooleanField("Transcribe auto-detected language", default=False)
     allow_whisper_transcribe_and_translate = models.BooleanField("Translate to English", default=False)
-    __original_thumbnail_time = None
-    __original_uploaded_poster = None
-    __original_state = None
-    __original_password = None
-    __original_is_encrypted = None
     # The columns save() compares against their value at load time.
     _ORIGINAL_FIELDS = frozenset({"thumbnail_time", "uploaded_poster", "state", "password", "is_encrypted"})
-    __skipped_originals = frozenset()
+    # The stored value of each recorded _ORIGINAL_FIELDS column. Replaced, never
+    # changed in place, so a copy of an instance keeps its own record. Class-level
+    # defaults cover an instance unpickled without running __init__.
+    _originals = MappingProxyType({})
+    _skipped_originals = frozenset()
 
     objects = MediaQuerySet.as_manager()
 
@@ -694,12 +692,18 @@ class Media(models.Model):
         # recursed until RecursionError (#1105). This is get_deferred_fields()'s
         # test limited to these columns, because every Media instance runs it.
         deferred = self._ORIGINAL_FIELDS.difference(self.__dict__)
-        self.__skipped_originals = deferred
+        self._skipped_originals = deferred
         self._record_originals(self, self._ORIGINAL_FIELDS - deferred)
 
     def _record_originals(self, source, field_names):
-        for field_name in field_names:
-            setattr(self, f"_Media__original_{field_name}", getattr(source, field_name))
+        self._originals = {**self._originals, **{name: getattr(source, name) for name in field_names}}
+
+    def mark_as_stored(self, *field_names):
+        """Treat the current values of these columns as stored, so save() does not read them as edits."""
+        self._record_originals(self, field_names)
+
+    def _original(self, field_name):
+        return self._originals.get(field_name)
 
     def expected_visibility_state(self, now=None):
         """Return the state this media should have for its visibility window."""
@@ -772,12 +776,12 @@ class Media(models.Model):
         # them; without it a publish would not notify and an unchanged state
         # would read as changed. They stay skipped until the lookup succeeds, so
         # a save retried after a failed lookup reads them again.
-        if self.__skipped_originals:
-            skipped = self.__skipped_originals
+        if self._skipped_originals:
+            skipped = self._skipped_originals
             stored = type(self)._base_manager.using(self._state.db).filter(pk=self.pk).only(*skipped).first()
             if stored is not None:
                 self._record_originals(stored, skipped)
-            self.__skipped_originals = frozenset()
+            self._skipped_originals = frozenset()
 
         # A FieldFile.save(save=True) reaches here with no update_fields. Scope it
         # to the field that triggered it instead of replaying the whole instance.
@@ -819,9 +823,8 @@ class Media(models.Model):
                     break
         # TODO: regarding state. Allow a few transitions only
         # taking under consideration settings.PORTAL_WORKFLOW
-        # media_file path is not set correctly until mode is saved
-        # post_save signal will take care of calling a few functions
-        # once model is saved
+        # media_file has its final path only once the row is written, so
+        # _write_row() runs what depends on it after the write.
         # A hook may only act on a column this save actually persists. Under a
         # scoped save (a ScopedFieldFile write, or any caller-supplied
         # update_fields) an unrelated in-memory edit is never written, so firing
@@ -852,15 +855,14 @@ class Media(models.Model):
                 self.analytics_revision = uuid.uuid4()
                 if update_fields is not None:
                     update_fields = frozenset(update_fields) | {"analytics_revision", "analytics_revisions"}
-                # let the file get saved through post_save signal, and then
-                # run media_init on it
+                # media_init runs once this save has written the new file.
                 from . import tasks
 
                 tasks.media_init.apply_async(args=[self.friendly_token], countdown=5)
-            thumbnail_time_changed = (
-                persists("thumbnail_time") and self.thumbnail_time != self.__original_thumbnail_time
+            thumbnail_time_changed = persists("thumbnail_time") and self.thumbnail_time != self._original(
+                "thumbnail_time"
             )
-            uploaded_poster_changed = self.uploaded_poster != self.__original_uploaded_poster
+            uploaded_poster_changed = self.uploaded_poster != self._original("uploaded_poster")
             if thumbnail_time_changed and self.thumbnail_time is not None and not uploaded_poster_changed:
                 # A chosen video frame takes over from an uploaded poster. The columns are
                 # cleared here and the files removed after the save, as for the thumbnail.
@@ -871,8 +873,7 @@ class Media(models.Model):
                 }
                 for field_name in replaced_uploaded_files:
                     setattr(self, field_name, None)
-                self.__original_uploaded_poster = self.uploaded_poster
-                self.__original_thumbnail_time = self.thumbnail_time
+                self.mark_as_stored("uploaded_poster", "thumbnail_time")
                 # save=False: this runs inside save(), so the super().save() below
                 # already persists thumbnail/poster. Letting the FileField write the
                 # row here would be a nested full-row save from the same instance.
@@ -897,7 +898,7 @@ class Media(models.Model):
                         "uploaded_poster",
                     }
             elif thumbnail_time_changed:
-                self.__original_thumbnail_time = self.thumbnail_time
+                self.mark_as_stored("thumbnail_time")
         else:
             # A caller may insert a new row in a stricter state, as uploads do, so it
             # is never stored in the role default first. Others get the default.
@@ -935,8 +936,10 @@ class Media(models.Model):
             if self.FILE_FIELDS & set(update_fields):
                 update_fields = frozenset(update_fields) | {"edit_date"}
             written_fields = update_fields
+            inserts_row = False
         elif self._updates_stored_row(force_insert):
             written_fields = self._columns_for_full_save()
+            inserts_row = False
         else:
             # A new row has no Reports and has never been Published, even when
             # copied from a loaded media.
@@ -944,6 +947,7 @@ class Media(models.Model):
             self.published_at = None
             self.published_by = None
             written_fields = None
+            inserts_row = True
         django_save_options = {
             "force_insert": force_insert,
             "force_update": force_update,
@@ -978,27 +982,27 @@ class Media(models.Model):
                 stays_encrypted = self.is_encrypted if persists_encryption_state else (stored or {}).get("is_encrypted")
                 if stored and stays_encrypted and stored["encryption_key"]:
                     self.encryption_key = stored["encryption_key"]
-                super(Media, self).save(**django_save_options)
+                self._write_row(inserts_row, **django_save_options)
         else:
-            super(Media, self).save(**django_save_options)
+            self._write_row(inserts_row, **django_save_options)
         self._remove_replaced_files(replaced_thumbnail_files)
         # Invalidate permission cache if state or password changed
-        state_changed = persists("state") and self.state != self.__original_state
-        password_changed = persists("password") and self.password != self.__original_password
+        state_changed = persists("state") and self.state != self._original("state")
+        password_changed = persists("password") and self.password != self._original("password")
         if self.pk and (state_changed or password_changed):
             self._invalidate_permission_cache()
             if state_changed:
-                self.__original_state = self.state
+                self.mark_as_stored("state")
             if password_changed:
-                self.__original_password = self.password
+                self.mark_as_stored("password")
         # Re-generate HLS if encryption was toggled (guard against None on first save)
         if (
             self.pk
             and persists("is_encrypted")
-            and self.__original_is_encrypted is not None
-            and self.is_encrypted != self.__original_is_encrypted
+            and self._original("is_encrypted") is not None
+            and self.is_encrypted != self._original("is_encrypted")
         ):
-            self.__original_is_encrypted = self.is_encrypted
+            self.mark_as_stored("is_encrypted")
             if self.encodings.filter(
                 profile__extension="mp4", status="success", chunk=False, profile__codec="h264"
             ).exists():
@@ -1009,11 +1013,11 @@ class Media(models.Model):
         if (
             persists("uploaded_poster")
             and self.uploaded_poster
-            and self.uploaded_poster != self.__original_uploaded_poster
+            and self.uploaded_poster != self._original("uploaded_poster")
         ):
-            replaced_poster = self.__original_uploaded_poster
+            replaced_poster = self._original("uploaded_poster")
             with open(self.uploaded_poster.path, "rb") as f:
-                self.__original_uploaded_poster = self.uploaded_poster
+                self.mark_as_stored("uploaded_poster")
                 myfile = File(f)
                 thumbnail_name = helpers.get_file_name(self.uploaded_poster.path)
                 # save=False, then a scoped save of just this column (#841). The
@@ -1023,13 +1027,44 @@ class Media(models.Model):
                 # edit_date for the same reason as the scoped saves above; this
                 # write bypasses Media.save(), so it names the column itself.
                 replaced_uploaded_thumbnail = self.uploaded_thumbnail.replace(thumbnail_name, myfile)
-                super(Media, self).save(update_fields=["uploaded_thumbnail", "edit_date"])
+                self._write_row(False, update_fields=frozenset({"uploaded_thumbnail", "edit_date"}))
             self._remove_replaced_files(
                 {
                     "uploaded_thumbnail": replaced_uploaded_thumbnail,
                     "uploaded_poster": replaced_poster.name if replaced_poster else None,
                 }
             )
+
+    def _write_row(self, inserts_row, **save_options):
+        """Write the row with Model.save(), then update what is derived from it.
+
+        save() writes the row twice when it processes an uploaded poster, and each
+        write runs these with the columns it wrote. They are not post_save
+        receivers, because Media rows are only written through save():
+        QuerySet.update() and bulk_update() never sent post_save either.
+        """
+        update_fields = save_options.get("update_fields")
+        if update_fields is not None and not update_fields:
+            # Model.save() writes nothing for an empty update_fields.
+            return
+        turns_featured_on = self._featured_turns_on(update_fields)
+        super().save(**save_options)
+        _refresh_after_media_write(self, inserts_row, update_fields)
+        _schedule_storage_usage_after_media_write(self, update_fields)
+        _invalidate_playlists_after_media_write(self, inserts_row, update_fields)
+        if turns_featured_on:
+            _record_featured_from_frontend(self)
+
+    def _featured_turns_on(self, update_fields):
+        """Whether this write sets featured on a stored row that has it off.
+
+        A write that leaves featured out cannot change it, so a stale instance
+        still holding featured=True does not re-feature a media unfeatured since
+        it was loaded (#841).
+        """
+        if not self.featured or not self.pk or (update_fields is not None and "featured" not in update_fields):
+            return False
+        return Media.objects.filter(pk=self.pk).values_list("featured", flat=True).first() is False
 
     def ensure_encryption_key(self):
         """Generate an AES-128 key if one doesn't exist. Returns hex string.
@@ -2195,6 +2230,12 @@ class Encoding(models.Model):
                 md5sum = stdout.strip().split()[0]
                 self.md5sum = md5sum
         super(Encoding, self).save(**kwargs)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and not update_fields:
+            # Model.save() writes nothing for an empty update_fields.
+            return
+        encoding_file_save(self)
+        _schedule_storage_usage_after_write(self, update_fields, {"media_file", "chunk_file_path", "status"})
 
     def __str__(self):
         return f"{self.profile.name}-{self.media.title}"
@@ -2219,6 +2260,10 @@ class Subtitle(models.Model):
 
     def __str__(self):
         return f"{self.media.title}-{self.language.title}"
+
+    def save(self, **kwargs):
+        super().save(**kwargs)
+        _schedule_storage_usage_after_write(self, kwargs.get("update_fields"), {"subtitle_file"})
 
     def get_absolute_url(self):
         return f"{reverse('edit_subtitle')}?id={self.id}"
@@ -2390,6 +2435,7 @@ class Playlist(models.Model):
                     self.friendly_token = friendly_token
                     break
         super(Playlist, self).save(**kwargs)
+        _invalidate_saved_playlist(self)
 
     @property
     def thumbnail_url(self):
@@ -2496,6 +2542,10 @@ class PlaylistMedia(models.Model):
             models.Index(fields=["playlist", "ordering"], name="idx_playlistmedia_pl_order"),
         ]
 
+    def save(self, **kwargs):
+        super().save(**kwargs)
+        _invalidate_playlist_entry(self)
+
 
 class Comment(MPTTModel):
     uid = models.UUIDField(unique=True, default=uuid.uuid4)
@@ -2523,7 +2573,11 @@ class Comment(MPTTModel):
             setattr(self, item, strip_tags(getattr(self, item, None)))
         if self.text:
             self.text = self.text[: settings.MAX_CHARS_FOR_COMMENT]
+        adding = self._state.adding
         super(Comment, self).save(**kwargs)
+        # Model.save() clears adding once it inserts the row.
+        if adding and not self._state.adding:
+            _count_new_comment(self)
         if settings.UNLISTED_WORKFLOW_MAKE_PUBLIC_UPON_COMMENTARY_ADD:
             if self.media.state == "unlisted":
                 from .media_operations import change_visibility
@@ -2809,13 +2863,21 @@ class TinyMCEMedia(models.Model):
         return self.file.url
 
 
-@receiver(post_save, sender=Media)
-def media_save(sender, instance, created, update_fields=None, **kwargs):
-    # media_file path is not set correctly until mode is saved
-    # post_save signal will take care of calling a few functions
-    # once model is saved
-    # SOS: do not put anything here, as if more logic is added,
-    # we have to disconnect signal to avoid infinite recursion
+def media_save(sender, **kwargs):
+    """Do nothing. Media._write_row() runs what this post_save receiver did.
+
+    files/tests/test_encoding_simulation.py still disconnects and reconnects it
+    by name, so the name stays until that test drops those lines.
+    """
+
+
+def media_storage_usage_save(sender, **kwargs):
+    """Do nothing, for the same reason as media_save()."""
+
+
+def _refresh_after_media_write(instance, created, update_fields):
+    # media_file has its final path only once the row is written, so a new
+    # media is inspected after its first write.
     if created:
         instance.media_init()
 
@@ -2895,8 +2957,7 @@ def _invalidate_storage_usage_for_user(user_id):
         logger.warning("Failed to invalidate storage usage cache for user %s", user_id, exc_info=True)
 
 
-@receiver(post_save, sender=Media)
-def media_storage_usage_save(sender, instance, created, update_fields=None, **kwargs):
+def _schedule_storage_usage_after_media_write(instance, update_fields):
     file_fields = {
         "media_file",
         "thumbnail",
@@ -2947,6 +3008,10 @@ def _revoke_encoding_tasks(media_instance):
             kill_ffmpeg_process(temp_file)
 
 
+# Deleting a user removes their Media through QuerySet.delete() in
+# users/models.py, and CASCADE from the user does the same. Neither calls
+# Model.delete(), so the delete hooks of Media stay pre_delete and post_delete
+# receivers.
 @receiver(pre_delete, sender=Media)
 def media_file_pre_delete(sender, instance, **kwargs):
     # Invalidate cache before deletion
@@ -3011,6 +3076,8 @@ def media_file_delete(sender, instance, **kwargs):
     instance.user.update_user_media()
 
 
+# A change to a many-to-many relation calls no model method, so the counts
+# that depend on one follow m2m_changed.
 @receiver(m2m_changed, sender=Media.category.through)
 def media_m2m(sender, instance, **kwargs):
     if instance.category.all():
@@ -3421,8 +3488,8 @@ def _merge_chunks(instance, chunks):
         instance.media.post_encode_actions(encoding=instance, action="add")
 
 
-@receiver(post_save, sender=Encoding)
-def encoding_file_save(sender, instance, created, **kwargs):
+def encoding_file_save(instance):
+    """Finish what a written Encoding row completes: its chunk group, or the media's encoding."""
     if instance.chunk and instance.status in {"fail", "success"}:
         if instance.chunk_file_path:
             schedule_chunk_file_cleanup([instance.chunk_file_path])
@@ -3460,57 +3527,40 @@ def encoding_file_save(sender, instance, created, **kwargs):
             return
 
 
+def _schedule_storage_usage_after_write(instance, update_fields, file_fields):
+    """Refresh the storage usage of the instance's media when the write named one of file_fields."""
+    if update_fields is None or file_fields & set(update_fields):
+        _schedule_storage_usage_refresh_for_media(instance.media_id)
+
+
+def _count_new_comment(comment):
+    Media.objects.filter(pk=comment.media_id).update(comment_count=models.F("comment_count") + 1)
+    invalidate_media_cache(comment.media.friendly_token)
+    invalidate_media_list_cache()
+
+
+# Deleting a Media removes its Encoding, Subtitle and Comment rows through
+# CASCADE, and QuerySet.delete() removes rows directly. Neither calls
+# Model.delete(), so a post_delete receiver is the one place that sees every
+# deleted row.
 @receiver(post_delete, sender=Encoding)
 def encoding_file_delete(sender, instance, **kwargs):
-    """
-    Deletes file from filesystem
-    when corresponding `Encoding` object is deleted.
-    """
+    """Remove the deleted Encoding's file and refresh its media's storage usage."""
     if instance.media_file:
         helpers.rm_file(instance.media_file.path)
         if not instance.chunk:
             instance.media.post_encode_actions(encoding=instance, action="delete")
     if instance.chunk and instance.chunk_file_path and not _suppress_chunk_cleanup_scheduling.get():
         schedule_chunk_file_cleanup([instance.chunk_file_path])
-
-
-@receiver(post_save, sender=Encoding)
-def encoding_storage_usage_save(sender, instance, update_fields=None, **kwargs):
-    file_fields = {"media_file", "chunk_file_path", "status"}
-    if update_fields is not None and not file_fields.intersection(set(update_fields)):
-        return
-    _schedule_storage_usage_refresh_for_media(instance.media_id)
-
-
-@receiver(post_delete, sender=Encoding)
-def encoding_storage_usage_delete(sender, instance, **kwargs):
-    _schedule_storage_usage_refresh_for_media(instance.media_id)
-
-
-@receiver(post_save, sender=Subtitle)
-def subtitle_storage_usage_save(sender, instance, update_fields=None, **kwargs):
-    if update_fields is not None and "subtitle_file" not in set(update_fields):
-        return
     _schedule_storage_usage_refresh_for_media(instance.media_id)
 
 
 @receiver(post_delete, sender=Subtitle)
 def subtitle_file_delete(sender, instance, **kwargs):
+    """Remove the deleted Subtitle's file and refresh its media's storage usage."""
     if instance.subtitle_file:
         helpers.rm_file(instance.subtitle_file.path)
-
-
-@receiver(post_delete, sender=Subtitle)
-def subtitle_storage_usage_delete(sender, instance, **kwargs):
     _schedule_storage_usage_refresh_for_media(instance.media_id)
-
-
-@receiver(post_save, sender=Comment)
-def comment_post_save(sender, instance, created, **kwargs):
-    if created:
-        Media.objects.filter(pk=instance.media_id).update(comment_count=models.F("comment_count") + 1)
-        invalidate_media_cache(instance.media.friendly_token)
-        invalidate_media_list_cache()
 
 
 @receiver(post_delete, sender=Comment)
@@ -3536,15 +3586,13 @@ def delete_composite_thumbnail(friendly_token):
             pass
 
 
-@receiver(post_save, sender=Playlist)
-def playlist_save(sender, instance, created, **kwargs):
-    """Invalidate playlist cache when playlist is saved."""
-    invalidate_playlist_cache(instance.friendly_token)
-    # Note: composite thumbnail is intentionally NOT deleted here. Title and
-    # description edits don't change the visible thumbnails, so regenerating
-    # would just add latency to the next page load.
+def _invalidate_saved_playlist(playlist):
+    # The composite thumbnail is kept: a title or description edit does not
+    # change the media it tiles, and regenerating it would slow the next page load.
+    invalidate_playlist_cache(playlist.friendly_token)
 
 
+# CASCADE from the owner removes playlists without Playlist.delete().
 @receiver(pre_delete, sender=Playlist)
 def playlist_pre_delete(sender, instance, **kwargs):
     """Invalidate playlist cache when playlist is deleted."""
@@ -3566,9 +3614,8 @@ CACHED_PLAYLIST_PROFILE_FIELDS = {
 }
 
 
-@receiver(post_save, sender=settings.AUTH_USER_MODEL)
-def invalidate_user_playlists_on_profile_change(sender, instance, created, update_fields=None, **kwargs):
-    """Invalidate cached playlist details when the owner's profile changes.
+def invalidate_user_playlists_on_profile_change(user, update_fields):
+    """Invalidate cached playlist details when the owner's profile changes. User.save() calls it.
 
     Cached PlaylistDetail payloads embed owner profile data (bionote, display
     name, thumbnail, role flags), so profile edits must bump those entries.
@@ -3576,33 +3623,28 @@ def invalidate_user_playlists_on_profile_change(sender, instance, created, updat
     `update_fields=["last_login"]`) skip the invalidation; full saves
     (`update_fields=None`) can't be classified, so they always invalidate.
     """
-    if created:
-        return
     if update_fields is not None and not (set(update_fields) & CACHED_PLAYLIST_PROFILE_FIELDS):
         return
-    friendly_tokens = Playlist.objects.filter(user=instance).values_list("friendly_token", flat=True)
+    friendly_tokens = Playlist.objects.filter(user=user).values_list("friendly_token", flat=True)
     for friendly_token in friendly_tokens:
         invalidate_playlist_cache(friendly_token)
 
 
-@receiver(post_save, sender=PlaylistMedia)
-def playlist_media_save(sender, instance, created, **kwargs):
-    """Invalidate playlist cache when media is added/removed from playlist."""
-    invalidate_playlist_cache(instance.playlist.friendly_token)
-    invalidate_media_cache(instance.media.friendly_token)
-    delete_composite_thumbnail(instance.playlist.friendly_token)
-
-
+# CASCADE from the playlist or the media, and QuerySet.delete(), remove rows
+# without PlaylistMedia.delete().
 @receiver(pre_delete, sender=PlaylistMedia)
 def playlist_media_delete(sender, instance, **kwargs):
-    """Invalidate playlist cache when media is removed from playlist."""
-    invalidate_playlist_cache(instance.playlist.friendly_token)
-    invalidate_media_cache(instance.media.friendly_token)
-    delete_composite_thumbnail(instance.playlist.friendly_token)
+    _invalidate_playlist_entry(instance)
 
 
-@receiver(post_save, sender=Media)
-def invalidate_playlist_composites_on_state_change(sender, instance, created, update_fields=None, **kwargs):
+def _invalidate_playlist_entry(entry):
+    """Invalidate what shows a playlist entry, after it is written or before it is deleted."""
+    invalidate_playlist_cache(entry.playlist.friendly_token)
+    invalidate_media_cache(entry.media.friendly_token)
+    delete_composite_thumbnail(entry.playlist.friendly_token)
+
+
+def _invalidate_playlists_after_media_write(instance, created, update_fields):
     """Invalidate cached playlists that contain this media when its
     visibility state changes.
 
@@ -3619,7 +3661,7 @@ def invalidate_playlist_composites_on_state_change(sender, instance, created, up
     # state leaves the stored state unchanged, whatever the instance holds (#841).
     if update_fields is not None and "state" not in update_fields:
         return
-    original_state = getattr(instance, "_Media__original_state", None)
+    original_state = instance._original("state")
     if original_state is None:
         return
     # Invalidate after commit so a concurrent read cannot re-cache the old
@@ -3636,7 +3678,7 @@ def invalidate_playlists_after_state_change(original_states, new_state):
     """Invalidate cached playlists that contain media whose state changed.
 
     `original_states` maps a Media pk to its state before the change. See
-    `invalidate_playlist_composites_on_state_change`.
+    `_invalidate_playlists_after_media_write`.
     """
     changed = {pk for pk, state in original_states.items() if state != new_state}
     if not changed:
@@ -3660,28 +3702,6 @@ def invalidate_playlists_containing(media_ids, composite_media_ids):
         if delete_composite:
             delete_composite_thumbnail(friendly_token)
         invalidate_playlist_cache(friendly_token)
-
-
-@receiver(pre_save, sender=Media)
-def media_pre_save(sender, instance, **kwargs):
-    """
-    Track state changes for cache invalidation.
-    This signal handler runs before Media.save() and captures the current
-    state and password from the database to compare with new values.
-    This enables automatic cache invalidation when permissions change.
-    The captured values are stored as private attributes on the instance
-    and used in the save() method to determine if cache invalidation is needed.
-    """
-    if instance.pk:
-        try:
-            # Get the current state from the database
-            old_instance = Media.objects.get(pk=instance.pk)
-            instance.__original_state = old_instance.state
-            instance.__original_password = old_instance.password
-        except Media.DoesNotExist:
-            # New instance
-            instance.__original_state = None
-            instance.__original_password = None
 
 
 class FeaturedVideo(models.Model):
@@ -3743,6 +3763,11 @@ class FeaturedVideo(models.Model):
     def __str__(self):
         return f"{self.media.title} ({self.start_date.strftime('%Y-%m-%d')})"
 
+    def save(self, **kwargs):
+        super().save(**kwargs)
+        if self.is_active:
+            _feature_scheduled_media(self)
+
     def clean(self):
         """Validate that end_date is after start_date."""
         from django.core.exceptions import ValidationError
@@ -3753,60 +3778,36 @@ class FeaturedVideo(models.Model):
             raise ValidationError({"end_date": "End date must be after the start date."})
 
 
-@receiver(pre_save, sender=Media)
-def track_featured_change(sender, instance, update_fields=None, **kwargs):
-    """Track when featured field is about to change."""
-    # A save that does not write featured cannot change it. Comparing anyway
-    # lets a stale instance still holding featured=True re-feature a media that
-    # was unfeatured since it was loaded (#841).
-    if instance.pk and (update_fields is None or "featured" in update_fields):
-        try:
-            old = Media.objects.get(pk=instance.pk)
-            instance._featured_changed = old.featured != instance.featured
-            instance._featured_new_value = instance.featured
-        except Media.DoesNotExist:
-            instance._featured_changed = False
-    else:
-        instance._featured_changed = False
+def _record_featured_from_frontend(instance):
+    """Create a FeaturedVideo entry for a media whose featured was just turned on."""
+    now = timezone.now()
 
+    # Check if there's already an active schedule for this media
+    active_schedule_exists = (
+        FeaturedVideo.objects.filter(
+            media=instance,
+            is_active=True,
+            start_date__lte=now,
+        )
+        .filter(Q(end_date__isnull=True) | Q(end_date__gte=now))
+        .exists()
+    )
 
-@receiver(post_save, sender=Media)
-def record_featured_from_frontend(sender, instance, created, **kwargs):
-    """Create FeaturedVideo entry when featured is set to True via frontend."""
-    if getattr(instance, "_featured_changed", False) and instance._featured_new_value:
-        now = timezone.now()
+    if not active_schedule_exists:
+        # Set featured_date directly on the instance so Django Admin displays it immediately
+        instance.featured_date = now
+        Media.objects.filter(pk=instance.pk).update(featured_date=now)
 
-        # Check if there's already an active schedule for this media
-        active_schedule_exists = (
-            FeaturedVideo.objects.filter(
-                media=instance,
-                is_active=True,
-                start_date__lte=now,
-            )
-            .filter(Q(end_date__isnull=True) | Q(end_date__gte=now))
-            .exists()
+        FeaturedVideo.objects.create(
+            media=instance,
+            start_date=now,
+            end_date=None,
+            source="frontend",
+            created_by=getattr(instance, "_current_user", None),
         )
 
-        if not active_schedule_exists:
-            # Set featured_date directly on the instance so Django Admin displays it immediately
-            instance.featured_date = now
-            Media.objects.filter(pk=instance.pk).update(featured_date=now)
 
-            FeaturedVideo.objects.create(
-                media=instance,
-                start_date=now,
-                end_date=None,
-                source="frontend",
-                created_by=getattr(instance, "_current_user", None),
-            )
-
-
-@receiver(post_save, sender=FeaturedVideo)
-def sync_media_featured_fields(sender, instance, created, **kwargs):
-    """
-    Automatically set Media.featured=True and featured_date when FeaturedVideo is created/updated.
-    This ensures scheduled videos appear in Featured listings with proper ordering.
-    """
-    if instance.is_active:
-        Media.objects.filter(pk=instance.media.pk).update(featured=True, featured_date=instance.start_date)
-        invalidate_media_list_cache()
+def _feature_scheduled_media(schedule):
+    """Put an active schedule's media in the Featured listings, ordered by the schedule's start."""
+    Media.objects.filter(pk=schedule.media_id).update(featured=True, featured_date=schedule.start_date)
+    invalidate_media_list_cache()

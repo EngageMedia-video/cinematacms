@@ -10,7 +10,7 @@ from imagekit.processors import ResizeToFill, ResizeToFit
 
 import files.helpers as helpers
 from files.lists import video_countries
-from files.models import Media, Tag
+from files.models import Media, Tag, invalidate_user_playlists_on_profile_change
 
 from .validators import validate_social_media_links
 
@@ -211,7 +211,11 @@ class User(AbstractUser):
         strip_text_items = ["name", "description", "institution", "title"]
         for item in strip_text_items:
             setattr(self, item, strip_tags(getattr(self, item, None)))
+        adding = self._state.adding
         super(User, self).save(**kwargs)
+        # A new user owns no playlists yet.
+        if not adding:
+            invalidate_user_playlists_on_profile_change(self, kwargs.get("update_fields"))
 
 
 class Channel(models.Model):
