@@ -113,6 +113,17 @@ repos:
         pass_filenames: false
         files: ^scripts/
 
+  # ── API contract (config/contracts/openapi.yaml) ───────
+  # PyYAML comes from the project environment, so this runs through uv.
+  - repo: local
+    hooks:
+      - id: frontend-api-paths
+        name: every /api/ path in frontend/src/features is in the OpenAPI schema
+        entry: uv run --frozen python scripts/check_frontend_api_paths.py
+        language: system
+        pass_filenames: false
+        files: ^(frontend/src/features/.+\.(js|jsx|ts|tsx)|config/contracts/openapi\.yaml|scripts/check_frontend_api_paths\.py)$
+
   # ── Media listing fields (ADR 0002) ─────────────────────
   - repo: local
     hooks:

@@ -86,6 +86,7 @@ INSTALLED_APPS = [
     "django_prometheus",
     "rest_framework",
     "rest_framework.authtoken",
+    "drf_spectacular",
     "imagekit",
     "files.apps.FilesConfig",
     "users.apps.UsersConfig",
@@ -538,6 +539,16 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
     ],
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+# config/contracts/openapi.yaml is generated from these settings (make openapi-schema) and no URL serves it.
+# tests/test_openapi_schema_contract.py is the drift gate, so `check --deploy` skips schema generation.
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Cinemata API",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "ENABLE_DJANGO_DEPLOY_CHECK": False,
 }
 
 

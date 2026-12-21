@@ -1,0 +1,4061 @@
+openapi: 3.0.3
+info:
+  title: Cinemata API
+  version: 1.0.0
+paths:
+  /api/v1/categories:
+    get:
+      operationId: v1_categories_list
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Category'
+          description: ''
+  /api/v1/comments:
+    get:
+      operationId: v1_comments_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCommentList'
+          description: ''
+  /api/v1/content-sensitivities:
+    get:
+      operationId: v1_content_sensitivities_list
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ContentSensitivity'
+          description: ''
+  /api/v1/countries:
+    get:
+      operationId: v1_countries_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/encode_profiles/:
+    get:
+      operationId: v1_encode_profiles_list
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EncodeProfile'
+          description: ''
+  /api/v1/homepagepopup:
+    get:
+      operationId: v1_homepagepopup_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomepagePopup'
+          description: ''
+  /api/v1/indexfeatured:
+    get:
+      operationId: v1_indexfeatured_list
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/IndexPageFeatured'
+          description: ''
+  /api/v1/keys/{friendly_token}/:
+    get:
+      operationId: v1_keys_retrieve
+      description: Serve AES-128 decryption key for encrypted HLS streams.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/languages:
+    get:
+      operationId: v1_languages_list
+      description: |-
+        Enhanced API view that serves languages from database into the 'languages' page.
+        This view retrieves languages that have a non-empty listings_thumbnail and a media_count greater than zero.
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MediaLanguage'
+          description: ''
+  /api/v1/manage_comments:
+    get:
+      operationId: v1_manage_comments_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCommentList'
+          description: ''
+    delete:
+      operationId: v1_manage_comments_destroy
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/manage_film_impact:
+    get:
+      operationId: v1_manage_film_impact_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedManageCommunityImpactList'
+          description: ''
+  /api/v1/manage_film_impact/{uid}:
+    get:
+      operationId: v1_manage_film_impact_retrieve_2
+      parameters:
+      - in: path
+        name: uid
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManageCommunityImpact'
+          description: ''
+    patch:
+      operationId: v1_manage_film_impact_partial_update
+      parameters:
+      - in: path
+        name: uid
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedManageCommunityImpact'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManageCommunityImpact'
+          description: ''
+    delete:
+      operationId: v1_manage_film_impact_destroy
+      parameters:
+      - in: path
+        name: uid
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/manage_media:
+    get:
+      operationId: v1_manage_media_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMediaList'
+          description: ''
+    delete:
+      operationId: v1_manage_media_destroy
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/manage_users:
+    get:
+      operationId: v1_manage_users_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedUserList'
+          description: ''
+    delete:
+      operationId: v1_manage_users_destroy
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/media:
+    get:
+      operationId: v1_media_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMediaList'
+          description: ''
+    post:
+      operationId: v1_media_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Media'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Media'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Media'
+          '*/*':
+            schema:
+              $ref: '#/components/schemas/Media'
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Media'
+          description: ''
+  /api/v1/media/:
+    get:
+      operationId: v1_media_retrieve_2
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMediaList'
+          description: ''
+    post:
+      operationId: v1_media_create_2
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Media'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Media'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Media'
+          '*/*':
+            schema:
+              $ref: '#/components/schemas/Media'
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Media'
+          description: ''
+  /api/v1/media/{friendly_token}:
+    get:
+      operationId: v1_media_retrieve_3
+      description: Retrieve, update or delete a snippet instance.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SingleMedia'
+          description: ''
+    post:
+      operationId: v1_media_create_3
+      description: Retrieve, update or delete a snippet instance.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    put:
+      operationId: v1_media_update
+      description: Retrieve, update or delete a snippet instance.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Media'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Media'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Media'
+          '*/*':
+            schema:
+              $ref: '#/components/schemas/Media'
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Media'
+          description: ''
+    delete:
+      operationId: v1_media_destroy
+      description: Retrieve, update or delete a snippet instance.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/media/{friendly_token}/actions:
+    get:
+      operationId: v1_media_actions_retrieve
+      description: Retrieve, update or delete a snippet instance.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_media_actions_create
+      description: Retrieve, update or delete a snippet instance.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+    put:
+      operationId: v1_media_actions_update
+      description: Retrieve, update or delete a snippet instance.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: v1_media_actions_destroy
+      description: Retrieve, update or delete a snippet instance.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '204':
+          description: No response body
+  /api/v1/media/{friendly_token}/comments:
+    get:
+      operationId: v1_media_comments_retrieve
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCommentList'
+          description: ''
+    post:
+      operationId: v1_media_comments_create
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Comment'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Comment'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Comment'
+          '*/*':
+            schema:
+              $ref: '#/components/schemas/Comment'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comment'
+          description: ''
+    delete:
+      operationId: v1_media_comments_destroy
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/media/{friendly_token}/comments/{uid}:
+    get:
+      operationId: v1_media_comments_retrieve_2
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      - in: path
+        name: uid
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCommentList'
+          description: ''
+    post:
+      operationId: v1_media_comments_create_2
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      - in: path
+        name: uid
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Comment'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Comment'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Comment'
+          '*/*':
+            schema:
+              $ref: '#/components/schemas/Comment'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comment'
+          description: ''
+    delete:
+      operationId: v1_media_comments_destroy_2
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      - in: path
+        name: uid
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/media/{friendly_token}/community-impacts:
+    get:
+      operationId: v1_media_community_impacts_list
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CommunityImpact'
+          description: ''
+    post:
+      operationId: v1_media_community_impacts_create
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommunityImpact'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CommunityImpact'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CommunityImpact'
+          '*/*':
+            schema:
+              $ref: '#/components/schemas/CommunityImpact'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommunityImpact'
+          description: ''
+  /api/v1/media/{friendly_token}/community-impacts/{uid}:
+    patch:
+      operationId: v1_media_community_impacts_partial_update
+      description: |-
+        Edit or delete one community-impact entry from the film page.
+
+        The entry's author, the film's owner, and film impact managers may act on it;
+        ``community_impact_viewer_flags`` decides which of them may edit or delete.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      - in: path
+        name: uid
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCommunityImpactEdit'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommunityImpact'
+          description: ''
+    delete:
+      operationId: v1_media_community_impacts_destroy
+      description: |-
+        Edit or delete one community-impact entry from the film page.
+
+        The entry's author, the film's owner, and film impact managers may act on it;
+        ``community_impact_viewer_flags`` decides which of them may edit or delete.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      - in: path
+        name: uid
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/media/{friendly_token}/community-impacts/{uid}/thanks:
+    post:
+      operationId: v1_media_community_impacts_thanks_create
+      description: |-
+        The film's owner thanks the author of an approved entry, once.
+
+        Thanking again returns the entry and sends nothing, so a repeated request
+        from a second tab still shows the owner that the thanks went out.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      - in: path
+        name: uid
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/media/{friendly_token}/password:
+    post:
+      operationId: v1_media_password_create
+      description: Validate password for restricted media and issue an access token.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/media/{friendly_token}/private-journal:
+    get:
+      operationId: v1_media_private_journal_retrieve
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPrivateJournalNoteList'
+          description: ''
+    post:
+      operationId: v1_media_private_journal_create
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrivateJournalNote'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PrivateJournalNote'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivateJournalNote'
+          description: ''
+    patch:
+      operationId: v1_media_private_journal_partial_update
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPrivateJournalNote'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPrivateJournalNote'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivateJournalNote'
+          description: ''
+    delete:
+      operationId: v1_media_private_journal_destroy
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/media/{friendly_token}/private-journal/{uid}:
+    get:
+      operationId: v1_media_private_journal_retrieve_2
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      - in: path
+        name: uid
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPrivateJournalNoteList'
+          description: ''
+    post:
+      operationId: v1_media_private_journal_create_2
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      - in: path
+        name: uid
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrivateJournalNote'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PrivateJournalNote'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivateJournalNote'
+          description: ''
+    patch:
+      operationId: v1_media_private_journal_partial_update_2
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      - in: path
+        name: uid
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPrivateJournalNote'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPrivateJournalNote'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivateJournalNote'
+          description: ''
+    delete:
+      operationId: v1_media_private_journal_destroy_2
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      - in: path
+        name: uid
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/media/encoding/{encoding_id}:
+    post:
+      operationId: v1_media_encoding_create
+      parameters:
+      - in: path
+        name: encoding_id
+        schema:
+          type: string
+          pattern: ^[\w]*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    put:
+      operationId: v1_media_encoding_update
+      parameters:
+      - in: path
+        name: encoding_id
+        schema:
+          type: string
+          pattern: ^[\w]*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/my_uploads:
+    get:
+      operationId: v1_my_uploads_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedManageUploadList'
+          description: ''
+    delete:
+      operationId: v1_my_uploads_destroy
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/my_uploads/bulk_state:
+    post:
+      operationId: v1_my_uploads_bulk_state_create
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/my_uploads/upload_options:
+    get:
+      operationId: v1_my_uploads_upload_options_retrieve
+      description: |-
+        Form option lists for the single- and bulk-upload metadata steps.
+
+        Returns ids/codes (not just titles) so the client submits exactly what
+        MediaForm expects: M2M PKs for category/topic/content-sensitivity, language
+        and country codes, and license PKs. Licenses also carry allowCommercial /
+        allowModifications so the single-upload license chooser can match selections.
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/notifications/:
+    get:
+      operationId: v1_notifications_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedNotificationList'
+          description: ''
+  /api/v1/notifications/{notification_id}/read/:
+    patch:
+      operationId: v1_notifications_read_partial_update
+      parameters:
+      - in: path
+        name: notification_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/notifications/mark-all-read/:
+    patch:
+      operationId: v1_notifications_mark_all_read_partial_update
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/notifications/unread-count/:
+    get:
+      operationId: v1_notifications_unread_count_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/playlists:
+    get:
+      operationId: v1_playlists_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPlaylistList'
+          description: ''
+    post:
+      operationId: v1_playlists_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Playlist'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Playlist'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Playlist'
+          '*/*':
+            schema:
+              $ref: '#/components/schemas/Playlist'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Playlist'
+          description: ''
+  /api/v1/playlists/:
+    get:
+      operationId: v1_playlists_retrieve_2
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPlaylistList'
+          description: ''
+    post:
+      operationId: v1_playlists_create_2
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Playlist'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Playlist'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Playlist'
+          '*/*':
+            schema:
+              $ref: '#/components/schemas/Playlist'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Playlist'
+          description: ''
+  /api/v1/playlists/{friendly_token}:
+    get:
+      operationId: v1_playlists_retrieve_3
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistDetail'
+          description: ''
+    post:
+      operationId: v1_playlists_create_3
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaylistDetail'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PlaylistDetail'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PlaylistDetail'
+          '*/*':
+            schema:
+              $ref: '#/components/schemas/PlaylistDetail'
+        required: true
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistDetail'
+          description: ''
+    put:
+      operationId: v1_playlists_update
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: v1_playlists_destroy
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/search:
+    get:
+      operationId: v1_search_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMediaSearchList'
+          description: ''
+  /api/v1/subtitle-languages:
+    get:
+      operationId: v1_subtitle_languages_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/tags:
+    get:
+      operationId: v1_tags_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTagList'
+          description: ''
+  /api/v1/tasks:
+    get:
+      operationId: v1_tasks_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/tasks/:
+    get:
+      operationId: v1_tasks_retrieve_2
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/tasks/{friendly_token}:
+    delete:
+      operationId: v1_tasks_destroy
+      description: Cancel a task
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w|\W]*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/topics:
+    get:
+      operationId: v1_topics_list
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Topic'
+          description: ''
+  /api/v1/topmessage:
+    get:
+      operationId: v1_topmessage_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopMessage'
+          description: ''
+  /api/v1/user/action/{action}:
+    get:
+      operationId: v1_user_action_retrieve
+      parameters:
+      - in: path
+        name: action
+        schema:
+          type: string
+          pattern: ^[\w]*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMediaList'
+          description: ''
+  /api/v1/users:
+    get:
+      operationId: v1_users_retrieve
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedUserList'
+          description: ''
+  /api/v1/users/:
+    get:
+      operationId: v1_users_retrieve_2
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedUserList'
+          description: ''
+  /api/v1/users/{username}:
+    get:
+      operationId: v1_users_retrieve_3
+      parameters:
+      - in: path
+        name: username
+        schema:
+          type: string
+          pattern: ^[\w@._-]+$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetail'
+          description: ''
+    post:
+      operationId: v1_users_create
+      parameters:
+      - in: path
+        name: username
+        schema:
+          type: string
+          pattern: ^[\w@._-]+$
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserDetail'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserDetail'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserDetail'
+          '*/*':
+            schema:
+              $ref: '#/components/schemas/UserDetail'
+      security:
+      - tokenAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetail'
+          description: ''
+    put:
+      operationId: v1_users_update
+      parameters:
+      - in: path
+        name: username
+        schema:
+          type: string
+          pattern: ^[\w@._-]+$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetail'
+          description: ''
+    delete:
+      operationId: v1_users_destroy
+      parameters:
+      - in: path
+        name: username
+        schema:
+          type: string
+          pattern: ^[\w@._-]+$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/users/{username}/community-impacts:
+    get:
+      operationId: v1_users_community_impacts_retrieve
+      parameters:
+      - in: path
+        name: username
+        schema:
+          type: string
+          pattern: ^[\w@._-]+$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/users/{username}/contact:
+    post:
+      operationId: v1_users_contact_create
+      parameters:
+      - in: path
+        name: username
+        schema:
+          type: string
+          pattern: ^[\w@._-]+$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/users/{username}/private-journal:
+    get:
+      operationId: v1_users_private_journal_retrieve
+      description: |-
+        Author-scoped private journal notes for the profile "My Notes" tab,
+        aggregated by film.
+
+        The tab renders one card per film (latest note + a total count), so this
+        endpoint groups server-side and paginates by *film* — mirroring the Impact
+        endpoint's per-film shape — instead of returning every note and collapsing
+        on the client. That keeps the note count authoritative and the request
+        count constant regardless of how many notes a user has.
+
+        Private notes: a user may only list their own notes, so this requires
+        authentication and matching the requested username (403 otherwise).
+      parameters:
+      - in: path
+        name: username
+        schema:
+          type: string
+          pattern: ^[\w@._-]+$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProfilePrivateJournalNoteList'
+          description: ''
+  /api/v1/users/mention-suggestions:
+    get:
+      operationId: v1_users_mention_suggestions_list
+      description: |-
+        Autocomplete source for @mentions in the comment box.
+
+        Matches on display name and handle, and is limited to authenticated callers
+        so the user directory is not enumerable anonymously. Users who turned off
+        ``allow_mentions`` are never suggested; ``files.mentions`` drops them again
+        at resolution time, so a hand-typed handle does not reach them either.
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MentionSuggestion'
+          description: ''
+  /api/v2/notifications/preferences/:
+    get:
+      operationId: v2_notifications_preferences_retrieve
+      description: The notification settings page, built from the registry.
+      tags:
+      - v2
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v2_notifications_preferences_partial_update
+      description: The notification settings page, built from the registry.
+      tags:
+      - v2
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedChannelsByType'
+      security:
+      - tokenAuth: []
+      responses:
+        '200':
+          description: No response body
+components:
+  schemas:
+    AwardResultEnum:
+      enum:
+      - won
+      - nominated
+      - special_mention
+      type: string
+      description: |-
+        * `won` - Won
+        * `nominated` - Nominated
+        * `special_mention` - Special Mention
+    BlankEnum:
+      enum:
+      - ''
+    Category:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+        is_global:
+          type: boolean
+        media_count:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+        user:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          readOnly: true
+        thumbnail_url:
+          type: string
+          readOnly: true
+        color:
+          type: string
+          description: Badge color as a design token (e.g. cinemata-pacific-deep-600p)
+            or hex (#1a3f61)
+          maxLength: 50
+      required:
+      - thumbnail_url
+      - title
+      - user
+    CategoryEnum:
+      enum:
+      - screening
+      - article
+      - referenced
+      - award
+      - teaching
+      - featured
+      - saves
+      - academic
+      - curated
+      type: string
+      description: |-
+        * `screening` - Screened In
+        * `article` - Article or Review
+        * `referenced` - Referenced in Another Work
+        * `award` - Award
+        * `teaching` - Teaching or Research
+        * `featured` - Featured In
+        * `saves` - Saves & Playlists
+        * `academic` - Academic Usage
+        * `curated` - Curated Into
+    CodecEnum:
+      enum:
+      - h265
+      - h264
+      - vp9
+      type: string
+      description: |-
+        * `h265` - h265
+        * `h264` - h264
+        * `vp9` - vp9
+    Comment:
+      type: object
+      properties:
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+        text:
+          type: string
+          description: text
+        parent:
+          type: integer
+          nullable: true
+        author_thumbnail_url:
+          type: string
+          readOnly: true
+        author_profile:
+          type: string
+          readOnly: true
+        author_name:
+          type: string
+          title: Full name
+          readOnly: true
+        author_is_trusted:
+          type: boolean
+          title: Trusted User
+          description: Can add unlisted and restricted videos to playlists
+          readOnly: true
+        author_is_manager:
+          type: string
+          readOnly: true
+        can_delete:
+          type: string
+          readOnly: true
+        media_url:
+          type: string
+          readOnly: true
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+      required:
+      - add_date
+      - author_is_manager
+      - author_is_trusted
+      - author_name
+      - author_profile
+      - author_thumbnail_url
+      - can_delete
+      - media_url
+      - text
+      - uid
+    CommunityImpact:
+      type: object
+      properties:
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        category_label:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StatusEnum'
+          readOnly: true
+        status_label:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          maxLength: 200
+        details:
+          type: string
+        event_date:
+          type: string
+          format: date
+          nullable: true
+        year:
+          type: integer
+          nullable: true
+        is_online:
+          type: boolean
+        city:
+          type: string
+          maxLength: 100
+        country:
+          oneOf:
+          - $ref: '#/components/schemas/CountryEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        country_label:
+          type: string
+          readOnly: true
+        organiser:
+          type: string
+          maxLength: 200
+        organiser_private:
+          type: boolean
+        creator:
+          type: string
+          maxLength: 200
+        term:
+          type: string
+          maxLength: 100
+        publication:
+          type: string
+          maxLength: 200
+        medium:
+          oneOf:
+          - $ref: '#/components/schemas/MediumEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        medium_label:
+          type: string
+          readOnly: true
+        award_result:
+          oneOf:
+          - $ref: '#/components/schemas/AwardResultEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        award_result_label:
+          type: string
+          readOnly: true
+        url:
+          oneOf:
+          - type: string
+            format: uri
+            maxLength: 200
+          - type: string
+            maxLength: 0
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+        edit_date:
+          type: string
+          format: date-time
+          readOnly: true
+        author_name:
+          type: string
+          title: Full name
+          readOnly: true
+        author_username:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          readOnly: true
+      required:
+      - add_date
+      - author_name
+      - author_username
+      - award_result_label
+      - category
+      - category_label
+      - country_label
+      - edit_date
+      - medium_label
+      - status
+      - status_label
+      - title
+      - uid
+    ContentSensitivity:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 100
+        media_count:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+      required:
+      - title
+    CountryEnum:
+      enum:
+      - AU
+      - BD
+      - BT
+      - BN
+      - BU
+      - KH
+      - CN
+      - FJ
+      - PF
+      - GU
+      - HA
+      - HK
+      - IN
+      - ID
+      - JP
+      - KI
+      - KP
+      - KR
+      - LA
+      - MY
+      - MV
+      - MH
+      - FM
+      - MN
+      - MM
+      - NR
+      - NP
+      - NC
+      - NZ
+      - MP
+      - PK
+      - PW
+      - PG
+      - PH
+      - PN
+      - WS
+      - SG
+      - SB
+      - LK
+      - TW
+      - TH
+      - TI
+      - TL
+      - TK
+      - TO
+      - TV
+      - VU
+      - VN
+      - WP
+      - AQ
+      - EG
+      - XX
+      type: string
+      description: |-
+        * `AU` - Australia
+        * `BD` - Bangladesh
+        * `BT` - Bhutan
+        * `BN` - Brunei Darussalam
+        * `BU` - Bougainville
+        * `KH` - Cambodia
+        * `CN` - China
+        * `FJ` - Fiji
+        * `PF` - French Polynesia
+        * `GU` - Guam
+        * `HA` - Hawaii
+        * `HK` - Hong Kong
+        * `IN` - India
+        * `ID` - Indonesia
+        * `JP` - Japan
+        * `KI` - Kiribati
+        * `KP` - Korea, Democratic People's Republic Of
+        * `KR` - South Korea
+        * `LA` - Laos
+        * `MY` - Malaysia
+        * `MV` - Maldives
+        * `MH` - Marshall Islands
+        * `FM` - Micronesia, Federated States Of
+        * `MN` - Mongolia
+        * `MM` - Myanmar
+        * `NR` - Nauru
+        * `NP` - Nepal
+        * `NC` - New Caledonia
+        * `NZ` - New Zealand
+        * `MP` - Northern Mariana Islands
+        * `PK` - Pakistan
+        * `PW` - Palau
+        * `PG` - Papua New Guinea
+        * `PH` - Philippines
+        * `PN` - Pitcairn
+        * `WS` - Samoa
+        * `SG` - Singapore
+        * `SB` - Solomon Islands
+        * `LK` - Sri Lanka
+        * `TW` - Taiwan
+        * `TH` - Thailand
+        * `TI` - Tibet
+        * `TL` - Timor-Leste
+        * `TK` - Tokelau
+        * `TO` - Tonga
+        * `TV` - Tuvalu
+        * `VU` - Vanuatu
+        * `VN` - Viet Nam
+        * `WP` - West Papua
+        * `AQ` - Antarctica
+        * `EG` - Egypt
+        * `XX` - International
+    EncodeProfile:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 90
+        extension:
+          $ref: '#/components/schemas/ExtensionEnum'
+        resolution:
+          nullable: true
+          minimum: -2147483648
+          maximum: 2147483647
+          oneOf:
+          - $ref: '#/components/schemas/ResolutionEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        codec:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/CodecEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        description:
+          type: string
+          description: description
+      required:
+      - extension
+      - name
+    EncodingStatusEnum:
+      enum:
+      - pending
+      - running
+      - fail
+      - success
+      type: string
+      description: |-
+        * `pending` - Pending
+        * `running` - Running
+        * `fail` - Fail
+        * `success` - Success
+    ExtensionEnum:
+      enum:
+      - mp4
+      - webm
+      - gif
+      type: string
+      description: |-
+        * `mp4` - mp4
+        * `webm` - webm
+        * `gif` - gif
+    HomepagePopup:
+      type: object
+      properties:
+        popup_image_url:
+          type: string
+          readOnly: true
+        url:
+          type: string
+          maxLength: 300
+      required:
+      - popup_image_url
+      - url
+    IndexPageFeatured:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 200
+        url:
+          type: string
+          readOnly: true
+        api_url:
+          type: string
+          readOnly: true
+        ordering:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+          description: ordering, 1 comes first, 2 follows etc
+        active:
+          type: boolean
+        text:
+          type: string
+          nullable: true
+          description: Description text. HTML links allowed for internal URLs only
+            (e.g., /about, /blog-post)
+      required:
+      - api_url
+      - title
+      - url
+    LocationCountryEnum:
+      enum:
+      - AU
+      - BD
+      - BT
+      - BN
+      - BU
+      - KH
+      - CN
+      - FJ
+      - PF
+      - GU
+      - HA
+      - HK
+      - IN
+      - ID
+      - JP
+      - KI
+      - KP
+      - KR
+      - LA
+      - MY
+      - MV
+      - MH
+      - FM
+      - MN
+      - MM
+      - NR
+      - NP
+      - NC
+      - NZ
+      - MP
+      - PK
+      - PW
+      - PG
+      - PH
+      - PN
+      - WS
+      - SG
+      - SB
+      - LK
+      - TW
+      - TH
+      - TI
+      - TL
+      - TK
+      - TO
+      - TV
+      - VU
+      - VN
+      - WP
+      - AQ
+      - EG
+      - XX
+      type: string
+      description: |-
+        * `AU` - Australia
+        * `BD` - Bangladesh
+        * `BT` - Bhutan
+        * `BN` - Brunei Darussalam
+        * `BU` - Bougainville
+        * `KH` - Cambodia
+        * `CN` - China
+        * `FJ` - Fiji
+        * `PF` - French Polynesia
+        * `GU` - Guam
+        * `HA` - Hawaii
+        * `HK` - Hong Kong
+        * `IN` - India
+        * `ID` - Indonesia
+        * `JP` - Japan
+        * `KI` - Kiribati
+        * `KP` - Korea, Democratic People's Republic Of
+        * `KR` - South Korea
+        * `LA` - Laos
+        * `MY` - Malaysia
+        * `MV` - Maldives
+        * `MH` - Marshall Islands
+        * `FM` - Micronesia, Federated States Of
+        * `MN` - Mongolia
+        * `MM` - Myanmar
+        * `NR` - Nauru
+        * `NP` - Nepal
+        * `NC` - New Caledonia
+        * `NZ` - New Zealand
+        * `MP` - Northern Mariana Islands
+        * `PK` - Pakistan
+        * `PW` - Palau
+        * `PG` - Papua New Guinea
+        * `PH` - Philippines
+        * `PN` - Pitcairn
+        * `WS` - Samoa
+        * `SG` - Singapore
+        * `SB` - Solomon Islands
+        * `LK` - Sri Lanka
+        * `TW` - Taiwan
+        * `TH` - Thailand
+        * `TI` - Tibet
+        * `TL` - Timor-Leste
+        * `TK` - Tokelau
+        * `TO` - Tonga
+        * `TV` - Tuvalu
+        * `VU` - Vanuatu
+        * `VN` - Viet Nam
+        * `WP` - West Papua
+        * `AQ` - Antarctica
+        * `EG` - Egypt
+        * `XX` - International
+    ManageCommunityImpact:
+      type: object
+      properties:
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          maxLength: 200
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        category_label:
+          type: string
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/StatusEnum'
+        status_label:
+          type: string
+          readOnly: true
+        details:
+          type: string
+        media:
+          type: string
+          readOnly: true
+        user:
+          type: string
+          readOnly: true
+        event_date:
+          type: string
+          format: date
+          nullable: true
+        year:
+          type: integer
+          nullable: true
+        is_online:
+          type: boolean
+        city:
+          type: string
+          maxLength: 100
+        country:
+          oneOf:
+          - $ref: '#/components/schemas/CountryEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        country_label:
+          type: string
+          readOnly: true
+        organiser:
+          type: string
+          maxLength: 200
+        organiser_private:
+          type: boolean
+        creator:
+          type: string
+          maxLength: 200
+        term:
+          type: string
+          maxLength: 100
+        publication:
+          type: string
+          maxLength: 200
+        medium:
+          oneOf:
+          - $ref: '#/components/schemas/MediumEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        medium_label:
+          type: string
+          readOnly: true
+        award_result:
+          oneOf:
+          - $ref: '#/components/schemas/AwardResultEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        award_result_label:
+          type: string
+          readOnly: true
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+        edit_date:
+          type: string
+          format: date-time
+          readOnly: true
+        edited_by:
+          type: string
+          readOnly: true
+        url:
+          oneOf:
+          - type: string
+            format: uri
+            maxLength: 200
+          - type: string
+            maxLength: 0
+        edit_url:
+          type: string
+          readOnly: true
+      required:
+      - add_date
+      - award_result_label
+      - category
+      - category_label
+      - country_label
+      - edit_date
+      - edit_url
+      - edited_by
+      - media
+      - medium_label
+      - status_label
+      - title
+      - uid
+      - user
+    ManageUpload:
+      type: object
+      properties:
+        friendly_token:
+          type: string
+          maxLength: 12
+        title:
+          type: string
+          maxLength: 100
+        url:
+          type: string
+          readOnly: true
+        thumbnail_url:
+          type: string
+          readOnly: true
+        add_date:
+          type: string
+          format: date-time
+          nullable: true
+          title: Published on
+        media_type:
+          oneOf:
+          - $ref: '#/components/schemas/MediaTypeEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        encoding_status:
+          $ref: '#/components/schemas/EncodingStatusEnum'
+        state:
+          $ref: '#/components/schemas/StateEnum'
+        views:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+        likes:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+        details_needed:
+          type: string
+          readOnly: true
+      required:
+      - details_needed
+      - thumbnail_url
+      - url
+    Media:
+      type: object
+      properties:
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+        analytics_revision:
+          type: string
+          format: uuid
+          readOnly: true
+        friendly_token:
+          type: string
+          readOnly: true
+        url:
+          type: string
+          readOnly: true
+        api_url:
+          type: string
+          readOnly: true
+        user:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          readOnly: true
+        title:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+          title: More Information and Credits
+        summary:
+          type: string
+          title: Synopsis
+          description: Maximum 80 words
+          readOnly: true
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+          title: Published on
+        views:
+          type: integer
+          readOnly: true
+        media_type:
+          allOf:
+          - $ref: '#/components/schemas/MediaTypeEnum'
+          readOnly: true
+        state:
+          allOf:
+          - $ref: '#/components/schemas/StateEnum'
+          readOnly: true
+        duration:
+          type: integer
+          readOnly: true
+        thumbnail_url:
+          type: string
+          readOnly: true
+        is_reviewed:
+          type: boolean
+          readOnly: true
+          title: Reviewed
+          description: Only reviewed films will appear in public listings.
+        preview_url:
+          type: string
+          readOnly: true
+        author_name:
+          type: string
+          readOnly: true
+        author_profile:
+          type: string
+          readOnly: true
+        author_thumbnail:
+          type: string
+          readOnly: true
+        author_is_trusted:
+          type: string
+          readOnly: true
+        author_is_manager:
+          type: string
+          readOnly: true
+        encoding_status:
+          allOf:
+          - $ref: '#/components/schemas/EncodingStatusEnum'
+          readOnly: true
+        likes:
+          type: integer
+          readOnly: true
+        dislikes:
+          type: integer
+          readOnly: true
+        reported_times:
+          type: integer
+          readOnly: true
+        featured:
+          type: boolean
+          readOnly: true
+          description: Videos to be featured on the homepage. Unchecking this removes
+            the video from featured listings while preserving the featured_date for
+            historical records.
+        featured_date:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+          description: Date when this video was featured (auto-set by scheduling system)
+        user_featured:
+          type: boolean
+          description: Featured by the user
+        size:
+          type: string
+          readOnly: true
+          nullable: true
+        media_country_info:
+          type: string
+          readOnly: true
+        categories_info:
+          type: string
+          readOnly: true
+        year_produced:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+          nullable: true
+          description: Year media was produced
+        details_needed:
+          type: string
+          readOnly: true
+      required:
+      - add_date
+      - analytics_revision
+      - api_url
+      - author_is_manager
+      - author_is_trusted
+      - author_name
+      - author_profile
+      - author_thumbnail
+      - categories_info
+      - details_needed
+      - dislikes
+      - duration
+      - encoding_status
+      - featured
+      - featured_date
+      - friendly_token
+      - is_reviewed
+      - likes
+      - media_country_info
+      - media_type
+      - preview_url
+      - reported_times
+      - size
+      - state
+      - summary
+      - thumbnail_url
+      - uid
+      - url
+      - user
+      - views
+    MediaLanguage:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 100
+        thumbnail_url:
+          type: string
+          readOnly: true
+        media_count:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+      required:
+      - thumbnail_url
+      - title
+    MediaSearch:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 100
+        summary:
+          type: string
+          title: Synopsis
+          description: Maximum 80 words
+        author_name:
+          type: string
+          readOnly: true
+        author_profile:
+          type: string
+          readOnly: true
+        thumbnail_url:
+          type: string
+          readOnly: true
+        add_date:
+          type: string
+          format: date-time
+          nullable: true
+          title: Published on
+        views:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+        friendly_token:
+          type: string
+          maxLength: 12
+        duration:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+        url:
+          type: string
+          readOnly: true
+        media_type:
+          oneOf:
+          - $ref: '#/components/schemas/MediaTypeEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        preview_url:
+          type: string
+          readOnly: true
+        media_country_info:
+          type: string
+          readOnly: true
+        categories_info:
+          type: string
+          readOnly: true
+      required:
+      - author_name
+      - author_profile
+      - categories_info
+      - media_country_info
+      - preview_url
+      - summary
+      - thumbnail_url
+      - url
+    MediaTypeEnum:
+      enum:
+      - video
+      - image
+      - pdf
+      - audio
+      type: string
+      description: |-
+        * `video` - Video
+        * `image` - Image
+        * `pdf` - Pdf
+        * `audio` - Audio
+    MediumEnum:
+      enum:
+      - film
+      - artwork
+      - music
+      - performance
+      - writing
+      - other
+      type: string
+      description: |-
+        * `film` - Film
+        * `artwork` - Artwork
+        * `music` - Song or Music
+        * `performance` - Performance
+        * `writing` - Writing
+        * `other` - Other
+    MentionSuggestion:
+      type: object
+      description: Minimal user shape for the @mention autocomplete list.
+      properties:
+        username:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          pattern: ^[\w.@+-]+$
+          maxLength: 150
+        name:
+          type: string
+          title: Full name
+          maxLength: 250
+        thumbnail_url:
+          type: string
+          readOnly: true
+      required:
+      - name
+      - thumbnail_url
+      - username
+    Notification:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        notification_type:
+          $ref: '#/components/schemas/NotificationTypeEnum'
+        message:
+          type: string
+          maxLength: 500
+        action_url:
+          type: string
+          maxLength: 500
+        is_read:
+          type: boolean
+        actor:
+          allOf:
+          - $ref: '#/components/schemas/NotificationActor'
+          nullable: true
+          readOnly: true
+        metadata: {}
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        read_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - actor
+      - created_at
+      - id
+      - message
+      - notification_type
+    NotificationActor:
+      type: object
+      properties:
+        username:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        thumbnail_url:
+          type: string
+          readOnly: true
+        url:
+          type: string
+          readOnly: true
+      required:
+      - name
+      - thumbnail_url
+      - url
+      - username
+    NotificationTypeEnum:
+      enum:
+      - comment
+      - reply
+      - like
+      - follow
+      - mention
+      - new_media
+      - added_to_playlist
+      - media_uploaded
+      - media_reported
+      - role_upgraded
+      - user_registered
+      - upload_received
+      - media_published
+      - visibility_changed
+      - subtitle_generated
+      - impact_moderation
+      - impact_on_film
+      - impact_film_change
+      - impact_reviewed
+      - impact_removed
+      - impact_thanked
+      type: string
+      description: |-
+        * `comment` - New comment on your media
+        * `reply` - Reply to your comment
+        * `like` - Someone liked your media
+        * `follow` - Someone followed you
+        * `mention` - You were mentioned in a comment
+        * `new_media` - New upload from someone you follow
+        * `added_to_playlist` - Your media was added to a playlist
+        * `media_uploaded` - New media uploaded
+        * `media_reported` - Media was reported
+        * `role_upgraded` - Your account role changed
+        * `user_registered` - New user registered
+        * `upload_received` - Your upload was received
+        * `media_published` - Your media was published
+        * `visibility_changed` - Your media's visibility changed
+        * `subtitle_generated` - Automatic subtitles are ready
+        * `impact_moderation` - An impact story needs a moderator
+        * `impact_on_film` - Impact added to your film
+        * `impact_film_change` - Changes to impact on your film
+        * `impact_reviewed` - Impact you added was reviewed
+        * `impact_removed` - Impact you added was deleted
+        * `impact_thanked` - Thanks for impact you added
+    NullEnum:
+      enum:
+      - null
+    PaginatedCommentList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Comment'
+      required:
+      - next
+      - previous
+      - results
+    PaginatedManageCommunityImpactList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManageCommunityImpact'
+      required:
+      - next
+      - previous
+      - results
+    PaginatedManageUploadList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManageUpload'
+      required:
+      - next
+      - previous
+      - results
+    PaginatedMediaList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Media'
+      required:
+      - next
+      - previous
+      - results
+    PaginatedMediaSearchList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MediaSearch'
+      required:
+      - next
+      - previous
+      - results
+    PaginatedNotificationList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
+      required:
+      - next
+      - previous
+      - results
+    PaginatedPlaylistList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Playlist'
+      required:
+      - next
+      - previous
+      - results
+    PaginatedPrivateJournalNoteList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PrivateJournalNote'
+      required:
+      - next
+      - previous
+      - results
+    PaginatedProfilePrivateJournalNoteList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProfilePrivateJournalNote'
+      required:
+      - next
+      - previous
+      - results
+    PaginatedTagList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tag'
+      required:
+      - next
+      - previous
+      - results
+    PaginatedUserList:
+      type: object
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+      required:
+      - next
+      - previous
+      - results
+    PatchedChannelsByType:
+      type: object
+      description: |-
+        A change to some types' Delivery channels: ``{"channels_by_type": {"like": [], "comment": ["email"]}}``.
+
+        Types left out keep their current choice. The view passes the user in the context as ``user``.
+      properties:
+        channels_by_type:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              enum:
+              - in_app
+              - email
+              type: string
+              description: |-
+                * `in_app` - in_app
+                * `email` - email
+    PatchedCommunityImpactEdit:
+      type: object
+      description: |-
+        Partial edit of an entry from the film page. The category stays fixed, and the
+        category fields are checked on the merged entry, as moderation edits are.
+      properties:
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        category_label:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StatusEnum'
+          readOnly: true
+        status_label:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          maxLength: 200
+        details:
+          type: string
+        event_date:
+          type: string
+          format: date
+          nullable: true
+        year:
+          type: integer
+          nullable: true
+        is_online:
+          type: boolean
+        city:
+          type: string
+          maxLength: 100
+        country:
+          oneOf:
+          - $ref: '#/components/schemas/CountryEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        country_label:
+          type: string
+          readOnly: true
+        organiser:
+          type: string
+          maxLength: 200
+        organiser_private:
+          type: boolean
+        creator:
+          type: string
+          maxLength: 200
+        term:
+          type: string
+          maxLength: 100
+        publication:
+          type: string
+          maxLength: 200
+        medium:
+          oneOf:
+          - $ref: '#/components/schemas/MediumEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        medium_label:
+          type: string
+          readOnly: true
+        award_result:
+          oneOf:
+          - $ref: '#/components/schemas/AwardResultEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        award_result_label:
+          type: string
+          readOnly: true
+        url:
+          oneOf:
+          - type: string
+            format: uri
+            maxLength: 200
+          - type: string
+            maxLength: 0
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+        edit_date:
+          type: string
+          format: date-time
+          readOnly: true
+        author_name:
+          type: string
+          title: Full name
+          readOnly: true
+        author_username:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          readOnly: true
+    PatchedManageCommunityImpact:
+      type: object
+      properties:
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          maxLength: 200
+        category:
+          $ref: '#/components/schemas/CategoryEnum'
+        category_label:
+          type: string
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/StatusEnum'
+        status_label:
+          type: string
+          readOnly: true
+        details:
+          type: string
+        media:
+          type: string
+          readOnly: true
+        user:
+          type: string
+          readOnly: true
+        event_date:
+          type: string
+          format: date
+          nullable: true
+        year:
+          type: integer
+          nullable: true
+        is_online:
+          type: boolean
+        city:
+          type: string
+          maxLength: 100
+        country:
+          oneOf:
+          - $ref: '#/components/schemas/CountryEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        country_label:
+          type: string
+          readOnly: true
+        organiser:
+          type: string
+          maxLength: 200
+        organiser_private:
+          type: boolean
+        creator:
+          type: string
+          maxLength: 200
+        term:
+          type: string
+          maxLength: 100
+        publication:
+          type: string
+          maxLength: 200
+        medium:
+          oneOf:
+          - $ref: '#/components/schemas/MediumEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        medium_label:
+          type: string
+          readOnly: true
+        award_result:
+          oneOf:
+          - $ref: '#/components/schemas/AwardResultEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        award_result_label:
+          type: string
+          readOnly: true
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+        edit_date:
+          type: string
+          format: date-time
+          readOnly: true
+        edited_by:
+          type: string
+          readOnly: true
+        url:
+          oneOf:
+          - type: string
+            format: uri
+            maxLength: 200
+          - type: string
+            maxLength: 0
+        edit_url:
+          type: string
+          readOnly: true
+    PatchedPrivateJournalNote:
+      type: object
+      properties:
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+        text:
+          type: string
+          description: text
+        timestamp_seconds:
+          type: number
+          format: double
+          minimum: 0
+          default: 0.0
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+        edit_date:
+          type: string
+          format: date-time
+          readOnly: true
+    Playlist:
+      type: object
+      description: Count and cover limited to the media the requesting viewer can
+        see.
+      properties:
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+        title:
+          type: string
+          maxLength: 90
+        description:
+          type: string
+          description: description
+        user:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          readOnly: true
+        media_count:
+          type: string
+          readOnly: true
+        url:
+          type: string
+          readOnly: true
+        api_url:
+          type: string
+          readOnly: true
+        thumbnail_url:
+          type: string
+          readOnly: true
+      required:
+      - add_date
+      - api_url
+      - media_count
+      - thumbnail_url
+      - title
+      - uid
+      - url
+      - user
+    PlaylistDetail:
+      type: object
+      description: Count and cover limited to the media the requesting viewer can
+        see.
+      properties:
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          maxLength: 90
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+        user_thumbnail_url:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          description: description
+        user:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          readOnly: true
+        user_display_name:
+          type: string
+          title: Full name
+          readOnly: true
+        user_bionote:
+          type: string
+          title: Biography
+          readOnly: true
+        author_is_trusted:
+          type: boolean
+          title: Trusted User
+          description: Can add unlisted and restricted videos to playlists
+          readOnly: true
+        author_is_manager:
+          type: string
+          readOnly: true
+        media_count:
+          type: string
+          readOnly: true
+        url:
+          type: string
+          readOnly: true
+        thumbnail_url:
+          type: string
+          readOnly: true
+        composite_thumbnail_url:
+          type: string
+          readOnly: true
+      required:
+      - add_date
+      - author_is_manager
+      - author_is_trusted
+      - composite_thumbnail_url
+      - media_count
+      - thumbnail_url
+      - title
+      - uid
+      - url
+      - user
+      - user_bionote
+      - user_display_name
+      - user_thumbnail_url
+    PrivateJournalNote:
+      type: object
+      properties:
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+        text:
+          type: string
+          description: text
+        timestamp_seconds:
+          type: number
+          format: double
+          minimum: 0
+          default: 0.0
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+        edit_date:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - add_date
+      - edit_date
+      - text
+      - uid
+    ProfilePrivateJournalNote:
+      type: object
+      description: |-
+        The latest note for a film on the profile "My Notes" tab. Carries media
+        context (so the card can render a thumbnail and deep-link back to the film
+        at its timestamp) and ``note_count`` — the total notes the user has on that
+        film, since the tab shows one card per film with a "View all N" link.
+
+        The per-media viewer serializer omits both because the viewer already knows
+        its own media and lists notes individually.
+      properties:
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+        text:
+          type: string
+          description: text
+        timestamp_seconds:
+          type: number
+          format: double
+          minimum: 0
+          default: 0.0
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+        edit_date:
+          type: string
+          format: date-time
+          readOnly: true
+        media:
+          type: string
+          readOnly: true
+        note_count:
+          type: string
+          readOnly: true
+      required:
+      - add_date
+      - edit_date
+      - media
+      - note_count
+      - text
+      - uid
+    ResolutionEnum:
+      enum:
+      - 2160
+      - 1440
+      - 1080
+      - 720
+      - 480
+      - 360
+      - 240
+      type: integer
+      description: |-
+        * `2160` - 2160
+        * `1440` - 1440
+        * `1080` - 1080
+        * `720` - 720
+        * `480` - 480
+        * `360` - 360
+        * `240` - 240
+    SingleMedia:
+      type: object
+      properties:
+        uid:
+          type: string
+          format: uuid
+          readOnly: true
+        analytics_revision:
+          type: string
+          readOnly: true
+        hero_measurement_token:
+          type: string
+          readOnly: true
+        page_measurement_token:
+          type: string
+          readOnly: true
+        audience_group:
+          type: string
+          readOnly: true
+        user_can_manage_media:
+          type: string
+          readOnly: true
+        url:
+          type: string
+          readOnly: true
+        user:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          readOnly: true
+        title:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+          title: More Information and Credits
+        summary:
+          type: string
+          title: Synopsis
+          description: Maximum 80 words
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+          title: Published on
+        edit_date:
+          type: string
+          format: date-time
+          readOnly: true
+        media_type:
+          allOf:
+          - $ref: '#/components/schemas/MediaTypeEnum'
+          readOnly: true
+        state:
+          allOf:
+          - $ref: '#/components/schemas/StateEnum'
+          readOnly: true
+        duration:
+          type: integer
+          readOnly: true
+        thumbnail_url:
+          type: string
+          readOnly: true
+        poster_url:
+          type: string
+          readOnly: true
+        thumbnail_time:
+          type: number
+          format: double
+          nullable: true
+          description: Time on video file that a thumbnail will be taken
+        sprites_url:
+          type: string
+          readOnly: true
+        sprite_num_secs:
+          type: string
+          readOnly: true
+        preview_url:
+          type: string
+          readOnly: true
+        author_name:
+          type: string
+          readOnly: true
+        author_profile:
+          type: string
+          readOnly: true
+        author_thumbnail:
+          type: string
+          readOnly: true
+        author_is_trusted:
+          type: string
+          readOnly: true
+        author_is_manager:
+          type: string
+          readOnly: true
+        encodings_info:
+          type: string
+          readOnly: true
+        encoding_status:
+          allOf:
+          - $ref: '#/components/schemas/EncodingStatusEnum'
+          readOnly: true
+        views:
+          type: integer
+          readOnly: true
+        likes:
+          type: integer
+          readOnly: true
+        dislikes:
+          type: integer
+          readOnly: true
+        reported_times:
+          type: integer
+          readOnly: true
+        user_featured:
+          type: boolean
+          description: Featured by the user
+        original_media_url:
+          type: string
+          readOnly: true
+        size:
+          type: string
+          readOnly: true
+          nullable: true
+        video_height:
+          type: integer
+          readOnly: true
+        enable_comments:
+          type: boolean
+          description: Whether comments will be allowed for this media
+        categories_info:
+          type: string
+          readOnly: true
+        topics_info:
+          type: string
+          readOnly: true
+        is_reviewed:
+          type: boolean
+          readOnly: true
+          title: Reviewed
+          description: Only reviewed films will appear in public listings.
+        company:
+          type: string
+          nullable: true
+          title: Production Company
+          maxLength: 300
+        website:
+          type: string
+          nullable: true
+          maxLength: 300
+        add_subtitle_url:
+          type: string
+          readOnly: true
+        edit_url:
+          type: string
+          readOnly: true
+        media_country_info:
+          type: string
+          readOnly: true
+        media_language_info:
+          type: string
+          readOnly: true
+        license_info:
+          type: string
+          readOnly: true
+        tags_info:
+          type: string
+          readOnly: true
+        content_sensitivity_info:
+          type: string
+          readOnly: true
+        hls_info:
+          type: string
+          readOnly: true
+        is_encrypted:
+          type: boolean
+          description: Enable AES-128 encryption for HLS streaming
+        subtitles_info:
+          type: string
+          readOnly: true
+        ratings_info:
+          type: string
+          readOnly: true
+        community_impacts:
+          type: string
+          readOnly: true
+        allow_download:
+          type: boolean
+          description: Whether the  original media file can be downloaded
+        year_produced:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+          nullable: true
+          description: Year media was produced
+        user_has_liked:
+          type: string
+          readOnly: true
+        user_has_reported:
+          type: string
+          readOnly: true
+        user_has_disliked:
+          type: string
+          readOnly: true
+      required:
+      - add_date
+      - add_subtitle_url
+      - analytics_revision
+      - audience_group
+      - author_is_manager
+      - author_is_trusted
+      - author_name
+      - author_profile
+      - author_thumbnail
+      - categories_info
+      - community_impacts
+      - content_sensitivity_info
+      - dislikes
+      - duration
+      - edit_date
+      - edit_url
+      - encoding_status
+      - encodings_info
+      - hero_measurement_token
+      - hls_info
+      - is_reviewed
+      - license_info
+      - likes
+      - media_country_info
+      - media_language_info
+      - media_type
+      - original_media_url
+      - page_measurement_token
+      - poster_url
+      - preview_url
+      - ratings_info
+      - reported_times
+      - size
+      - sprite_num_secs
+      - sprites_url
+      - state
+      - subtitles_info
+      - summary
+      - tags_info
+      - thumbnail_url
+      - topics_info
+      - uid
+      - url
+      - user
+      - user_can_manage_media
+      - user_has_disliked
+      - user_has_liked
+      - user_has_reported
+      - video_height
+      - views
+    StateEnum:
+      enum:
+      - private
+      - public
+      - restricted
+      - unlisted
+      type: string
+      description: |-
+        * `private` - Private
+        * `public` - Public
+        * `restricted` - Restricted
+        * `unlisted` - Unlisted
+    StatusEnum:
+      enum:
+      - waiting_approval
+      - approved
+      - rejected
+      type: string
+      description: |-
+        * `waiting_approval` - Waiting for approval
+        * `approved` - Approved
+        * `rejected` - Rejected
+    Tag:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 100
+        media_count:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+        thumbnail_url:
+          type: string
+          readOnly: true
+      required:
+      - thumbnail_url
+      - title
+    TopMessage:
+      type: object
+      properties:
+        add_date:
+          type: string
+          format: date-time
+          readOnly: true
+        text:
+          type: string
+          description: add text or html
+        active:
+          type: boolean
+      required:
+      - add_date
+      - text
+    Topic:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 100
+        media_count:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+        thumbnail_url:
+          type: string
+          readOnly: true
+      required:
+      - thumbnail_url
+      - title
+    User:
+      type: object
+      properties:
+        description:
+          type: string
+          title: Biography
+        date_added:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          title: Full name
+          maxLength: 250
+        is_featured:
+          type: boolean
+          readOnly: true
+        thumbnail_url:
+          type: string
+          readOnly: true
+        url:
+          type: string
+          readOnly: true
+        api_url:
+          type: string
+          readOnly: true
+        username:
+          type: string
+          readOnly: true
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+        advancedUser:
+          type: boolean
+          readOnly: true
+          title: Trusted User
+          description: Can add unlisted and restricted videos to playlists
+        is_editor:
+          type: boolean
+          readOnly: true
+          title: MediaCMS Editor
+          description: Can edit and manage all media content on the platform
+        is_manager:
+          type: boolean
+          readOnly: true
+          title: MediaCMS Manager
+          description: Full administrative access including users and settings
+        email_is_verified:
+          type: string
+          readOnly: true
+        media_count:
+          type: integer
+          maximum: 2147483647
+          minimum: -2147483648
+        location:
+          type: string
+          readOnly: true
+        location_country:
+          nullable: true
+          title: Country
+          oneOf:
+          - $ref: '#/components/schemas/LocationCountryEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        is_trusted:
+          type: boolean
+          readOnly: true
+      required:
+      - advancedUser
+      - api_url
+      - date_added
+      - email_is_verified
+      - is_editor
+      - is_featured
+      - is_manager
+      - is_trusted
+      - location
+      - name
+      - thumbnail_url
+      - url
+      - username
+    UserDetail:
+      type: object
+      properties:
+        description:
+          type: string
+          title: Biography
+        date_added:
+          type: string
+          format: date-time
+          readOnly: true
+        name:
+          type: string
+          title: Full name
+          maxLength: 250
+        is_featured:
+          type: boolean
+          readOnly: true
+        thumbnail_url:
+          type: string
+          readOnly: true
+        banner_thumbnail_url:
+          type: string
+          readOnly: true
+        url:
+          type: string
+          readOnly: true
+        username:
+          type: string
+          readOnly: true
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+        is_manager:
+          type: boolean
+          readOnly: true
+          title: MediaCMS Manager
+          description: Full administrative access including users and settings
+        is_editor:
+          type: boolean
+          readOnly: true
+          title: MediaCMS Editor
+          description: Can edit and manage all media content on the platform
+        is_trusted:
+          type: boolean
+          readOnly: true
+        email_is_verified:
+          type: string
+          readOnly: true
+        media_count:
+          type: integer
+          readOnly: true
+        media_info:
+          type: string
+          readOnly: true
+        api_url:
+          type: string
+          readOnly: true
+        edit_url:
+          type: string
+          readOnly: true
+        default_channel_edit_url:
+          type: string
+          readOnly: true
+        institution:
+          type: string
+          maxLength: 250
+        title:
+          type: string
+          maxLength: 250
+        location:
+          type: string
+          maxLength: 250
+        location_country:
+          nullable: true
+          title: Country
+          oneOf:
+          - $ref: '#/components/schemas/LocationCountryEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        home_page:
+          title: Website
+          description: Link to your website, blog, or online portfolio
+          oneOf:
+          - type: string
+            format: uri
+            maxLength: 250
+          - type: string
+            maxLength: 0
+        social_media_links:
+          type: string
+          description: Comma separated list of URLs
+        location_info:
+          type: string
+          readOnly: true
+      required:
+      - api_url
+      - banner_thumbnail_url
+      - date_added
+      - default_channel_edit_url
+      - edit_url
+      - email_is_verified
+      - is_editor
+      - is_featured
+      - is_manager
+      - is_trusted
+      - location_info
+      - media_count
+      - media_info
+      - thumbnail_url
+      - url
+      - username
+  securitySchemes:
+    tokenAuth:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: Token-based authentication with required prefix "Token"

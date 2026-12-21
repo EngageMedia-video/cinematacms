@@ -1,4 +1,4 @@
-.PHONY: docker-up docker-down docker-restart docker-logs docker-ps docker-clean docker-build docker-shell-db docker-shell-redis test-db-up test-db-stop sync help dev-server start-celery-beat stop-celery-beat start-celery-long stop-celery-long start-celery-short stop-celery-short start-celery-whisper stop-celery-whisper celery-beat-start celery-beat-stop celery-beat-restart celery-long-start celery-long-stop celery-long-restart celery-short-start celery-short-stop celery-short-restart celery-whisper-start celery-whisper-stop celery-whisper-restart celery-start-all celery-stop-all celery-restart-all celery-status frontend-build frontend-dev storybook storybook-build storybook-test design-system frontend-clean quick-build test lint agent-check test-ci
+.PHONY: docker-up docker-down docker-restart docker-logs docker-ps docker-clean docker-build docker-shell-db docker-shell-redis test-db-up test-db-stop sync help dev-server start-celery-beat stop-celery-beat start-celery-long stop-celery-long start-celery-short stop-celery-short start-celery-whisper stop-celery-whisper celery-beat-start celery-beat-stop celery-beat-restart celery-long-start celery-long-stop celery-long-restart celery-short-start celery-short-stop celery-short-restart celery-whisper-start celery-whisper-stop celery-whisper-restart celery-start-all celery-stop-all celery-restart-all celery-status frontend-build frontend-dev storybook storybook-build storybook-test design-system frontend-clean quick-build test lint agent-check test-ci openapi-schema
 
 # Docker compose file to use
 COMPOSE_FILE = docker-compose.dev.yml
@@ -59,6 +59,7 @@ help:
 	@echo "  make lint            - Run pre-commit on all files"
 	@echo "  make agent-check     - Run the shared baseline verification"
 	@echo "  make test-ci         - Run tests with --keepdb --parallel (CI mode)"
+	@echo "  make openapi-schema  - Regenerate config/contracts/openapi.yaml from the DRF views"
 	@echo ""
 	@echo "Celery Commands:"
 	@echo "  make celery-beat-start    - Start Celery beat scheduler"
@@ -337,6 +338,9 @@ agent-check:
 	node .github/scripts/analytics-coverage.mjs
 	node --test .github/scripts/analytics-coverage.test.mjs .github/scripts/analytics-declaration.test.mjs
 	uv run python scripts/validate_observability_coverage.py
+
+openapi-schema:
+	SECRET_KEY=openapi-schema-only DJANGO_SETTINGS_MODULE=$(TEST_SETTINGS) uv run python manage.py spectacular --file config/contracts/openapi.yaml
 
 test-ci:
 	@echo "Running tests with --keepdb --parallel..."
