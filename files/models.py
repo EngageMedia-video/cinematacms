@@ -3440,7 +3440,15 @@ def encoding_file_save(sender, instance, created, **kwargs):
                 instance.delete()
                 return False
             if _encoded_chunks_when_complete(instance, expected_chunk_paths) is not None:
-                finalize_chunk_group(instance, expected_chunk_paths)
+                try:
+                    finalize_chunk_group(instance, expected_chunk_paths)
+                except ChunkMergeError as error:
+                    # The save that completed the group is the encode task's. Raising a failure that
+                    # another run can clear, such as a worker shutdown stopping the concat, would let
+                    # EncodingTask.on_failure fail the whole group; recover_stalled_chunk_groups merges it.
+                    if not error.retryable:
+                        raise
+                    logger.warning("Merge of the chunk group of encoding %s failed; recovery retries it", instance.pk)
     else:
         if instance.status in ["fail", "success"]:
             instance.media.post_encode_actions(encoding=instance, action="add")

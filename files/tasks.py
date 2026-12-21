@@ -880,7 +880,7 @@ def produce_sprite_from_video(friendly_token):
 
 
 @task(name="create_hls", queue="long_tasks")
-def create_hls(friendly_token):
+def create_hls(friendly_token, follow_up=False):
     if not hasattr(settings, "MP4HLS_COMMAND"):
         logger.error("Bento4 mp4hls command is missing from configuration")
         record_domain_outcome("hls", "failed", "configuration_error")
@@ -913,9 +913,17 @@ def create_hls(friendly_token):
     lock_key = f"create_hls_lock_{p}"
     pending_key = f"create_hls_pending_{p}"
     timeout_retry_key = f"create_hls_timeout_retries_{p}"
+    if follow_up and not hls_coordination_cache.get(pending_key):
+        return True  # a lock holder ran the follow-up when it released the lock
     lock_token = produce_friendly_token()
     if not hls_coordination_cache.add(lock_key, lock_token, timeout=HLS_LOCK_TIMEOUT):
         hls_coordination_cache.set(pending_key, "1", timeout=HLS_PENDING_RETRY_TIMEOUT)
+        # The holder runs the follow-up when it releases the lock, but misses this request when it
+        # lands after the holder's last look at the pending flag, or when the holder dies. This
+        # check runs once the holder's lock has released or expired, and catches both.
+        create_hls.apply_async(  # pyright: ignore[reportCallIssue]
+            args=[friendly_token], kwargs={"follow_up": True}, countdown=HLS_LOCK_TIMEOUT
+        )
         logger.info("create_hls already running for media %s, queued follow-up run", friendly_token)
         record_domain_outcome("hls", "retried", "lock_held")
         return True
@@ -927,7 +935,9 @@ def create_hls(friendly_token):
         # already exists (unless --force), so only the parent may be created here.
         os.makedirs(uid_dir, exist_ok=True)
 
-        files = [f.media_file.path for f in encodings if f.media_file]
+        # Query again under the lock, so a run whose first query predates an overlapping run's
+        # commit cannot publish the older set of renditions after it.
+        files = [f.media_file.path for f in encodings.all() if f.media_file]
         encryption_flags = []
         new_encryption_key = None
         if media.is_encrypted:
