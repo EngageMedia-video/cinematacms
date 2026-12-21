@@ -58,6 +58,7 @@ e2e = [
 dev = [
     "basedpyright>=1.39.10",
     "coverage[toml]>=7.6,<8",
+    "hypothesis>=6.177.1",
     "pre-commit>=4.6.2",
     "ruff>=0.16.5",
 ]

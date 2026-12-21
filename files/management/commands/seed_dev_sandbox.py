@@ -239,16 +239,16 @@ class Command(BaseCommand):
                     )
 
         if options["reset"]:
-            self.reset()
+            self.reset()  # pyright: ignore[reportCallIssue]
         if options["skip_fixture"]:
             self.stdout.write("Skipped the synthetic video (--skip-fixture)")
         else:
             self.ensure_fixture()
 
-        with transaction.atomic():
+        with transaction.atomic():  # pyright: ignore[reportGeneralTypeIssues]
             self.ensure_base_data()
             users = {spec.username: self.ensure_user(spec) for spec in USERS}
-            license_ = License.objects.get_or_create(title=LICENSE_TITLE, defaults={"url": LICENSE_URL})[0]
+            license_ = License.objects.get_or_create(title=LICENSE_TITLE, defaults={"url": LICENSE_URL})[0]  # pyright: ignore[reportAttributeAccessIssue]
             media = {
                 spec.friendly_token: self.ensure_media(spec, users[CREATOR.username], users[STAFF.username], license_)
                 for spec in MEDIA
@@ -259,7 +259,7 @@ class Command(BaseCommand):
                 call_command(command, **self.quiet)
 
         self.stdout.write(
-            self.style.SUCCESS(
+            self.style.SUCCESS(  # pyright: ignore[reportAttributeAccessIssue]
                 f"Sandbox ready: {len(USERS)} accounts, {len(MEDIA)} media, 1 playlist. {_accounts_help()}"
             )
         )
@@ -292,7 +292,7 @@ class Command(BaseCommand):
     def ensure_base_data(self):
         fixtures = Path(settings.BASE_DIR) / "fixtures"
         for model, fixture in BASE_FIXTURES:
-            if not model.objects.exists():
+            if not model.objects.exists():  # pyright: ignore[reportAttributeAccessIssue]
                 call_command("loaddata", str(fixtures / fixture), **self.quiet)
         for command in BASE_COMMANDS:
             call_command(command, **self.quiet)
@@ -328,23 +328,23 @@ class Command(BaseCommand):
             )
             with media_init_skipped():
                 media.save(initial_state=spec.visibility)
-        if media.license_id != license_.pk:
+        if media.license_id != license_.pk:  # pyright: ignore[reportAttributeAccessIssue]
             media.license = license_
             media.save(update_fields=["license"])
         change_listing(media, staff, visibility=spec.visibility, approved=spec.approved, encoding_status="success")
-        category = Category.objects.filter(slug="documentary").first()
+        category = Category.objects.filter(slug="documentary").first()  # pyright: ignore[reportAttributeAccessIssue]
         if category is not None:
-            media.category.add(category)
-        topic = Topic.objects.order_by("title").first()
+            media.category.add(category)  # pyright: ignore[reportAttributeAccessIssue]
+        topic = Topic.objects.order_by("title").first()  # pyright: ignore[reportAttributeAccessIssue]
         if topic is not None:
-            media.topics.add(topic)
+            media.topics.add(topic)  # pyright: ignore[reportAttributeAccessIssue]
         return media
 
     def ensure_playlist(self, creator, media):
-        playlist, _ = Playlist.objects.get_or_create(
+        playlist, _ = Playlist.objects.get_or_create(  # pyright: ignore[reportAttributeAccessIssue]
             friendly_token=PLAYLIST_TOKEN, user=creator, defaults={"title": PLAYLIST_TITLE}
         )
         for ordering, token in enumerate(PLAYLIST_MEDIA, start=1):
-            PlaylistMedia.objects.update_or_create(
+            PlaylistMedia.objects.update_or_create(  # pyright: ignore[reportAttributeAccessIssue]
                 playlist=playlist, media=media[token], defaults={"ordering": ordering}
             )

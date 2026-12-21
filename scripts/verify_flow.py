@@ -308,7 +308,10 @@ def ensure_default_images():
 
     from users.models import Channel, User
 
-    for field, size in ((User._meta.get_field("logo"), (96, 96)), (Channel._meta.get_field("banner_logo"), (900, 200))):
+    for field, size in (
+        (User._meta.get_field("logo"), (96, 96)),  # pyright: ignore[reportAttributeAccessIssue]
+        (Channel._meta.get_field("banner_logo"), (900, 200)),  # pyright: ignore[reportAttributeAccessIssue]
+    ):
         path = Path(settings.MEDIA_ROOT) / field.default
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -414,7 +417,7 @@ def upload_and_play(session):
     page.locator("input[type=file]").first.set_input_files(str(upload))
 
     def latest_upload():
-        row = UploadSession.objects.filter(user=creator, created_at__gte=since).order_by("-created_at").first()
+        row = UploadSession.objects.filter(user=creator, created_at__gte=since).order_by("-created_at").first()  # pyright: ignore[reportAttributeAccessIssue]
         return row and {"status": row.status, "result_url": row.result_url, "uuid": str(row.uuid)}
 
     upload_row = poll(
@@ -547,7 +550,7 @@ def watch(context, page, monitor, inject):
 
 
 def sync_playwright():
-    from playwright.sync_api import sync_playwright as start
+    from playwright.sync_api import sync_playwright as start  # pyright: ignore[reportMissingImports]
 
     return start()
 
@@ -645,7 +648,7 @@ def artifact_names(out_dir):
 
 
 def parse_args(argv):
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("flow", choices=[*FLOWS, "all"], help="the flow to run, or all of them")
     parser.add_argument(
         "--inject",

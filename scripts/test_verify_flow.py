@@ -190,6 +190,7 @@ class RunTests(unittest.TestCase):
         code, printed, run_dir = self.run_main(clean)
         self.assertEqual(code, 0)
         self.assertEqual(printed["ok"], True)
+        assert run_dir is not None
         self.assertEqual(
             sorted(p.name for p in run_dir.iterdir()),
             [
@@ -212,6 +213,7 @@ class RunTests(unittest.TestCase):
         code, printed, run_dir = self.run_main(logs_console_error)
         self.assertEqual(code, 1)
         self.assertFalse(printed["ok"])
+        assert run_dir is not None
         self.assertTrue((run_dir / "trace.zip").exists())
         self.assertEqual(
             self.summary(run_dir)["violations"],
@@ -221,6 +223,7 @@ class RunTests(unittest.TestCase):
     def test_an_http_500_exits_1_and_keeps_the_trace(self):
         code, _, run_dir = self.run_main(answers_500)
         self.assertEqual(code, 1)
+        assert run_dir is not None
         self.assertTrue((run_dir / "trace.zip").exists())
         self.assertEqual(
             self.summary(run_dir)["violations"],
@@ -230,6 +233,7 @@ class RunTests(unittest.TestCase):
     def test_a_failed_check_exits_1_and_keeps_the_trace(self):
         code, _, run_dir = self.run_main(fails_a_check)
         self.assertEqual(code, 1)
+        assert run_dir is not None
         self.assertTrue((run_dir / "trace.zip").exists())
         self.assertFalse(self.summary(run_dir)["ok"])
         self.assertEqual(self.summary(run_dir)["violations"][0]["kind"], "check")
@@ -295,7 +299,7 @@ class MonitorTests(unittest.TestCase):
         )
 
 
-def ffprobe_report(codec="h264", duration="2.005000", format_name="mov,mp4,m4a,3gp,3g2,mj2"):
+def ffprobe_report(codec="h264", duration: str | None = "2.005000", format_name="mov,mp4,m4a,3gp,3g2,mj2"):
     return {
         "streams": [
             {"codec_type": "video", "codec_name": codec, "width": 320, "height": 240},
