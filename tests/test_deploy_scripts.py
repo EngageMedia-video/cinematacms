@@ -128,9 +128,12 @@ def gunicorn_settings(environment):
 
 
 APPLICATION_PASS = "proxy_pass http://cinematacms_app;"
-# The systemctl calls with which restart_script.sh and rollback.sh restart the application.
+WEBSOCKET_UNIT = PROJECT_ROOT / "deploy/cinematacms-ws.service"
+# The systemctl calls with which restart_script.sh and rollback.sh restart the application
+# of a release that has the WebSocket unit.
 APPLICATION_RESTART = [
     "systemctl restart mediacms",
+    "systemctl restart cinematacms-ws",
     "systemctl reload-or-restart nginx",
     "systemctl restart celery_long celery_short celery_whisper celery_email celery_beat",
 ]
@@ -201,7 +204,12 @@ class NginxConfigTests(unittest.TestCase):
             PROJECT_ROOT / "deploy/observability/templates/nginx-app-metrics.conf",
         ]
 
-        targets = [target for config in configs for target in proxy_pass_targets(config.read_text())]
+        targets = [
+            target
+            for config in configs
+            for target in proxy_pass_targets(config.read_text())
+            if target != "cinematacms_ws"
+        ]
 
         self.assertEqual(len(targets), 9)
         self.assertEqual({upstreams[target] for target in targets}, {gunicorn_bind()})
@@ -305,6 +313,64 @@ class NginxConfigTests(unittest.TestCase):
         directives = re.findall(r"\bclient_max_body_size\s+\S+;", "\n".join(configs))
 
         self.assertEqual(directives, ["client_max_body_size 5800M;"])
+
+    def test_websocket_location_passes_the_upgrade_to_the_address_uvicorn_listens_on(self):
+        snippet = (PROJECT_ROOT / "deploy/nginx/cinematacms-websocket.conf").read_text()
+        http_policy = (PROJECT_ROOT / "deploy/nginx/cinematacms-http.conf").read_text()
+        location = re.fullmatch(r"(?s).*location \^~ /ws/ \{(?P<body>[^{}]*)\}\s*", snippet)
+        connection_map = re.search(r"map \$http_upgrade \$cinematacms_connection_upgrade \{([^}]*)\}", http_policy)
+
+        self.assertIsNotNone(location, snippet)
+        body = location.group("body")
+        self.assertIn("include /etc/nginx/snippets/cinematacms-proxy.conf;", body)
+        self.assertIn("proxy_http_version 1.1;", body)
+        self.assertIn("proxy_set_header Upgrade $http_upgrade;", body)
+        self.assertIn("proxy_set_header Connection $cinematacms_connection_upgrade;", body)
+        self.assertIn("proxy_read_timeout 3600s;", body)
+        self.assertIn("proxy_send_timeout 3600s;", body)
+        self.assertIsNotNone(connection_map)
+        self.assertEqual(
+            dict(re.findall(r"(\S+)\s+(\w+);", connection_map.group(1))), {"default": "upgrade", '""': "close"}
+        )
+        (target,) = proxy_pass_targets(body)
+        self.assertEqual(nginx_upstreams(PROJECT_ROOT / "deploy/nginx")[target], uvicorn_bind())
+
+    def test_every_server_with_a_root_location_includes_the_websocket_location(self):
+        site_config = (PROJECT_ROOT / "deploy/mediacms.io").read_text()
+        servers = re.split(r"(?m)^server \{", site_config)[1:]
+
+        self.assertEqual(len(servers), 2)
+        for server in servers:
+            with self.subTest(server=server[:40]):
+                self.assertIn("location / {", server)
+                self.assertEqual(server.count("include /etc/nginx/snippets/cinematacms-websocket.conf;"), 1)
+
+
+def uvicorn_bind():
+    """The address in the start command of the WebSocket unit."""
+    arguments = shlex.split(re.search(r"(?m)^ExecStart=(.*)$", WEBSOCKET_UNIT.read_text())[1])
+    return f"{arguments[arguments.index('--host') + 1]}:{arguments[arguments.index('--port') + 1]}"
+
+
+class WebsocketUnitTests(unittest.TestCase):
+    def test_unit_runs_one_uvicorn_of_the_asgi_application_as_the_web_server_user(self):
+        unit = WEBSOCKET_UNIT.read_text()
+        web_unit = (PROJECT_ROOT / "deploy/mediacms.service").read_text()
+        arguments = shlex.split(re.search(r"(?m)^ExecStart=(.*)$", unit)[1])
+
+        self.assertEqual(arguments[:2], ["/home/cinemata/venv/bin/uvicorn", "cms.asgi:application"])
+        self.assertEqual(uvicorn_bind(), "127.0.0.1:9002")
+        self.assertNotIn("--workers", arguments)
+        self.assertIn("--proxy-headers", arguments)
+        self.assertEqual(arguments[arguments.index("--forwarded-allow-ips") + 1], "127.0.0.1")
+        for directive in ("User=www-data", "Group=www-data", "EnvironmentFile=/etc/cinematacms/app.env"):
+            with self.subTest(directive=directive):
+                self.assertIn(f"\n{directive}\n", unit)
+        self.assertEqual(
+            re.search(r"(?m)^WorkingDirectory=.*$", unit)[0], re.search(r"(?m)^WorkingDirectory=.*$", web_unit)[0]
+        )
+        self.assertIn("\nRestart=always\n", unit)
+        self.assertIn("\nWantedBy=multi-user.target\n", unit)
 
 
 class GunicornConfigTests(unittest.TestCase):
@@ -1502,7 +1568,15 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertRegex(app_env, r"EMAIL_RECIPIENT_HMAC_KEY=[A-Za-z0-9_-]{40,}")
         self.assertRegex(app_env, r"MEDIA_ACTION_IP_HMAC_KEY=[A-Za-z0-9_-]{40,}")
         self.assertFalse((self.deploy_root / "etc/cinematacms/observability.env").exists())
-        for unit in ("mediacms", "celery_long", "celery_short", "celery_whisper", "celery_email", "celery_beat"):
+        for unit in (
+            "mediacms",
+            "cinematacms-ws",
+            "celery_long",
+            "celery_short",
+            "celery_whisper",
+            "celery_email",
+            "celery_beat",
+        ):
             unit_text = (self.deploy_root / f"etc/systemd/system/{unit}.service").read_text()
             self.assertIn("EnvironmentFile=/etc/cinematacms/app.env", unit_text)
         site = (self.deploy_root / "etc/nginx/sites-available/mediacms.io").read_text()
@@ -1513,7 +1587,16 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertIn("ssl_certificate_key  /etc/cinematacms/tls/placeholder-privkey.pem;", site)
         self.assertEqual(site.count("cinematacms-metrics.conf"), 2)
         self.assertEqual(site.count("cinematacms-rate-limits.conf"), 2)
+        self.assertEqual(site.count("include /etc/nginx/snippets/cinematacms-websocket.conf;"), 2)
         self.assertTrue((self.deploy_root / "etc/nginx/snippets/cinematacms-rate-limits.conf").is_file())
+        self.assertEqual(
+            (self.deploy_root / "etc/nginx/snippets/cinematacms-websocket.conf").read_text(),
+            (PROJECT_ROOT / "deploy/nginx/cinematacms-websocket.conf").read_text(),
+        )
+        self.assertEqual(
+            (self.deploy_root / "etc/nginx/conf.d/cinematacms-ws-upstream.conf").read_text(),
+            (PROJECT_ROOT / "deploy/nginx/cinematacms-ws-upstream.conf").read_text(),
+        )
         logrotate = (self.deploy_root / "etc/logrotate.d/cinematacms-nginx").read_text()
         self.assertIn("/var/log/cinematacms/nginx/*.log", logrotate)
         log_dir = self.deploy_root / "var/log/cinematacms/nginx"
@@ -1589,7 +1672,9 @@ class ApplyReleaseConfigTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         commands = self.command_log.read_text().splitlines()
-        application_services = "mediacms celery_long celery_short celery_whisper celery_email celery_beat"
+        application_services = (
+            "mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat"
+        )
         self.assertIn(f"systemctl enable {application_services}", commands)
         self.assertIn(f"systemctl restart {application_services}", commands)
         self.assertNotIn(f"systemctl enable --now {application_services}", commands)
@@ -1616,7 +1701,7 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         commands = self.command_log.read_text().splitlines()
         self.assertIn(
-            "systemctl restart mediacms celery_long celery_short celery_whisper celery_email celery_beat",
+            "systemctl restart mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat",
             commands,
         )
         self.assertNotIn("systemctl reload-or-restart nginx", commands)
@@ -1969,6 +2054,7 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         site = site_path.read_text()
         self.assertEqual(site.count("cinematacms-metrics.conf"), 2)
         self.assertEqual(site.count("cinematacms-rate-limits.conf"), 2)
+        self.assertEqual(site.count("cinematacms-websocket.conf"), 2)
         self.assertIn("# retained Certbot configuration", site)
         updated_app_env = app_env_path.read_text()
         self.assertIn("EMAIL_HOST=smtp.example.org", updated_app_env)
@@ -1981,6 +2067,20 @@ class ApplyReleaseConfigTests(unittest.TestCase):
             original_value = next(line for line in original_app_env.splitlines() if line.startswith(f"{key}="))
             self.assertIn(original_value, updated_app_env)
         self.assertFalse((self.deploy_root / "etc/nginx/conf.d/cloudflare_real_ip.conf").exists())
+
+    def test_apply_adds_the_websocket_location_to_each_server_of_an_earlier_site(self):
+        site_path = self.apply_new_site()
+        include = "    include /etc/nginx/snippets/cinematacms-websocket.conf;\n"
+        site_path.write_text(site_path.read_text().replace(include, ""))
+
+        second = self.run_updater("--no-restart")
+        third = self.run_updater("--no-restart")
+
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(third.returncode, 0, third.stderr)
+        site = site_path.read_text()
+        self.assertEqual(site.count(include), 2)
+        self.assertEqual(site.count(include + "    location / {"), 2)
 
     GUNICORN_PASS = (
         "        include /etc/nginx/snippets/cinematacms-proxy.conf;\n"
@@ -3340,7 +3440,7 @@ class RestartScriptTests(unittest.TestCase):
 
     def test_restart_installs_and_starts_every_application_unit(self):
         script = RESTART_SCRIPT.read_text()
-        units = "mediacms celery_long celery_short celery_whisper celery_email celery_beat"
+        units = "mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat"
 
         self.assertIn("set -e", script)
         self.assertIn("deploy/apply-release-config.sh --no-restart", script)
@@ -3465,9 +3565,12 @@ class RestartScriptTests(unittest.TestCase):
             [leg["python"] for leg in job["strategy"]["matrix"]["include"] if leg["uploads-coverage"]], ["3.14"]
         )
 
-    def run_with_service_restart_armed(self, command, *, failing_systemctl=""):
+    def run_with_service_restart_armed(self, command, *, failing_systemctl="", release_has_websocket_unit=True):
         fake_bin = self.test_root / "bin"
         fake_bin.mkdir(exist_ok=True)
+        if release_has_websocket_unit:
+            (self.test_root / "deploy").mkdir(exist_ok=True)
+            shutil.copy(WEBSOCKET_UNIT, self.test_root / "deploy")
         command_log = self.test_root / "commands.log"
         systemctl = fake_bin / "systemctl"
         systemctl.write_text(
@@ -3545,9 +3648,28 @@ class RestartScriptTests(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(commands[:3], APPLICATION_RESTART)
-        self.assertEqual(commands[3:], ["systemctl daemon-reload", *APPLICATION_RESTART])
+        self.assertEqual(commands[: len(APPLICATION_RESTART)], APPLICATION_RESTART)
+        self.assertEqual(commands[len(APPLICATION_RESTART) :], ["systemctl daemon-reload", *APPLICATION_RESTART])
         self.assertIn("Restart them by hand", result.stderr)
+
+    def test_rollback_to_a_release_without_the_websocket_unit_stops_it(self):
+        # That release has no cms/asgi.py, so the unit would fail and restart forever.
+        # systemctl fails when the unit was never installed, which must not fail the rollback.
+        result, commands = self.run_with_service_restart_armed(
+            "restart_application_services; trap - EXIT",
+            failing_systemctl="systemctl disable --now cinematacms-ws",
+            release_has_websocket_unit=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            commands,
+            [
+                "systemctl restart mediacms",
+                "systemctl disable --now cinematacms-ws",
+                *APPLICATION_RESTART[2:],
+            ],
+        )
 
     def test_deploy_restarts_services_once_packages_may_have_changed(self):
         script = RESTART_SCRIPT.read_text()
@@ -3851,7 +3973,7 @@ only_linux_swaps_a_directory_for_a_link = unittest.skipUnless(
 class StaticReleaseTests(unittest.TestCase):
     OLD_REVISION = "0" * 40
     NEW_REVISION = "a" * 40
-    UNITS = "mediacms celery_long celery_short celery_whisper celery_email celery_beat"
+    UNITS = "mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat"
     # Changes nothing on a host whose /home/cinemata/venv exists.
     LINKS_A_LEGACY_VENV = "deploy/migrate-python-runtime.sh --adopt-legacy-venv"
     ACTIVATE = (
@@ -4019,7 +4141,7 @@ class StaticReleaseTests(unittest.TestCase):
     def host_checkout(self, **other_commands):
         checkout = self.test_root / "cinematacms"
         (checkout / "deploy").mkdir(parents=True)
-        for tool in (FRONTEND_ARTIFACT_TOOL, PATH_EXCHANGE_TOOL):
+        for tool in (FRONTEND_ARTIFACT_TOOL, PATH_EXCHANGE_TOOL, WEBSOCKET_UNIT):
             shutil.copy(tool, checkout / "deploy")
         (checkout / "frontend").mkdir()
         write_tree(checkout / "cms", {"__init__.py": "", "settings.py": self.SETTINGS})
@@ -4597,7 +4719,9 @@ class StaticReleaseTests(unittest.TestCase):
                 )
 
                 self.assertEqual(result.returncode, -getattr(signal, f"SIG{name}"), result.stderr)
-                self.assertEqual(steps[-4:], ["systemctl daemon-reload", *APPLICATION_RESTART])
+                self.assertEqual(
+                    steps[-len(APPLICATION_RESTART) - 1 :], ["systemctl daemon-reload", *APPLICATION_RESTART]
+                )
                 self.assertEqual(
                     (
                         read_tree(self.test_root / "collected-at-restart"),

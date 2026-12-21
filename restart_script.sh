@@ -308,9 +308,21 @@ reset_app_ownership() {
 restart_application_services() {
   local status=0
   systemctl restart mediacms || status=$?
+  restart_websocket_service || status=$?
   systemctl reload-or-restart nginx || status=$?
   systemctl restart celery_long celery_short celery_whisper celery_email celery_beat || status=$?
   return "$status"
+}
+
+# rollback.sh runs the restart_application_services of the release it leaves, and
+# installs no unit. A release without deploy/cinematacms-ws.service has no
+# cms/asgi.py, so its unit would fail and restart forever.
+restart_websocket_service() {
+  if [ -f deploy/cinematacms-ws.service ]; then
+    systemctl restart cinematacms-ws
+  else
+    systemctl disable --now cinematacms-ws >/dev/null 2>&1 || true
+  fi
 }
 
 # Bash runs the EXIT trap at once when a signal reaches only this shell, while a
@@ -415,14 +427,14 @@ reset_app_ownership
 
 # Reload systemd unit files in case service definitions changed
 echo "Reloading systemd daemon..."
-for unit in mediacms celery_long celery_short celery_whisper celery_email celery_beat; do
+for unit in mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat; do
   install -m 0644 "deploy/$unit.service" "/etc/systemd/system/$unit.service"
 done
 systemctl daemon-reload
 
 # Restart services
 echo "Restarting services..."
-systemctl enable mediacms celery_long celery_short celery_whisper celery_email celery_beat
+systemctl enable mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
 restart_application_services
 trap - EXIT
 

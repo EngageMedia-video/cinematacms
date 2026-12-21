@@ -1,0 +1,18 @@
+[Unit]
+Description=CinemataCMS WebSocket server (uvicorn)
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/home/cinemata/cinematacms
+EnvironmentFile=/etc/cinematacms/app.env
+# One process serves /ws/ only; gunicorn in mediacms.service serves every page.
+# The port is the server of deploy/nginx/cinematacms-ws-upstream.conf. The
+# application has no lifespan handler.
+ExecStart=/home/cinemata/venv/bin/uvicorn cms.asgi:application --host 127.0.0.1 --port 9002 --proxy-headers --forwarded-allow-ips 127.0.0.1 --lifespan off
+TimeoutStopSec=30s
+RestartSec=3
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

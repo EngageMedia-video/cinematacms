@@ -47,10 +47,11 @@ fail. A Celery worker in that state can lose its tracing, which
 `CinemataTracingUnconfigured` reports (see the
 [observability contract](../docs/technical/observability-contract.md#traces-and-logs)).
 
-`restart_script.sh` and `rollback.sh` restart the six application units
-(`mediacms`, `celery_long`, `celery_short`, `celery_whisper`, `celery_email`,
-and `celery_beat`) once `pip install -r requirements.txt` starts. They restart
-`mediacms` first, then reload nginx, then restart the Celery units, so nginx
+`restart_script.sh` and `rollback.sh` restart the seven application units
+(`mediacms`, `cinematacms-ws`, `celery_long`, `celery_short`, `celery_whisper`,
+`celery_email`, and `celery_beat`) once `pip install -r requirements.txt`
+starts. They restart `mediacms` and `cinematacms-ws` first, then reload nginx,
+then restart the Celery units, so nginx
 serves the new site configuration as soon as gunicorn listens. A failed nginx
 reload fails the deploy, and the Celery units still restart. They restart
 the units even when a later step fails or the script receives `SIGTERM` or
@@ -62,11 +63,11 @@ After a failed frontend build or migration, the units therefore run the new
 code with the previous static files or a partly migrated database. Fix the
 failure and run `restart_script.sh` again, or run `rollback.sh`.
 
-If you change the Python packages by hand, restart all six units before you do
+If you change the Python packages by hand, restart all seven units before you do
 anything else:
 
 ```bash
-sudo systemctl restart mediacms celery_long celery_short celery_whisper celery_email celery_beat
+sudo systemctl restart mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
 ```
 
 ## Size the process budget for a small server
@@ -349,7 +350,7 @@ take in step 2.
    upgrade:
 
    ```bash
-   sudo systemctl stop mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   sudo systemctl stop mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
    ```
 
 ### Run the upgrade
@@ -380,7 +381,7 @@ take in step 2.
 
    ```bash
    systemctl --failed
-   systemctl status nginx redis-server postgresql mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   systemctl status nginx redis-server postgresql mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
    ```
 
 3. Re-enable each third-party source that you recorded, with its Ubuntu 24.04
@@ -457,6 +458,12 @@ The deployment files split nginx ownership as follows:
   `X-Forwarded-Proto`. Each line replaces what the client sent, except that
   `cinematacms-http.conf` keeps the scheme that Cloudflare reports. See
   [Application server](#application-server).
+- `deploy/nginx/cinematacms-websocket.conf` owns the `/ws/` location in each
+  server. It passes WebSocket upgrades to the `cinematacms_ws` upstream, which
+  `deploy/nginx/cinematacms-ws-upstream.conf` points at `127.0.0.1:9002`, and
+  waits up to an hour between messages in either direction.
+  `cinematacms-http.conf` maps the `Upgrade` header to the `Connection` header
+  it sends. See [WebSocket server](#websocket-server).
 - `deploy/nginx/cinematacms-metrics.conf` owns the loopback-only `/metrics`
   location. It is not a user-request path, so it keeps the nginx proxy timeout
   defaults.
@@ -614,6 +621,47 @@ Requests fail with `502` between the restart of `mediacms` and the reload of
 nginx, usually for a few seconds. Then reverse the migrations that the dry run
 listed, as its warning describes.
 
+## WebSocket server
+
+`deploy/cinematacms-ws.service` runs one uvicorn process on `127.0.0.1:9002`,
+as `www-data`, with the same `app.env` as gunicorn. It serves `cms/asgi.py`,
+which answers WebSocket connections under `/ws/` and nothing else; gunicorn
+keeps every page. It accepts a connection only when its `Origin` is a host in
+`ALLOWED_HOSTS`. Consumers share messages through the Redis at
+`REDIS_LOCATION`, the one that holds the cache.
+
+`/ws/ping/` answers `ping` with `pong`. Check a server through nginx:
+
+```bash
+sudo -u www-data /home/cinemata/venv/bin/python - video.example.org <<'PY'
+import asyncio, sys
+from websockets import connect
+
+async def ping(host):
+    async with connect(f"wss://{host}/ws/ping/", origin=f"https://{host}") as ws:
+        await ws.send("ping")
+        print(await ws.recv())
+
+asyncio.run(ping(sys.argv[1]))
+PY
+```
+
+It prints `pong`. A restart of `cinematacms-ws` closes every open connection,
+and clients reconnect.
+
+The first deploy of this unit runs the `restart_script.sh` of the release it
+replaces. The updater installs the unit, but that script neither enables nor
+starts it, so `/ws/` answers `502` until the next deploy. Start it at once
+with:
+
+```bash
+sudo systemctl enable --now cinematacms-ws
+```
+
+`rollback.sh` to a release without `deploy/cinematacms-ws.service` stops and
+disables the unit, because that release has no `cms/asgi.py` for it to run.
+The next deploy enables it again.
+
 ## Apply release configuration
 
 The installer saves the selected domain, proxy, and observability modes in
@@ -627,8 +675,8 @@ sudo ./deploy/apply-release-config.sh
 The updater performs these actions:
 
 1. Backs up every file that it changes under `/var/backups/cinematacms/`.
-2. Installs the nginx request policy, metrics restriction, and selected proxy
-   config.
+2. Installs the nginx request policy, metrics restriction, WebSocket location,
+   and selected proxy config.
 3. Installs the application and observability systemd units.
 4. Runs `nginx -t`.
 5. Restores the backup if nginx rejects the configuration.
@@ -708,7 +756,7 @@ migration from commit `52e0ac01` before it deploys anything newer.
 
    ```bash
    /home/cinemata/venv/bin/python --version
-   systemctl status mediacms celery_long celery_short celery_whisper celery_email celery_beat
+   systemctl status mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
    ```
 
 4. Deploy the newer release as usual.
@@ -800,7 +848,7 @@ second copy of the data, and the script checks it first.
    dump. A dump taken before the clients stop misses their last writes:
 
    ```bash
-   sudo systemctl stop mediacms celery_beat celery_email celery_long celery_short celery_whisper
+   sudo systemctl stop mediacms cinematacms-ws celery_beat celery_email celery_long celery_short celery_whisper
    sudo systemctl stop postgres-exporter  # if local observability is installed
    ```
 
