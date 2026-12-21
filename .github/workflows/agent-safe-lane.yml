@@ -1,0 +1,57 @@
+name: Agent-safe lane
+
+# Holds pull requests labelled agent-safe to docs/technical/agent-safe-lane.md.
+# It runs on pull_request, never pull_request_target, with a read-only token,
+# and it runs the base branch's copy of the checker so a pull request cannot
+# change the guard that judges it.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: agent-safe-lane-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  lane:
+    name: Agent-safe lane
+    if: contains(github.event.pull_request.labels.*.name, 'agent-safe')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Take the checker from the base branch
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git show "$BASE_SHA:scripts/check_agent_safe_lane.py" > "$RUNNER_TEMP/check_agent_safe_lane.py"
+
+      - name: Error budget of the last 10 merged agent-safe pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr list --repo "$GITHUB_REPOSITORY" --label agent-safe --state merged --limit 50 \
+            --json number,mergedAt,labels > "$RUNNER_TEMP/agent-safe-outcomes.json"
+          python3 "$RUNNER_TEMP/check_agent_safe_lane.py" --error-budget "$RUNNER_TEMP/agent-safe-outcomes.json"
+
+      - name: Scope, baselines and suppressions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -- --base-ref "$BASE_SHA" --head-ref "$HEAD_SHA"
+          if [ "$PR_AUTHOR" = "dependabot[bot]" ]; then
+            set -- "$@" --dependabot-title "$PR_TITLE"
+          fi
+          python3 "$RUNNER_TEMP/check_agent_safe_lane.py" "$@"
