@@ -9,7 +9,8 @@ repos:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
       - id: end-of-file-fixer
-        exclude: ^static/lib/tinymce/\d+\.\d+\.\d+/  # Unmodified npm release files
+        # Unmodified npm release files, and the baseline basedpyright writes without a final newline.
+        exclude: ^(static/lib/tinymce/\d+\.\d+\.\d+/|\.basedpyright/baseline\.json$)
       - id: check-yaml
       - id: check-json
         exclude: ^\.vscode/  # VS Code uses JSONC (JSON with Comments)
