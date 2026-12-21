@@ -763,7 +763,7 @@ migration from commit `52e0ac01` before it deploys anything newer.
 
    ```bash
    /home/cinemata/venv/bin/python --version
-   systemctl status mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
+   systemctl status mediacms celery_long celery_short celery_whisper celery_email celery_beat
    ```
 
 4. Deploy the newer release as usual.
