@@ -6320,7 +6320,7 @@ class DeploymentHealthCheckTests(unittest.TestCase):
         command.write_text(text)
         command.chmod(0o755)
 
-    def verify(self, *, http=None, inactive_units=(), celery_replies=None):
+    def verify(self, *, http=None, inactive_units=(), celery_replies=None, frontend_host=""):
         """Runs verify_deployment_health against fakes and returns its result and the commands it ran."""
         command_log = self.test_root / "commands.log"
         command_log.unlink(missing_ok=True)
@@ -6354,6 +6354,9 @@ class DeploymentHealthCheckTests(unittest.TestCase):
         if celery_replies is None:
             celery_replies = [{worker: {"ok": "pong"} for worker in self.WORKERS}]
         env = os.environ.copy()
+        env.pop("FRONTEND_HOST", None)
+        if frontend_host:
+            env["FRONTEND_HOST"] = frontend_host
         env.update(
             {
                 "FAKE_COMMAND_LOG": str(command_log),
@@ -6403,6 +6406,14 @@ class DeploymentHealthCheckTests(unittest.TestCase):
         self.assertIn("inspect ping --timeout=5", ping)
         self.assertIn(f"--destination {','.join(self.WORKERS)}", ping)
         self.assertIn("runuser -u www-data --", "\n".join(commands))
+
+    def test_static_asset_probe_sends_sni_and_host_when_frontend_host_is_set(self):
+        result, commands = self.verify(frontend_host="https://dev.cinemata.org")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (static_probe,) = [command for command in commands if f"/static/{self.ASSET}" in command]
+        self.assertIn("--resolve dev.cinemata.org:443:127.0.0.1", static_probe)
+        self.assertTrue(static_probe.endswith(f"https://dev.cinemata.org/static/{self.ASSET}"), static_probe)
 
     def test_the_probes_ask_gunicorn_as_https_so_an_ssl_redirect_does_not_answer(self):
         _, commands = self.verify()
@@ -6587,7 +6598,7 @@ class DeployDevSmokeTestTests(unittest.TestCase):
                 self.assertIn("answered 503", result.stdout)
 
     def test_the_smoke_test_fails_without_a_site_url(self):
-        for site_url in ("", "http://dev.example.org", "https://dev.example.org/path"):
+        for site_url in ("", "http://dev.example.org", "https://dev.example.org/path", "https://dev.example.org extra"):
             with self.subTest(site_url=site_url):
                 result, commands = self.run_smoke_test(site_url=site_url)
 

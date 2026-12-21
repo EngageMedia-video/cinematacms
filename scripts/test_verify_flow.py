@@ -2,9 +2,11 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -329,6 +331,47 @@ class FfprobeTests(unittest.TestCase):
         audio_only = {"streams": [{"codec_type": "audio"}], "format": {"duration": "2.0"}}
         self.assertEqual(verify_flow.probe_problems(audio_only, 2), ["no video stream"])
         self.assertEqual(verify_flow.probe_problems({"error": "Invalid data"}, 2), ["Invalid data"])
+
+
+class HlsExpectedTests(unittest.TestCase):
+    def test_true_only_when_mp4hls_command_points_to_an_existing_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "mp4hls"
+            binary.write_text("#!/bin/sh\n")
+            self.assertTrue(verify_flow.hls_expected(types.SimpleNamespace(MP4HLS_COMMAND=str(binary))))
+            self.assertFalse(verify_flow.hls_expected(types.SimpleNamespace(MP4HLS_COMMAND=str(Path(tmp) / "missing"))))
+            self.assertFalse(verify_flow.hls_expected(types.SimpleNamespace(MP4HLS_COMMAND="")))
+            self.assertFalse(verify_flow.hls_expected(types.SimpleNamespace()))
+
+
+class VerifyFlowSettingsTests(unittest.TestCase):
+    def test_django_setup_succeeds_when_env_sets_debug_true(self):
+        env = os.environ.copy()
+        env.update(
+            {
+                "DEBUG": "true",
+                "SECRET_KEY": "verify-flow-test-key",
+                "DJANGO_SETTINGS_MODULE": "cms.verify_flow_settings",
+            }
+        )
+        script = (
+            "import django, json; django.setup(); from django.conf import settings; "
+            "print(json.dumps({"
+            "'debug_toolbar_count': settings.INSTALLED_APPS.count('debug_toolbar'), "
+            "'has_debug_toolbar_middleware': 'debug_toolbar.middleware.DebugToolbarMiddleware' in settings.MIDDLEWARE"
+            "}))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=verify_flow.REPO,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout.splitlines()[-1])
+        self.assertEqual(payload, {"debug_toolbar_count": 1, "has_debug_toolbar_middleware": False})
 
 
 class TeardownTests(unittest.TestCase):

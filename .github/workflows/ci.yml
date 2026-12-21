@@ -585,7 +585,7 @@ jobs:
           DEV_SITE_URL: ${{ vars.DEPLOY_DEV_SITE_URL }}
           HEALTH_READY_TOKEN: ${{ secrets.DEPLOY_DEV_HEALTH_READY_TOKEN }}
         run: |
-          if ! [[ "$DEV_SITE_URL" =~ ^https://[^/]+$ ]]; then
+          if ! [[ "$DEV_SITE_URL" =~ ^https://[^/[:space:]]+$ ]]; then
             echo "::error::Set the repository variable DEPLOY_DEV_SITE_URL to the dev site's origin, such as https://dev.example.org."
             exit 1
           fi
@@ -597,7 +597,7 @@ jobs:
           check() {
             local path=$1 code
             shift
-            code=$(curl --silent --output /dev/null --max-time 10 --retry 3 --retry-delay 5 \
+            code=$(curl --silent --output /dev/null --max-time 10 --retry 3 --retry-delay 5 --retry-connrefused \
               --write-out '%{http_code}' "$@" "$DEV_SITE_URL$path") || code=000
             if [ "$code" = 200 ]; then
               echo "$path answered 200."

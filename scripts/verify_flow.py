@@ -443,6 +443,15 @@ def upload_and_play(session):
     if status != "success":
         raise CheckFailed(f"Media {media.friendly_token} encoding_status is {status}, expected success")
 
+    if hls_expected(settings):
+        poll(
+            page,
+            lambda: Media.objects.values_list("hls_file", flat=True).get(pk=media.pk),
+            bool,
+            ENCODE_SECONDS,
+            f"HLS packaging of {media.friendly_token} finishing",
+        )
+
     media.refresh_from_db()
     session.checks["ffprobe"] = probe_outputs(media, seed.FIXTURE_SECONDS, session.out_dir / "ffprobe.json")
 
@@ -450,11 +459,17 @@ def upload_and_play(session):
     session.checks["video_ready_state"] = wait_for_video(page)
 
 
+def hls_expected(settings_obj):
+    """True when Bento4 mp4hls is configured and present, matching files.tasks.create_hls."""
+    mp4hls = getattr(settings_obj, "MP4HLS_COMMAND", "")
+    return bool(mp4hls) and os.path.exists(mp4hls)
+
+
 def probe_outputs(media, expected_seconds, report_path):
     """ffprobe each successful H.264 encode and the HLS playlist; write every report; fail on any problem."""
-    encodings = media.encodings.filter(status="success", chunk=False, profile__extension="mp4").select_related(
-        "profile"
-    )
+    encodings = media.encodings.filter(
+        status="success", chunk=False, profile__extension="mp4", profile__codec="h264"
+    ).select_related("profile")
     reports = {}
     for encoding in encodings:
         if encoding.media_file:

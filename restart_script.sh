@@ -381,16 +381,35 @@ application_answers_health_probes() {
 # /health/ready checks that the manifest exists. Requesting a file that the manifest
 # names from nginx also catches a broken release link or file permission. The
 # request goes to port 443, because certbot can turn port 80 into a redirect that
-# answers 404 to any other host name. --insecure accepts this host's own certificate
-# for 127.0.0.1.
+# answers 404 to any other host name. When FRONTEND_HOST carries a hostname,
+# --resolve routes that SNI and Host header to 127.0.0.1 so nginx matches the
+# site's server block rather than a catch-all default_server.
 static_asset_is_served() {
-  local manifest=$STATIC_RELEASES/current/build/.vite/manifest.json asset url code
+  local manifest=$STATIC_RELEASES/current/build/.vite/manifest.json asset host url code
+  local curl_args=(--silent --insecure --output /dev/null --max-time 5 --write-out '%{http_code}')
   if ! asset=$(python3 -c 'import json, sys; print(next(chunk["file"] for chunk in json.load(open(sys.argv[1])).values() if chunk.get("isEntry")))' "$manifest" 2>/dev/null); then
     echo "Error: found no entry file in $manifest." >&2
     return 1
   fi
-  url="https://127.0.0.1/static/$asset"
-  code=$(curl --silent --insecure --output /dev/null --max-time 5 --write-out '%{http_code}' "$url") || code=000
+  host=$(python3 -c '
+import ipaddress, sys
+from urllib.parse import urlsplit
+raw = sys.argv[1].strip()
+if raw:
+    host = urlsplit(raw if "://" in raw else f"https://{raw}").hostname or ""
+    if host:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            print(host)
+' "${FRONTEND_HOST:-}" 2>/dev/null || true)
+  if [ -n "$host" ]; then
+    curl_args+=(--resolve "$host:443:127.0.0.1")
+    url="https://$host/static/$asset"
+  else
+    url="https://127.0.0.1/static/$asset"
+  fi
+  code=$(curl "${curl_args[@]}" "$url") || code=000
   [ "$code" = 200 ] && return 0
   echo "Error: nginx answered $code for $url, which the served manifest names." >&2
   return 1

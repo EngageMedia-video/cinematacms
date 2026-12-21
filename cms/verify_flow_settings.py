@@ -11,12 +11,15 @@ import os
 
 from .runtime_config import env_bool
 from .test_settings import *  # noqa: F403
-from .test_settings import BASE_DIR, INSTALLED_APPS
+from .test_settings import BASE_DIR, INSTALLED_APPS, MIDDLEWARE
 
 DEBUG = True
 # cms/urls.py routes the debug toolbar whenever DEBUG is on, and its URLs need the
-# app. Without its middleware the toolbar never renders into a page.
-INSTALLED_APPS = [*INSTALLED_APPS, "debug_toolbar"]
+# app. Strip its middleware (added by cms/settings.py when .env sets DEBUG=true) so
+# the toolbar never renders into a page, and avoid duplicating the app label.
+if "debug_toolbar" not in INSTALLED_APPS:
+    INSTALLED_APPS = [*INSTALLED_APPS, "debug_toolbar"]
+MIDDLEWARE = [m for m in MIDDLEWARE if m != "debug_toolbar.middleware.DebugToolbarMiddleware"]
 SILENCED_SYSTEM_CHECKS = ["debug_toolbar.W001"]
 CELERY_TASK_ALWAYS_EAGER = env_bool("VERIFY_FLOW_CELERY_EAGER", True)
 # No nginx answers X-Accel-Redirect here, so files/secure_media_views.py sends the bytes itself.
