@@ -326,7 +326,8 @@ export default [
 					],
 					patterns: [
 						{
-							group: ['**/stores/*'],
+							// src/features/shared/stores/ holds the modern Zustand stores.
+							group: ['**/stores/*', '!**/shared/stores/*'],
 							message: 'Modern track must use Zustand stores (useFooStore.js), not legacy Flux stores.',
 						},
 						{

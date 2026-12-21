@@ -1,24 +1,13 @@
-import { useState, useEffect } from 'react';
-
-import ThemeStore from '../../../../../static/js/stores/ThemeStore.js';
-import * as ThemeActions from '../../../../../static/js/actions/ThemeActions.js';
+import useUiLayoutStore from '../../../../shared/stores/uiLayoutStore.js';
 
 export function useThemeSwitcher() {
-	const [mode, setMode] = useState(ThemeStore.get('mode'));
-
-	function onThemeModeChange() {
-		setMode(ThemeStore.get('mode'));
-	}
+	const mode = useUiLayoutStore((state) => state.themeMode);
+	const toggleThemeMode = useUiLayoutStore((state) => state.toggleThemeMode);
 
 	function toggleMode() {
-		ThemeActions.toggleMode();
+		toggleThemeMode();
 		window.CinemataAnalytics?.track('theme_change');
 	}
-
-	useEffect(() => {
-		ThemeStore.on('mode-change', onThemeModeChange);
-		return () => ThemeStore.removeListener('mode-change', onThemeModeChange);
-	}, []);
 
 	return [mode, toggleMode];
 }

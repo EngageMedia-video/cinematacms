@@ -1,21 +1,5 @@
-import { useEffect, useState } from 'react';
-
-// Sidebar reads from LayoutStore; mirroring this in a
-// Zustand store would force two sources of truth for the same flag.
-import LayoutStore from '../../../static/js/stores/LayoutStore.js';
+import useUiLayoutStore from '../../shared/stores/uiLayoutStore.js';
 
 export function useSidebarVisible() {
-	const [visible, setVisible] = useState(() => Boolean(LayoutStore.get('visible-sidebar')));
-
-	useEffect(() => {
-		function onChange() {
-			setVisible(Boolean(LayoutStore.get('visible-sidebar')));
-		}
-		LayoutStore.on('sidebar-visibility-change', onChange);
-		return () => {
-			LayoutStore.removeListener?.('sidebar-visibility-change', onChange);
-		};
-	}, []);
-
-	return visible;
+	return useUiLayoutStore((state) => state.sidebarVisible);
 }

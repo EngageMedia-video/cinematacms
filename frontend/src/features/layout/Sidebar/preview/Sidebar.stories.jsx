@@ -1,36 +1,36 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
 	ensureSidebarStoryMediaCMS,
 	LazySidebarComponent,
 	SidebarStorySurface,
 } from '../storybook/sidebarStoryHelpers';
-import * as LayoutActions from '../../../../static/js/actions/LayoutActions';
 
 function SidebarStoryPreview(props) {
 	return <LazySidebarComponent loadComponent={() => import('../shell/Sidebar')} exportName="Sidebar" {...props} />;
 }
 
+// Loaded after ensureSidebarStoryMediaCMS, since the legacy layout store reads window.MediaCMS.
+function loadUiLayoutStore() {
+	return import('../../../shared/stores/uiLayoutStore.js').then((mod) => mod.default);
+}
+
+function toggleStorySidebar() {
+	loadUiLayoutStore().then((store) => store.getState().toggleSidebar());
+}
+
 function SidebarStoryContent() {
-	const storeRef = useRef(null);
 	const [sidebarVisible, setSidebarVisible] = useState(false);
 
 	useEffect(() => {
 		ensureSidebarStoryMediaCMS();
 
-		let handler;
-		import('../../../../static/js/stores/LayoutStore.js').then((mod) => {
-			const store = mod.default;
-			storeRef.current = store;
-			setSidebarVisible(store.get('visible-sidebar'));
-			handler = () => setSidebarVisible(store.get('visible-sidebar'));
-			store.on('sidebar-visibility-change', handler);
+		let unsubscribe = () => {};
+		loadUiLayoutStore().then((store) => {
+			setSidebarVisible(store.getState().sidebarVisible);
+			unsubscribe = store.subscribe((state) => setSidebarVisible(state.sidebarVisible));
 		});
 
-		return () => {
-			if (storeRef.current && handler) {
-				storeRef.current.removeListener('sidebar-visibility-change', handler);
-			}
-		};
+		return () => unsubscribe();
 	}, []);
 
 	return (
@@ -45,7 +45,7 @@ function SidebarStoryContent() {
 				This canvas keeps the copied sidebar fixed on the left and gives the story enough viewport space to
 				preview its current production spacing, footer behavior, and navigation stack.
 			</p>
-			<button onClick={LayoutActions.toggleSidebar}>Test</button>
+			<button onClick={toggleStorySidebar}>Test</button>
 		</div>
 	);
 }

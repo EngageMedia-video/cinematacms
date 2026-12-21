@@ -3,10 +3,10 @@ import { useContext, useEffect, useRef } from 'react';
 import LinksContext from '../../../static/js/contexts/LinksContext';
 import UserContext from '../../../static/js/contexts/UserContext';
 import HeaderContext from '../../../static/js/contexts/HeaderContext';
-import { useThemeSwitcher } from '../../../static/js/components/-NEW-/hooks/useThemeSwitcher.js';
 import { Avatar } from '../../shared/components/Avatar';
 import { Text } from '../../shared/components/Text';
 import { cn } from '../../shared/utils/classNames';
+import { useThemeSwitcher } from '../Sidebar/theme/hooks/useThemeSwitcher';
 import useTopbarStore from './useTopbarStore';
 
 function isSignOut(item) {
