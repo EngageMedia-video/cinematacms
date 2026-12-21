@@ -225,6 +225,7 @@ describe('AddMediaPage leaving the page', () => {
 				pauseUpload: vi.fn(() => true),
 				continueUpload: vi.fn(() => true),
 				retry: vi.fn(() => true),
+				selectFileAgain: vi.fn(() => true),
 				confirmResume: vi.fn(),
 				getSize: () => 2048,
 			};
@@ -309,10 +310,36 @@ describe('AddMediaPage leaving the page', () => {
 
 			expect(listItem()).toHaveAttribute('data-upload-status', 'paused');
 			expect(screen.getByText('Sign in again to continue.')).toBeInTheDocument();
+			expect(screen.getByRole('link', { name: 'Sign in (opens in a new tab)' })).toHaveAttribute(
+				'href',
+				'/accounts/login/'
+			);
 
 			await user.click(screen.getByRole('button', { name: 'Continue' }));
+			act(() => uploaderOptions.callbacks.onStatusChange(0, 'uploading', ''));
 
 			expect(uploader.continueUpload).toHaveBeenCalledExactlyOnceWith(0);
+			expect(screen.queryByRole('link', { name: /Sign in/ })).not.toBeInTheDocument();
+		});
+
+		it('asks for a file the browser can no longer read and continues the same upload with it', async () => {
+			const user = userEvent.setup();
+			vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+			startUpload();
+			const uploadEvent = vi.fn();
+			vi.stubGlobal('CinemataAnalytics', { uploadEvent });
+
+			act(() => uploaderOptions.callbacks.onStatusChange(0, 'file-needed', 'Select it again to continue.'));
+
+			expect(listItem()).toHaveAttribute('data-upload-status', 'file-needed');
+			expect(screen.getByText('Select it again to continue.')).toBeInTheDocument();
+
+			await user.click(screen.getByRole('button', { name: 'Select file' }));
+			const file = new File(['video'], 'river.mp4', { type: 'video/mp4' });
+			fireEvent.change(listItem().querySelector('input[type="file"]'), { target: { files: [file] } });
+
+			expect(uploader.selectFileAgain).toHaveBeenCalledExactlyOnceWith(0, file);
+			expect(uploadEvent).toHaveBeenCalledExactlyOnceWith('resume', 0);
 		});
 
 		it('shows an expired upload as failed with its message and retries it', async () => {

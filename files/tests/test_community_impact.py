@@ -4,13 +4,20 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser
 from django.test import Client, RequestFactory, TestCase, override_settings
-from django.utils import timezone
 
 from files.community_impact_validators import GENERIC_TRUSTED_URL_ERROR
 from files.methods import can_manage_film_impact
 from files.models import CommunityImpact, Playlist, PlaylistMedia
 from files.serializers import CommunityImpactSerializer, ManageCommunityImpactSerializer, SingleMediaSerializer
 from files.tests.helpers import create_test_media, create_test_user, make_vite_loader_mock
+
+# A screening submission must say when, where, and by whom it was organised.
+SCREENING_DETAILS = {
+    "year": 2024,
+    "city": "Manila",
+    "country": "PH",
+    "organiser": "Youth Media Collective",
+}
 
 
 class CommunityImpactModelTests(TestCase):
@@ -31,12 +38,37 @@ class CommunityImpactModelTests(TestCase):
 
         self.assertEqual(len(impact.details.split()), 80)
 
+    def test_orders_year_only_entries_with_their_year(self):
+        user = create_test_user()
+        media = create_test_media(user)
+
+        def create(title, **dates):
+            return CommunityImpact.objects.create(
+                media=media,
+                user=user,
+                category=CommunityImpact.SCREENING,
+                status=CommunityImpact.APPROVED,
+                title=title,
+                **dates,
+            )
+
+        legacy_2025 = create("Legacy screening", event_date=date(2025, 3, 1))
+        year_only_2025 = create("Screening in 2025", year=2025)
+        year_only_2026 = create("Screening in 2026", year=2026)
+
+        # Within a year, an entry with an exact day comes before one with only the year.
+        self.assertEqual(
+            list(CommunityImpact.objects.filter(media=media)),
+            [year_only_2026, legacy_2025, year_only_2025],
+        )
+
 
 class CommunityImpactSerializerTests(TestCase):
     def test_rejects_details_over_80_words(self):
         details = " ".join(f"word{i}" for i in range(81))
         serializer = CommunityImpactSerializer(
             data={
+                **SCREENING_DETAILS,
                 "category": CommunityImpact.SCREENING,
                 "title": "Community screening",
                 "details": details,
@@ -52,6 +84,7 @@ class CommunityImpactSerializerTests(TestCase):
         for bad_url in ("http://drive.google.com/x", "https://192.168.1.1/x"):
             serializer = CommunityImpactSerializer(
                 data={
+                    **SCREENING_DETAILS,
                     "category": CommunityImpact.SCREENING,
                     "title": "Community screening",
                     "event_date": "2026-05-29",
@@ -75,9 +108,10 @@ class CommunityImpactSerializerTests(TestCase):
             self.assertFalse(serializer.is_valid(), msg=f"Expected {category!r} to be rejected")
             self.assertIn("category", serializer.errors)
 
-    def test_defaults_event_date_to_submission_date(self):
+    def test_does_not_fill_event_date_from_submission_date(self):
         serializer = CommunityImpactSerializer(
             data={
+                **SCREENING_DETAILS,
                 "category": CommunityImpact.SCREENING,
                 "title": "Community screening",
                 "url": "",
@@ -85,12 +119,13 @@ class CommunityImpactSerializerTests(TestCase):
         )
 
         self.assertTrue(serializer.is_valid(), msg=serializer.errors)
-        self.assertEqual(serializer.validated_data["event_date"], timezone.localdate())
+        self.assertNotIn("event_date", serializer.validated_data)
 
     def test_accepts_https_urls(self):
         for good_url in ("https://drive.google.com/file/d/abc/view", "https://example.com/path"):
             serializer = CommunityImpactSerializer(
                 data={
+                    **SCREENING_DETAILS,
                     "category": CommunityImpact.SCREENING,
                     "title": "Community screening",
                     "event_date": "2026-05-29",
@@ -255,6 +290,7 @@ class CommunityImpactEndpointTests(TestCase):
             response = self.client.post(
                 self.url,
                 data={
+                    **SCREENING_DETAILS,
                     "category": CommunityImpact.SCREENING,
                     "title": "Community screening",
                     "details": "Screened with a youth media collective.",
@@ -267,7 +303,9 @@ class CommunityImpactEndpointTests(TestCase):
         impact = CommunityImpact.objects.get(media=self.media)
         self.assertEqual(impact.status, CommunityImpact.WAITING_APPROVAL)
         self.assertEqual(response.json()["status"], CommunityImpact.WAITING_APPROVAL)
-        self.assertEqual(impact.event_date, timezone.localdate())
+        self.assertEqual(impact.year, 2024)
+        self.assertIsNone(impact.event_date)
+        self.assertIsNone(response.json()["event_date"])
         invalidate_media_cache.assert_called_once_with(self.media.friendly_token)
 
     def test_submission_defaults_to_waiting_approval(self):
@@ -276,6 +314,7 @@ class CommunityImpactEndpointTests(TestCase):
         response = self.client.post(
             self.url,
             data={
+                **SCREENING_DETAILS,
                 "category": CommunityImpact.SCREENING,
                 "title": "Community screening",
                 "url": "",
@@ -288,6 +327,33 @@ class CommunityImpactEndpointTests(TestCase):
         self.assertEqual(impact.status, CommunityImpact.WAITING_APPROVAL)
         self.assertEqual(response.json()["status"], CommunityImpact.WAITING_APPROVAL)
 
+    def test_regular_user_submission_waits_for_approval_even_on_own_media(self):
+        other_user = create_test_user(username="regularotherimpact", password="testpass123")
+        cases = [
+            ("film owner", "impactuser"),
+            ("another member", other_user.username),
+        ]
+
+        for label, username in cases:
+            with self.subTest(label):
+                self.client.logout()
+                self.client.login(username=username, password="testpass123")
+                response = self.client.post(
+                    self.url,
+                    data={
+                        **SCREENING_DETAILS,
+                        "category": CommunityImpact.SCREENING,
+                        "title": f"Community screening by {label}",
+                        "url": "",
+                    },
+                    content_type="application/json",
+                )
+
+                self.assertEqual(response.status_code, 201)
+                self.assertEqual(response.json()["status"], CommunityImpact.WAITING_APPROVAL)
+                impact = CommunityImpact.objects.get(media=self.media, title=f"Community screening by {label}")
+                self.assertEqual(impact.status, CommunityImpact.WAITING_APPROVAL)
+
     def test_trusted_user_auto_approves_own_media_submission(self):
         trusted_user = create_test_user(username="trustedownerimpact", password="testpass123", advancedUser=True)
         trusted_media = create_test_media(trusted_user)
@@ -296,6 +362,7 @@ class CommunityImpactEndpointTests(TestCase):
         response = self.client.post(
             f"/api/v1/media/{trusted_media.friendly_token}/community-impacts",
             data={
+                **SCREENING_DETAILS,
                 "category": CommunityImpact.SCREENING,
                 "title": "Community screening by owner",
                 "url": "",
@@ -315,6 +382,7 @@ class CommunityImpactEndpointTests(TestCase):
         response = self.client.post(
             self.url,
             data={
+                **SCREENING_DETAILS,
                 "category": CommunityImpact.SCREENING,
                 "title": "Community screening by trusted user",
                 "url": "",
@@ -342,6 +410,7 @@ class CommunityImpactEndpointTests(TestCase):
                 response = self.client.post(
                     self.url,
                     data={
+                        **SCREENING_DETAILS,
                         "category": CommunityImpact.SCREENING,
                         "title": f"Community screening by {role_user.username}",
                         "url": "",
@@ -360,6 +429,7 @@ class CommunityImpactEndpointTests(TestCase):
         response = self.client.post(
             self.url,
             data={
+                **SCREENING_DETAILS,
                 "category": CommunityImpact.SCREENING,
                 "title": "Unsafe screening",
                 "url": "https://192.168.1.1/x",
@@ -611,6 +681,75 @@ class ManageCommunityImpactTests(TestCase):
         self.assertEqual(self.impact.status, CommunityImpact.APPROVED)
         self.assertEqual(self.impact.event_date, date(2026, 6, 2))
 
+    def test_api_manager_can_clear_event_date_of_entry_with_year(self):
+        CommunityImpact.objects.filter(pk=self.impact.pk).update(year=2026)
+        self.client.login(username="managerimpactmanager", password="testpass123")
+
+        response = self.client.patch(
+            f"/api/v1/manage_film_impact/{self.impact.uid}",
+            data=json.dumps({"event_date": None}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.impact.refresh_from_db()
+        self.assertIsNone(self.impact.event_date)
+        self.assertEqual(self.impact.year, 2026)
+
+    def test_api_manager_cannot_clear_event_date_of_entry_without_year(self):
+        self.client.login(username="managerimpactmanager", password="testpass123")
+
+        response = self.client.patch(
+            f"/api/v1/manage_film_impact/{self.impact.uid}",
+            data=json.dumps({"event_date": None}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("event_date", response.json())
+        self.impact.refresh_from_db()
+        self.assertEqual(self.impact.event_date, date(2026, 5, 29))
+
+    def test_api_sorts_year_only_entries_by_their_year(self):
+        curated = CommunityImpact.objects.get(category=CommunityImpact.CURATED)
+        year_only_2026 = CommunityImpact.objects.create(
+            media=self.media, user=self.regular_user, category=CommunityImpact.SCREENING, title="2026", year=2026
+        )
+        year_only_2025 = CommunityImpact.objects.create(
+            media=self.media, user=self.regular_user, category=CommunityImpact.SCREENING, title="2025", year=2025
+        )
+        self.client.login(username="impactadmin", password="testpass123")
+
+        newest_first = self.client.get("/api/v1/manage_film_impact").json()["results"]
+        oldest_first = self.client.get("/api/v1/manage_film_impact?ordering=asc").json()["results"]
+
+        self.assertEqual(
+            [result["uid"] for result in newest_first],
+            [str(item.uid) for item in (curated, self.impact, year_only_2026, year_only_2025)],
+        )
+        self.assertEqual(
+            [result["uid"] for result in oldest_first],
+            [str(item.uid) for item in (year_only_2025, self.impact, curated, year_only_2026)],
+        )
+
+    def test_api_date_range_matches_year_only_entries_in_that_year(self):
+        year_only_2026 = CommunityImpact.objects.create(
+            media=self.media, user=self.regular_user, category=CommunityImpact.SCREENING, title="2026", year=2026
+        )
+        CommunityImpact.objects.create(
+            media=self.media, user=self.regular_user, category=CommunityImpact.SCREENING, title="2024", year=2024
+        )
+        curated = CommunityImpact.objects.get(category=CommunityImpact.CURATED)
+        self.client.login(username="impactadmin", password="testpass123")
+
+        response = self.client.get("/api/v1/manage_film_impact?event_date_from=2026-05-30&event_date_to=2026-12-31")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            {result["uid"] for result in response.json()["results"]},
+            {str(curated.uid), str(year_only_2026.uid)},
+        )
+
     def test_api_manager_can_reject_impact(self):
         self.client.login(username="managerimpactmanager", password="testpass123")
         CommunityImpact.objects.filter(pk=self.impact.pk).update(status=CommunityImpact.APPROVED)
@@ -692,3 +831,160 @@ class ManageCommunityImpactTests(TestCase):
         response = self.client.get(f"/manage/film-impact/{self.impact.uid}/edit")
 
         self.assertEqual(response.status_code, 302)
+
+
+class ManageCommunityImpactCountsTests(TestCase):
+    """The status tabs show how many entries each status holds under the current filters."""
+
+    def setUp(self):
+        self.manager = create_test_user(username="impactcounts", password="testpass123", is_manager=True)
+        submitter = create_test_user(username="lintangdocs", password="testpass123")
+        rivers = create_test_media(submitter)
+        delta = create_test_media(submitter)
+        type(rivers).objects.filter(pk=rivers.pk).update(title="Rivers Remember")
+        type(delta).objects.filter(pk=delta.pk).update(title="Voices from the Delta")
+        rivers.refresh_from_db()
+        delta.refresh_from_db()
+        entries = [
+            (
+                rivers,
+                CommunityImpact.SCREENING,
+                CommunityImpact.WAITING_APPROVAL,
+                "Youth climate forum",
+                date(2026, 11, 20),
+            ),
+            (
+                delta,
+                CommunityImpact.ACADEMIC,
+                CommunityImpact.WAITING_APPROVAL,
+                "Journalism seminar",
+                date(2026, 11, 10),
+            ),
+            (
+                rivers,
+                CommunityImpact.SCREENING,
+                CommunityImpact.WAITING_APPROVAL,
+                "Fishing cooperative",
+                date(2026, 11, 24),
+            ),
+            (delta, CommunityImpact.FEATURED, CommunityImpact.APPROVED, "Documentary newsletter", date(2026, 10, 30)),
+            (rivers, CommunityImpact.ACADEMIC, CommunityImpact.APPROVED, "University reading list", date(2026, 9, 1)),
+            (rivers, CommunityImpact.SCREENING, CommunityImpact.REJECTED, "Duplicate screening", date(2026, 11, 19)),
+        ]
+        for media, category, impact_status, title, event_date in entries:
+            CommunityImpact.objects.create(
+                media=media,
+                user=submitter,
+                category=category,
+                status=impact_status,
+                title=title,
+                event_date=event_date,
+            )
+        self.client.force_login(self.manager)
+
+    def counts(self, query=""):
+        response = self.client.get(f"/api/v1/manage_film_impact{query}")
+        self.assertEqual(response.status_code, 200)
+        return response.json()["counts"]
+
+    def test_counts_every_status_without_filters(self):
+        self.assertEqual(self.counts(), {"waiting_approval": 3, "approved": 2, "rejected": 1, "all": 6})
+
+    def test_counts_ignore_the_selected_status_tab(self):
+        response = self.client.get(f"/api/v1/manage_film_impact?status={CommunityImpact.APPROVED}")
+
+        self.assertEqual(response.json()["count"], 2)
+        self.assertEqual(response.json()["counts"], {"waiting_approval": 3, "approved": 2, "rejected": 1, "all": 6})
+
+    def test_counts_follow_each_filter(self):
+        cases = {
+            "?search=rivers": {"waiting_approval": 2, "approved": 1, "rejected": 1, "all": 4},
+            "?search=lintang": {"waiting_approval": 3, "approved": 2, "rejected": 1, "all": 6},
+            "?search=seminar": {"waiting_approval": 1, "approved": 0, "rejected": 0, "all": 1},
+            "?category=screening": {"waiting_approval": 2, "approved": 0, "rejected": 1, "all": 3},
+            "?category=academic": {"waiting_approval": 1, "approved": 1, "rejected": 0, "all": 2},
+            "?event_date_from=2026-11-01": {"waiting_approval": 3, "approved": 0, "rejected": 1, "all": 4},
+            "?event_date_to=2026-10-31": {"waiting_approval": 0, "approved": 2, "rejected": 0, "all": 2},
+            "?event_date_from=2026-11-15&event_date_to=2026-11-22": {
+                "waiting_approval": 1,
+                "approved": 0,
+                "rejected": 1,
+                "all": 2,
+            },
+            "?category=screening&search=forum&status=rejected": {
+                "waiting_approval": 1,
+                "approved": 0,
+                "rejected": 0,
+                "all": 1,
+            },
+        }
+        for query, expected in cases.items():
+            with self.subTest(query=query):
+                self.assertEqual(self.counts(query), expected)
+
+
+class ManageCommunityImpactLastEditorTests(TestCase):
+    """The review drawer names whoever last edited an entry from the manage page."""
+
+    def setUp(self):
+        self.manager = create_test_user(username="maimanager", password="testpass123", is_manager=True, name="Mai N")
+        submitter = create_test_user(username="talastudio", password="testpass123")
+        self.impact = CommunityImpact.objects.create(
+            media=create_test_media(submitter),
+            user=submitter,
+            category=CommunityImpact.SCREENING,
+            title="Open-air screening",
+            event_date=date(2026, 11, 24),
+        )
+        self.client.force_login(self.manager)
+
+    def entry_from_list(self):
+        results = self.client.get("/api/v1/manage_film_impact").json()["results"]
+        return next(result for result in results if result["uid"] == str(self.impact.uid))
+
+    def test_a_new_entry_has_no_last_editor(self):
+        self.assertIsNone(self.entry_from_list()["edited_by"])
+
+    def test_saving_from_the_manage_page_records_the_editor(self):
+        response = self.client.patch(
+            f"/api/v1/manage_film_impact/{self.impact.uid}",
+            data=json.dumps({"title": "Open-air screening at the harbour"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["edited_by"], {"username": "maimanager", "name": "Mai N"})
+        self.assertEqual(self.entry_from_list()["edited_by"], {"username": "maimanager", "name": "Mai N"})
+
+    def test_changing_the_status_records_the_editor(self):
+        self.client.patch(
+            f"/api/v1/manage_film_impact/{self.impact.uid}",
+            data=json.dumps({"status": CommunityImpact.APPROVED}),
+            content_type="application/json",
+        )
+
+        self.impact.refresh_from_db()
+        self.assertEqual(self.impact.edited_by, self.manager)
+
+    def test_a_rejected_edit_does_not_record_the_editor(self):
+        response = self.client.patch(
+            f"/api/v1/manage_film_impact/{self.impact.uid}",
+            data=json.dumps({"title": ""}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.impact.refresh_from_db()
+        self.assertIsNone(self.impact.edited_by)
+
+    def test_deleting_the_editor_keeps_the_entry(self):
+        self.client.patch(
+            f"/api/v1/manage_film_impact/{self.impact.uid}",
+            data=json.dumps({"status": CommunityImpact.APPROVED}),
+            content_type="application/json",
+        )
+
+        self.manager.delete()
+
+        self.impact.refresh_from_db()
+        self.assertIsNone(self.impact.edited_by)

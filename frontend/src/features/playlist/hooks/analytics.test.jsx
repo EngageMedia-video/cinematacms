@@ -11,11 +11,14 @@ afterEach(() => {
 it.each([200, 403])('counts playlist removal only after confirmed success (%s)', async (status) => {
 	const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 	const id = '12345678-1234-4234-8234-123456789abc';
-	client.setQueryData(['playlist', 'list-token'], {
-		playlist_media: [
-			{ friendly_token: 'film-token', uid: id, media_type: 'video', state: 'public', title: 'Rivers of Java' },
-		],
-	});
+	const film = {
+		friendly_token: 'film-token',
+		uid: id,
+		media_type: 'video',
+		state: 'public',
+		title: 'Rivers of Java',
+	};
+	client.setQueryData(['playlist', 'list-token'], { playlist_media: [film] });
 	const track = vi.fn();
 	window.CinemataAnalytics = { track };
 	vi.stubGlobal(
@@ -27,7 +30,7 @@ it.each([200, 403])('counts playlist removal only after confirmed success (%s)',
 		() => useRemovePlaylistMediaMutation('list-token', { api: { playlists: '/api/v1/playlists' } }),
 		{ wrapper }
 	);
-	act(() => result.current.mutate({ mediaToken: 'film-token' }));
+	act(() => result.current.mutate({ entry: film }));
 	await waitFor(() => expect(status === 200 ? result.current.isSuccess : result.current.isError).toBe(true));
 	if (status === 200) {
 		expect(track).toHaveBeenCalledExactlyOnceWith(

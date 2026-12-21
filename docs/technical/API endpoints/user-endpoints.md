@@ -104,16 +104,40 @@ Retrieve details of a specific user.
   "edit_url": "/user/johndoe/edit",
   "default_channel_edit_url": "/channel/CsMVcUYOZ/edit",
   "home_page": "",
-  "social_media_links": "",
+  "social_media_links": "https://www.instagram.com/johndoe, https://festival.example.org/programme",
   "location_info": [
     {
       "title": "International",
       "url": "/members?location=International"
     }
+  ],
+  "social_links": [
+    {
+      "url": "https://www.instagram.com/johndoe",
+      "platform": "instagram",
+      "platform_name": "Instagram",
+      "handle": "johndoe"
+    },
+    {
+      "url": "https://festival.example.org/programme",
+      "platform": null,
+      "platform_name": null,
+      "handle": null
+    }
   ]
 }
 
 ```
+
+The response includes only the stored links that pass the social link rules, as
+`https` addresses, and no more than `SOCIAL_MEDIA_LINKS_MAX` of them:
+
+- `social_media_links` is the same links as a comma-separated string.
+- `social_links` lists each link with the platform it belongs to. `platform`,
+  `platform_name` and `handle` are `null` for a link to any other site.
+
+See [Profile social links](../../customization/profile-social-links.md) for the
+rules, the platform list, and the `SOCIAL_MEDIA_LINKS_MAX` setting.
 
 
 ---

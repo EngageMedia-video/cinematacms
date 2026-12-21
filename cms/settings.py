@@ -20,6 +20,11 @@ from .settings_utils import get_whisper_cpp_paths
 
 # PORTAL SETTINGS
 PORTAL_NAME = os.getenv("PORTAL_NAME", "EngageMedia Video")
+# The site logo, as paths under the static directories; empty shows none (docs/customization/site-branding.md).
+# The topbar shows the desktop file from the sm breakpoint and the mobile one below it. Profile share cards draw the
+# desktop file.
+PORTAL_LOGO_DESKTOP = os.getenv("PORTAL_LOGO_DESKTOP", "images/placeholder-logo-desktop.svg")
+PORTAL_LOGO_MOBILE = os.getenv("PORTAL_LOGO_MOBILE", "images/placeholder-logo-mobile.svg")
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Europe/London"
 ALLOWED_HOSTS = env_csv("ALLOWED_HOSTS", ["127.0.0.1", "localhost"])
@@ -77,6 +82,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django.contrib.sites",
     "django.contrib.sitemaps",
+    "django.contrib.postgres",
     "django_prometheus",
     "rest_framework",
     "rest_framework.authtoken",
@@ -86,6 +92,7 @@ INSTALLED_APPS = [
     "actions.apps.ActionsConfig",
     "notifications.apps.NotificationsConfig",
     "email_delivery.apps.EmailDeliveryConfig",
+    "events.apps.EventsConfig",
     "mptt",
     "crispy_forms",
     "crispy_forms_bootstrap2",
@@ -107,6 +114,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "cms.middleware.SessionRefreshMiddleware",
     "cms.observability_middleware.ObservabilityActorMiddleware",
     "cms.observability_middleware.ObservabilityMetricsMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
@@ -327,7 +335,8 @@ USE_TZ = True
 SITE_ID = env_int("SITE_ID", 1)
 
 # Security improvements
-SESSION_COOKIE_AGE = 28800  # 8 hours in seconds
+# Seconds without a request that end a signed-in session; 8 hours by default.
+SESSION_COOKIE_AGE = env_int("SESSION_COOKIE_AGE", 28800)
 CSRF_COOKIE_AGE = None  # Make CSRF token session-based
 SESSION_COOKIE_DOMAIN = env_optional_str("SESSION_COOKIE_DOMAIN")
 SESSION_COOKIE_NAME = os.getenv("SESSION_COOKIE_NAME", "sessionid")
@@ -410,6 +419,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "cleanup_email_delivery_receipts",
         "schedule": crontab(hour="2", minute="30"),
     },
+    "recover_domain_events": {
+        "task": "recover_domain_events",
+        "schedule": timedelta(minutes=1),
+    },
+    "cleanup_domain_events": {
+        "task": "cleanup_domain_events",
+        "schedule": crontab(hour="2", minute="45"),
+    },
     # Re-encode profiles whose worker died mid-encode
     "check_running_states": {
         "task": "check_running_states",
@@ -424,6 +441,11 @@ CELERY_BEAT_SCHEDULE = {
     "update_listings_thumbnails": {
         "task": "update_listings_thumbnails",
         "schedule": crontab(minute="*/30"),
+    },
+    # Recompute the list behind /recommended and /popular before its cache entry expires
+    "get_list_of_popular_media": {
+        "task": "get_list_of_popular_media",
+        "schedule": crontab(minute="0", hour="*/10"),
     },
     # Clean up orphaned upload files daily at 2:00 AM
     "cleanup_orphaned_uploads": {
@@ -502,6 +524,10 @@ MFA_TOTP_ISSUER = "Cinemata"
 USERS_CAN_SELF_REGISTER = True
 
 RESTRICTED_DOMAINS_FOR_USER_REGISTRATION = ["xxx.com", "emaildomainwhatever.com"]
+
+# The most social links a profile shows. 0 turns social links off.
+# See docs/customization/profile-social-links.md.
+SOCIAL_MEDIA_LINKS_MAX = max(env_int("SOCIAL_MEDIA_LINKS_MAX", 5), 0)
 
 # valid options include 'all', 'email_verified', 'advancedUser'
 CAN_ADD_MEDIA = "all"
@@ -636,22 +662,6 @@ MAX_QUEUE_WAIT_SECONDS = 60  # warn when a task waited longer than this in queue
 
 CURATOR_CONTACT_EMAIL = "curators@cinemata.org"
 
-# NOTIFICATIONS
-USERS_NOTIFICATIONS = {
-    "MEDIA_ADDED": True,
-    "MEDIA_ENCODED": False,
-    "MEDIA_REPORTED": False,
-    "MEDIA_PUBLISHED": True,
-    "MEDIA_VISIBILITY_ENDED": True,
-}
-
-ADMINS_NOTIFICATIONS = {
-    "NEW_USER": True,
-    "MEDIA_ADDED": True,
-    "MEDIA_ENCODED": False,
-    "MEDIA_REPORTED": True,
-}
-
 MAX_CHARS_FOR_COMMENT = 10000  # so that it doesn't end up huge
 
 # media uploads: the tus endpoints (uploader/tus.py)
@@ -728,8 +738,6 @@ _csp_policy = build_policy(
 )
 CONTENT_SECURITY_POLICY = frame_ancestors_only(_csp_policy) if CSP_REPORT_ONLY else _csp_policy
 CONTENT_SECURITY_POLICY_REPORT_ONLY = _csp_policy if CSP_REPORT_ONLY else None
-EMAIL_BACKEND = "email_delivery.backend.EmailBackend"
-EMAIL_TRANSPORT_BACKEND = os.getenv("EMAIL_TRANSPORT_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
 
 PRE_UPLOAD_MEDIA_MESSAGE = ""
 
@@ -745,23 +753,40 @@ CANNOT_ADD_MEDIA_MESSAGE = ""
 UNLISTED_WORKFLOW_MAKE_PUBLIC_UPON_COMMENTARY_ADD = False
 UNLISTED_WORKFLOW_MAKE_PRIVATE_UPON_COMMENTARY_DELETE = False
 
-MP4HLS_COMMAND = os.getenv(
-    "MP4HLS_COMMAND", "/home/cinemata/cinematacms/Bento4-SDK-1-6-0-632.x86_64-unknown-linux/bin/mp4hls"
-)
+MP4HLS_COMMAND = os.getenv("MP4HLS_COMMAND", "/opt/bento4/bin/mp4hls")
 
 
 DEBUG = env_bool("DEBUG", False)
 
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "info@mediacms.io")
-EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "info@mediacms.io")
-EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
 SERVER_EMAIL = os.getenv("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
-EMAIL_HOST = os.getenv("EMAIL_HOST", "mediacms.io")
-EMAIL_PORT = env_int("EMAIL_PORT", 587)
+# "default" queues each message as a delivery receipt; the deliver_email task sends it through "transport".
+_SMTP_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+_email_transport_backend = os.getenv("EMAIL_TRANSPORT_BACKEND", _SMTP_BACKEND)
+MAILERS = {
+    "default": {"BACKEND": "email_delivery.backend.EmailBackend"},
+    "transport": {
+        "BACKEND": _email_transport_backend,
+        "OPTIONS": {
+            "host": os.getenv("EMAIL_HOST", "mediacms.io"),
+            "port": env_int("EMAIL_PORT", 587),
+            "username": os.getenv("EMAIL_HOST_USER", "info@mediacms.io"),
+            "password": os.getenv("EMAIL_HOST_PASSWORD", ""),
+            "use_tls": env_bool("EMAIL_USE_TLS", True),
+            "timeout": 30,
+        }
+        if _email_transport_backend == _SMTP_BACKEND
+        else {},
+    },
+}
+# Addresses that are not users, such as a shared inbox: the contact form writes to them. Staff notifications
+# go to managers and editors through the notifications app instead.
 ADMIN_EMAIL_LIST = env_csv("ADMIN_EMAIL_LIST", ["info@mediacms.io"])
 
+# django-tinymce bundles TinyMCE 7.8.0, which has known XSS advisories. See docs/features/tinymce.md.
+TINYMCE_JS_URL = f"{STATIC_URL}lib/tinymce/8.11.1/tinymce.min.js"
 TINYMCE_DEFAULT_CONFIG = {
+    "license_key": "gpl",
     "theme": "silver",
     "height": 500,
     "resize": "both",

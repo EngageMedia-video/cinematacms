@@ -1,9 +1,13 @@
-function firstName(author) {
-	return (author.name || author.username || 'Member').trim().split(/\s+/)[0];
+function displayName(author) {
+	return (author.name || author.username || 'Member').trim();
+}
+
+function countOf(count, singular, plural) {
+	return `${count} ${count === 1 ? singular : plural}`;
 }
 
 export function getProfileTabs(author, runtimeConfig) {
-	const name = firstName(author);
+	const name = displayName(author);
 	const username = encodeURIComponent(author.username);
 	const base = `/user/${username}`;
 	const owner = Boolean(author.is_owner);
@@ -15,15 +19,15 @@ export function getProfileTabs(author, runtimeConfig) {
 			id: 'about',
 			label: 'About',
 			heading: `About ${name}`,
-			subtext: `${name}'s biography, background, and contact details.`,
+			subtext: 'Bionote, location and links.',
 			href: base,
 			visible: true,
 		},
 		{
 			id: 'media',
-			label: `${name}'s Media`,
+			label: 'Media',
 			heading: 'Uploaded Films',
-			subtext: `${name} has uploaded ${author.media_count || 0} films.`,
+			subtext: `${name} has uploaded ${countOf(author.media_count || 0, 'film', 'films')}.`,
 			href: `${base}/media`,
 			visible: true,
 		},
@@ -39,7 +43,7 @@ export function getProfileTabs(author, runtimeConfig) {
 			id: 'playlists',
 			label: 'Playlists',
 			heading: 'Created Playlists',
-			subtext: `${name} has created ${author.playlist_count || 0} playlists.`,
+			subtext: `${name} has created ${countOf(author.playlist_count || 0, 'playlist', 'playlists')}.`,
 			href: `${base}/playlists`,
 			visible: member.can.saveMedia,
 		},

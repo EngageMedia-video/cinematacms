@@ -1,0 +1,13 @@
+{% extends "base_modern.html" %}
+{% load django_vite %}
+
+{% block headtitle %}Edit profile - {{ block.super }}{% endblock headtitle %}
+
+{% block modernpageimports %}
+{% vite_asset 'src/entries/edit-profile.js' %}
+{% endblock modernpageimports %}
+
+{% block content %}
+{{ edit_profile_page_config|json_script:"edit-profile-page-config" }}
+<div id="app-root"></div>
+{% endblock content %}

@@ -11,6 +11,7 @@ import { Text } from '../shared/components/Text';
 import { QuickPreview } from '../upload-quick-preview';
 import { cn } from '../shared/utils/classNames';
 import { UploadMediaItem } from '../shared/components/UploadMediaItem';
+import { signInUrl } from '../shared/utils/signInUrl';
 import { UPLOAD_STATUS, createTusUploader } from '../shared/utils/tusUpload';
 import UserContext from '../../static/js/contexts/UserContext';
 import { deleteRequest } from '../../static/js/functions';
@@ -39,6 +40,7 @@ const ITEM_STATUS = {
 	[UPLOAD_STATUS.UPLOADING]: 'uploading',
 	[UPLOAD_STATUS.PAUSED]: 'paused',
 	[UPLOAD_STATUS.AWAITING_SIGN_IN]: 'paused',
+	[UPLOAD_STATUS.FILE_NEEDED]: 'file-needed',
 	[UPLOAD_STATUS.EXPIRED]: 'failed',
 	[UPLOAD_STATUS.FAILED]: 'failed',
 	[UPLOAD_STATUS.COMPLETE]: 'complete',
@@ -67,7 +69,7 @@ export class AddMediaPage extends Page {
 			selectedTab: 'single-film-upload',
 			uploadedMedia: null,
 			externalMedia: null,
-			// Files in the single-upload list: { id, name, size, status, statusText, progress }.
+			// Files in the single-upload list: { id, name, size, status, statusText, progress, awaitingSignIn }.
 			uploadItems: [],
 			// Why a selected file was refused, shown in a notice dialog.
 			noticeMessage: '',
@@ -162,6 +164,7 @@ export class AddMediaPage extends Page {
 					this.updateUploadItem(id, () => ({
 						status: ITEM_STATUS[status],
 						statusText: message || undefined,
+						awaitingSignIn: status === UPLOAD_STATUS.AWAITING_SIGN_IN,
 					}));
 				},
 				onError: (id, name, errorReason) => {
@@ -241,6 +244,10 @@ export class AddMediaPage extends Page {
 
 	retryUpload = (id) => {
 		if (this.uploader.retry(id)) window.CinemataAnalytics?.uploadEvent('retry', id);
+	};
+
+	selectFileAgain = (id, file) => {
+		if (this.uploader.selectFileAgain(id, file)) window.CinemataAnalytics?.uploadEvent('resume', id);
 	};
 
 	replaceUpload = (id) => {
@@ -653,11 +660,17 @@ export class AddMediaPage extends Page {
 																fileSize={item.size}
 																status={item.status}
 																statusText={item.statusText}
+																signInHref={
+																	item.awaitingSignIn ? signInUrl() : undefined
+																}
 																progress={item.progress}
 																onPause={() => this.pauseUpload(item.id)}
 																onContinue={() => this.continueUpload(item.id)}
 																onCancel={() => this.removeUploadItem(item.id)}
 																onRetry={() => this.retryUpload(item.id)}
+																onSelectFile={(file) =>
+																	this.selectFileAgain(item.id, file)
+																}
 																onReupload={() => this.replaceUpload(item.id)}
 																onDelete={() => this.requestDelete(item.id)}
 															/>

@@ -37,8 +37,8 @@ class MediaAction(models.Model):
     action_date = models.DateTimeField(auto_now_add=True)
     remote_ip = MaskedIPField(max_length=64, blank=True, null=True)
 
-    def save(self, *args, **kwargs):
-        super(MediaAction, self).save(*args, **kwargs)
+    def save(self, **kwargs):
+        super(MediaAction, self).save(**kwargs)
 
     def __str__(self):
         return self.action

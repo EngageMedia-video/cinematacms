@@ -1,6 +1,8 @@
+from django.db import transaction
 from django.template.defaultfilters import slugify
 from django.utils import timezone
 
+from .media_operations import change_visibility
 from .models import Category, ContentSensitivity, License, Tag, Topic
 
 DRAFT_SCALAR_FIELDS = (
@@ -82,10 +84,11 @@ def apply_media_draft(media, metadata, user):
                 media.license_id = license_id
 
     # Drafts are always kept private and flagged out of the admin review queue.
-    media.state = "private"
     media.is_draft = True
     media.metadata_saved_at = timezone.now()
-    media.save()
+    with transaction.atomic():
+        media.save()
+        change_visibility(media, "private", user)
 
     for field, model in DRAFT_M2M_MODELS.items():
         value = metadata.get(field)

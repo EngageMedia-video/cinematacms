@@ -56,6 +56,8 @@ ACCOUNT_PAGES = {
     "account_inactive": "account_inactive",
     "account_signup": "signup",
     "account_reauthenticate": "reauthenticate",
+    "account_request_reauthentication_code": "reauthentication_code_request",
+    "account_confirm_reauthentication_code": "reauthentication_code_confirm",
     "account_email": "email_addresses",
     "account_email_verification_sent": "email_verification_sent",
     "account_confirm_email": "email_confirm",

@@ -8,6 +8,7 @@ import { useUpdatePrivateJournalNote } from './private-journal/hooks/useUpdatePr
 import { useDeletePrivateJournalNote } from './private-journal/hooks/useDeletePrivateJournalNote';
 import { useMarkAsRead } from '../notifications/hooks/useMarkAsRead';
 import { useMarkAllAsRead } from '../notifications/hooks/useMarkAllAsRead';
+import { useUpdateNotificationPreferences } from '../user-settings/hooks/useUpdateNotificationPreferences';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -22,6 +23,7 @@ const actions = [
 	['journal_delete', useDeletePrivateJournalNote, 'note-id'],
 	['notification_read', useMarkAsRead, 42],
 	['notifications_read_all', useMarkAllAsRead, undefined],
+	['notification_preferences_save', useUpdateNotificationPreferences, { channels_by_type: { like: [] } }],
 ];
 
 it.each(actions)('%s fires once on success and sends no action contents', async (event, hook, input) => {

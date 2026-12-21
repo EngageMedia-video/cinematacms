@@ -45,16 +45,12 @@ class Command(BaseCommand):
             if options["dry_run"]:
                 existing = MediaLanguage.objects.filter(title=language_title).first()
                 if existing:
-                    media_count = Media.objects.filter(
-                        state="public", is_reviewed=True, media_language=language_code
-                    ).count()
+                    media_count = Media.objects.listed().filter(media_language=language_code).count()
                     self.stdout.write(
                         f"Would update MediaLanguage: {language_title} (current count: {existing.media_count}, actual: {media_count})"
                     )
                 else:
-                    media_count = Media.objects.filter(
-                        state="public", is_reviewed=True, media_language=language_code
-                    ).count()
+                    media_count = Media.objects.listed().filter(media_language=language_code).count()
                     self.stdout.write(f"Would create MediaLanguage: {language_title} (media count: {media_count})")
             else:
                 # Create or get the MediaLanguage record

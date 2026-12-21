@@ -4,3 +4,5 @@ packages/media-player/dist/
 packages/ejs-compiled-loader/
 *.min.js
 *.min.css
+pnpm-lock.yaml
+pnpm-workspace.yaml

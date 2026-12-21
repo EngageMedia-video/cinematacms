@@ -50,7 +50,7 @@ Cinemata-specific features built on top of the platform's MediaCMS origins:
 - **SRT subtitle management**: upload, edit, and download subtitle and caption files
 - **Granular media privacy**: public, private, and password-protected content with enforced file-level access controls
 - **Scheduled visibility control**: set a film private during a festival window, with automatic public release after a chosen date
-- **Community Impact recording**: impact measured as screenings, academic use, curation, and playlist inclusion, not view counts or viral metrics
+- **Community Impact recording**: impact measured as screenings, articles and reviews, references in other works, awards, teaching and research, curation, and playlist inclusion, not view counts or viral metrics
 - **Content sensitivity tagging**: films can be marked with sensitivity labels and context notes
 - **Expanded user roles**: Trusted User role with elevated publishing and ASR access; Curator role; role badges on media pages and comments
 - **Notification system**: bell icon, in-app and email notifications
@@ -130,7 +130,7 @@ The emphasis on privacy, security, and community engagement makes CinemataCMS pa
 ---
 
 ## Installation
-The instructions below have been tested on Ubuntu 24.04. Make sure no other services are running on the system (specifically no Nginx or PostgreSQL), as the installation script will install and configure them.
+The instructions below have been tested on Ubuntu 24.04 and 26.04. Make sure no other services are running on the system (specifically no Nginx or PostgreSQL), as the installation script will install and configure them.
 
 **Production install (as root):**
 
@@ -147,7 +147,7 @@ automated installation, pass `--non-interactive` with `--domain`, `--proxy`,
 and `--observability`. The [deployment guide](deploy/README.md) lists the
 options and the upgrade command.
 
-The production installer supports Ubuntu 24.04 on `amd64` and `arm64`. Run
+The production installer supports Ubuntu 24.04 and 26.04 on `amd64` and `arm64`. Run
 `./install.sh --check-platform` on the target host before installation.
 
 The installer runs database migrations and seeds django-waffle feature flag
@@ -193,7 +193,7 @@ Shipped over five months and launched at the first Cinemata Community Convening 
 
 - Scheduled visibility control (festival-window privacy)
 - Bulk upload for institutional partners
-- Community Impact recording (screenings, academic use, curation, playlist inclusion)
+- Community Impact recording (screenings, articles, references, awards, teaching, curation, playlist inclusion)
 - Content sensitivity tagging with context notes
 - Upload progress and encoding status
 - Profile and media management redesign

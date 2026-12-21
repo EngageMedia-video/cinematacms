@@ -22,6 +22,7 @@ from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from actions.models import MediaAction, MediaReport
+from events.models import DomainEvent
 from files.methods import pre_save_action
 from files.models import Media
 from files.tasks import save_user_action
@@ -848,46 +849,39 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         # Dirty in memory only; this save is scoped to sprites.
         fresh.state = "public"
 
-        with (
-            patch("files.methods.notify_users") as notify_users,
-            patch.object(Media, "_invalidate_permission_cache") as invalidate,
-        ):
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
             fresh.sprites.save("sprites.jpg", ContentFile(b"sprite"))
 
-        self.assertFalse(notify_users.called, "published notification fired for an unwritten state")
+        self.assertFalse(DomainEvent.objects.exists(), "an event was recorded for an unwritten state")
         self.assertFalse(invalidate.called, "permission cache invalidated for an unwritten state")
         self.assertEqual(Media.objects.get(pk=media.pk).state, "private")
         self.assertTrue(Media.objects.get(pk=media.pk).sprites.name)
 
     def test_unscoped_save_still_fires_its_hooks(self):
-        """The guards must not suppress hooks on an ordinary full save."""
+        """The guards must not suppress hooks on an ordinary full save.
+
+        The publish is recorded by files.media_operations.change_visibility,
+        not by save(); test_media_operations covers it.
+        """
         media = create_test_media(self.user, title="original", state="private")
         fresh = Media.objects.get(pk=media.pk)
         fresh.state = "public"
 
-        with (
-            patch("files.methods.notify_users") as notify_users,
-            patch.object(Media, "_invalidate_permission_cache") as invalidate,
-        ):
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
             fresh.save()
 
-        self.assertTrue(notify_users.called, "published notification did not fire on a full save")
         self.assertTrue(invalidate.called, "permission cache was not invalidated on a full save")
         self.assertEqual(Media.objects.get(pk=media.pk).state, "public")
 
     def test_explicitly_scoped_save_of_state_still_fires_its_hooks(self):
-        """A caller that does persist state must still get the notification."""
+        """A caller that does persist state must still get its hooks."""
         media = create_test_media(self.user, title="original", state="private")
         fresh = Media.objects.get(pk=media.pk)
         fresh.state = "public"
 
-        with (
-            patch("files.methods.notify_users") as notify_users,
-            patch.object(Media, "_invalidate_permission_cache") as invalidate,
-        ):
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
             fresh.save(update_fields=["state"])
 
-        self.assertTrue(notify_users.called, "published notification did not fire for a persisted state")
         self.assertTrue(invalidate.called, "permission cache was not invalidated for a persisted state")
         self.assertEqual(Media.objects.get(pk=media.pk).state, "public")
 

@@ -87,3 +87,55 @@ export const Read = {
 		await expect(canvas.getByText(/started following you/i)).toBeVisible();
 	},
 };
+
+export const CommunityImpactFromCinemata = {
+	args: {
+		notification: {
+			id: 203,
+			notification_type: 'impact_reviewed',
+			message: 'Your impact story on Monsoon Diary has been approved by a moderator. It is now published.',
+			is_read: false,
+			created_at: '2026-12-02T08:00:00Z',
+			action_url: '/view?m=abc&tab=impact',
+			actor: null,
+			metadata: {
+				event: 'approved',
+				impact_category: 'award',
+				sender: 'cinemata',
+				emphasis: ['Monsoon Diary'],
+			},
+		},
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+
+		await expect(canvas.getByTestId('cinemata-avatar')).toBeVisible();
+		await expect(canvas.getByText('Monsoon Diary')).toBeVisible();
+	},
+};
+
+export const CommunityImpactFromContributor = {
+	args: {
+		notification: {
+			id: 204,
+			notification_type: 'impact_moderation',
+			message: 'Dewi Lestari added a new impact story to Monsoon Diary. It’s ready for your review.',
+			is_read: false,
+			created_at: '2026-12-02T08:00:00Z',
+			action_url: '/manage/film-impact/2f1c/review',
+			actor: { username: 'dewi', name: 'Dewi Lestari', thumbnail_url: '' },
+			metadata: {
+				event: 'submitted',
+				impact_category: 'screening',
+				sender: 'actor',
+				emphasis: ['Dewi Lestari', 'Monsoon Diary'],
+			},
+		},
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+
+		await expect(canvas.getByTestId('impact-category-badge')).toBeInTheDocument();
+		await expect(canvas.getByText('Dewi Lestari')).toBeVisible();
+	},
+};

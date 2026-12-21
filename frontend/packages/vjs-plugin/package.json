@@ -25,23 +25,17 @@
 	],
 	"scripts": {
 		"build": "vite build",
-		"pack": "npm run build && npm pack"
+		"pack": "pnpm run build && pnpm pack"
 	},
 	"peerDependencies": {
 		"video.js": "^7.21.7"
 	},
 	"dependencies": {
-		"@mediacms/vjs-plugin-font-icons": "file:../vjs-plugin-font-icons"
-	},
-	"overrides": {
-		"@xmldom/xmldom": "0.8.15",
-		"browserslist": "4.29.5",
-		"picomatch": "4.0.7",
-		"postcss": "8.5.32"
+		"@mediacms/vjs-plugin-font-icons": "workspace:*"
 	},
 	"devDependencies": {
-		"autoprefixer": "^10.6.2",
-		"sass": "^1.107.1",
-		"vite": "^8.3.5"
+		"autoprefixer": "^10.7.1",
+		"sass": "^1.109.0",
+		"vite": "^8.4.3"
 	}
 }

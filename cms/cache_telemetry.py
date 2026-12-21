@@ -52,6 +52,7 @@ CACHE_FAMILIES = frozenset(
         "restricted_media_rate_limit",
         "incident_lookup_rate_limit",
         "report_notification",
+        "session",
         "cache_probe",
     }
 )
@@ -385,6 +386,14 @@ class OwnedCacheAdapter:
             self._run(family, "read", callback, fallback=set(), classify=lambda values: "hit" if values else "miss")
         )
 
+    def ttl(self, family: str, key: str) -> int | None:
+        def callback(_span: Any) -> int | None:
+            return self._call("ttl", key)
+
+        return self._run(
+            family, "read", callback, fallback=None, classify=lambda value: "miss" if value == 0 else "hit"
+        )
+
     def expire(self, family: str, key: str, timeout: int) -> bool:
         def callback(_span: Any) -> bool:
             return bool(self._call("expire", key, timeout))
@@ -482,6 +491,9 @@ class BoundCacheAdapter:
 
     def smembers(self, key: str) -> set:
         return self.adapter.smembers(self.family, key)
+
+    def ttl(self, key: str) -> int | None:
+        return self.adapter.ttl(self.family, key)
 
     def expire(self, key: str, timeout: int) -> bool:
         return self.adapter.expire(self.family, key, timeout)

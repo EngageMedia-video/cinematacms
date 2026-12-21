@@ -13,7 +13,9 @@
 	max-width: 100%;
 	justify-content: space-between;
 	font-size: 14px;
-	z-index: 70;
+	// Above the shared Dialog (z-index 70): a toast raised from inside a dialog, such as the
+	// Community Impact VIEW ALL list, must not sit under its overlay.
+	z-index: 71;
 }
 
 .notification-item {

@@ -340,6 +340,7 @@ class TestEncodingOutcomeObservation(unittest.TestCase):
             stack.enter_context(patch("files.tasks.EncodeProfile.objects.get", return_value=profile))
             stack.enter_context(patch("files.tasks.Encoding.objects.get", return_value=encoding))
             stack.enter_context(patch("files.tasks.Encoding.objects.filter", return_value=query))
+            stack.enter_context(patch("files.tasks._retire_superseded_encodings"))
             stack.enter_context(patch("files.tasks.create_temp_file", side_effect=temporary_files))
             stack.enter_context(
                 patch(

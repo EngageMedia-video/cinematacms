@@ -6,6 +6,8 @@ export const UPLOAD_STATUS = {
 	UPLOADING: 'uploading',
 	PROCESSING: 'processing',
 	PAUSED: 'paused',
+	// The browser can no longer read the file; selecting it again continues the upload.
+	FILE_NEEDED: 'file-needed',
 	COMPLETE: 'complete',
 	FAILED: 'failed',
 };

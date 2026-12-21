@@ -6,7 +6,7 @@ urlpatterns = [
     path("api/v1/notifications/", views.NotificationList.as_view(), name="notification-list"),
     path("api/v1/notifications/unread-count/", views.UnreadCount.as_view(), name="notification-unread-count"),
     path(
-        "api/v1/notifications/preferences/",
+        "api/v2/notifications/preferences/",
         views.NotificationPreferenceDetail.as_view(),
         name="notification-preferences",
     ),

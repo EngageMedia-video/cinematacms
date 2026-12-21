@@ -4,6 +4,7 @@ import { ResumeUploadDialog, Text } from '../../shared/components';
 import { MediaDropzone } from '../../shared/components/MediaDropzone';
 import { UploadMediaItem } from '../../shared/components/UploadMediaItem';
 import { getCSRFToken } from '../../add-media/utils/helpers';
+import { signInUrl } from '../../shared/utils/signInUrl';
 import { UPLOAD_STATUS, createTusUploader } from '../../shared/utils/tusUpload';
 import { useReplacementUploadState } from '../hooks/useReplacementUploadState';
 
@@ -57,7 +58,14 @@ export function MediaUploadSection({ config, disabled, ref }) {
 				onStatusChange: (id, uploadStatus, message) => {
 					if (uploadStatus === UPLOAD_STATUS.AWAITING_SIGN_IN) {
 						// Signing in again and pressing Continue resumes from the server's offset.
-						setStatus((current) => ({ ...current, phase: 'paused', error: message }));
+						setStatus((current) => ({ ...current, phase: 'paused', error: message, awaitingSignIn: true }));
+					} else if (uploadStatus === UPLOAD_STATUS.FILE_NEEDED) {
+						setStatus((current) => ({
+							...current,
+							phase: 'file-needed',
+							error: message,
+							awaitingSignIn: false,
+						}));
 					} else if (uploadStatus === UPLOAD_STATUS.EXPIRED) {
 						setStatus((current) => ({ ...current, phase: 'error', error: message }));
 					}
@@ -104,7 +112,7 @@ export function MediaUploadSection({ config, disabled, ref }) {
 	}
 
 	async function clearReplacementUpload() {
-		const transferInFlight = ['uploading', 'paused'].includes(status.phase);
+		const transferInFlight = ['uploading', 'paused', 'file-needed'].includes(status.phase);
 		if (transferInFlight && status.id !== undefined) {
 			uploaderRef.current?.cancel(status.id);
 		}
@@ -149,6 +157,12 @@ export function MediaUploadSection({ config, disabled, ref }) {
 		}
 	}
 
+	function selectFileAgain(file) {
+		if (status.id === undefined || !uploaderRef.current?.selectFileAgain(status.id, file)) return;
+		window.CinemataAnalytics?.uploadEvent('resume', status.id);
+		setStatus((current) => ({ ...current, phase: 'uploading', error: '' }));
+	}
+
 	function pauseUpload() {
 		if (status.id === undefined || !uploaderRef.current?.pauseUpload) {
 			return;
@@ -169,18 +183,18 @@ export function MediaUploadSection({ config, disabled, ref }) {
 		const continued = uploaderRef.current.continueUpload(status.id);
 		if (continued) {
 			window.CinemataAnalytics?.uploadEvent('resume', status.id);
-			setStatus((current) => ({ ...current, phase: 'uploading', error: '' }));
+			setStatus((current) => ({ ...current, phase: 'uploading', error: '', awaitingSignIn: false }));
 		}
 	}
 
-	const hasUploadItem = ['uploading', 'paused', 'error', 'complete'].includes(status.phase);
+	const hasUploadItem = ['uploading', 'paused', 'file-needed', 'error', 'complete'].includes(status.phase);
 	const uploadItemStatus =
 		status.phase === 'complete'
 			? 'complete'
 			: status.phase === 'error'
 				? 'failed'
-				: status.phase === 'paused'
-					? 'paused'
+				: ['paused', 'file-needed'].includes(status.phase)
+					? status.phase
 					: 'uploading';
 	const uploadItemStatusText =
 		status.phase === 'complete'
@@ -213,12 +227,14 @@ export function MediaUploadSection({ config, disabled, ref }) {
 							fileSize={status.size}
 							status={uploadItemStatus}
 							statusText={uploadItemStatusText}
+							signInHref={status.phase === 'paused' && status.awaitingSignIn ? signInUrl() : undefined}
 							progress={status.progress}
 							onCancel={clearReplacementUpload}
 							onContinue={continueUpload}
 							onDelete={clearReplacementUpload}
 							onPause={pauseUpload}
 							onRetry={retryUpload}
+							onSelectFile={selectFileAgain}
 							onReupload={clearReplacementUpload}
 						/>
 						{status.phase === 'complete' ? (

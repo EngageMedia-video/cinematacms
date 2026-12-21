@@ -1646,6 +1646,20 @@ describe('Umami session, device and page-speed reports', () => {
 		expect(share.data.network).toBe(recorded);
 	});
 
+	it('counts a site donate link as donate_click plus an outbound click to the donation domain only', () => {
+		const track = loadTracker({ path: '/', media_id: null, nonpublic: false });
+		const link = document.createElement('a');
+		link.href = 'https://support.cinemata.org/give?campaign=x';
+		link.dataset.analyticsAction = 'donate_click';
+		link.addEventListener('click', (event) => event.preventDefault());
+		document.body.append(link);
+		link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+		const payloads = track.mock.calls.map(([build]) => window.cinemataAnalyticsBeforeSend('event', build({})));
+		expect(payloads.map((payload) => payload.name)).toEqual(['donate_click', 'outbound_click']);
+		expect(payloads[1].data.destination).toBe('support.cinemata.org');
+		expect(JSON.stringify(payloads)).not.toMatch(/give|campaign/);
+	});
+
 	it.each([
 		['featured', 'home_section_click'],
 		[null, 'navigation_click'],

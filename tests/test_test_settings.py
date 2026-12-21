@@ -3,12 +3,20 @@ import os
 import subprocess
 import sys
 import unittest
+import warnings
 from pathlib import Path
+
+from django.utils.deprecation import RemovedAfterNextVersionWarning, RemovedInNextVersionWarning
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestSettingsContractTests(unittest.TestCase):
+    def test_a_django_deprecation_warning_is_an_error(self):
+        for category in (RemovedInNextVersionWarning, RemovedAfterNextVersionWarning):
+            with self.subTest(category=category.__name__), self.assertRaises(category):
+                warnings.warn("deprecated", category, stacklevel=2)
+
     def test_shared_test_settings_use_an_isolated_database(self):
         env = os.environ.copy()
         env["DJANGO_SETTINGS_MODULE"] = "cms.test_settings"

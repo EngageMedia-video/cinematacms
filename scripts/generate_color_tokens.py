@@ -35,6 +35,7 @@ class Token:
     path: tuple[str, ...]
     light: str
     dark: str
+    description: str = ""
 
     @property
     def css_name(self):
@@ -44,7 +45,8 @@ class Token:
 
 
 def read_palette(scss_text):
-    return set(re.findall(r"--cinemata-([a-z0-9-]+):", scss_text))
+    """Map each `--cinemata-<step>` to its CSS value."""
+    return {step: value.strip() for step, value in re.findall(r"--cinemata-([a-z0-9-]+):([^;}]+)", scss_text)}
 
 
 def walk(node, path=()):
@@ -67,7 +69,7 @@ def load_tokens(document):
             raise TokenError(f"{GROUP}.{'.'.join(path)}: $type must be color")
         light = raw["$value"]
         dark = raw.get("$extensions", {}).get(DARK_MODE, {}).get("dark", light)
-        tokens.append(Token(path, light, dark))
+        tokens.append(Token(path, light, dark, raw.get("$description", "")))
     names = [token.css_name for token in tokens]
     duplicates = sorted({name for name in names if names.count(name) > 1})
     if duplicates:
@@ -75,16 +77,21 @@ def load_tokens(document):
     return tokens
 
 
-def css_value(value, palette):
-    if value == TRANSPARENT:
-        return "transparent"
+def palette_step(value, palette):
+    """Return the palette step a `{palette.<step>}` reference names."""
     match = re.fullmatch(r"\{palette\.([a-z0-9-]+)\}", value) if isinstance(value, str) else None
     if not match:
         raise TokenError(f"unsupported value {value!r}: use a {{palette.*}} step or transparent")
     step = match[1]
     if step not in palette:
         raise TokenError(f"{value}: no --cinemata-{step} in {PALETTE.name}")
-    return f"var(--cinemata-{step})"
+    return step
+
+
+def css_value(value, palette):
+    if value == TRANSPARENT:
+        return "transparent"
+    return f"var(--cinemata-{palette_step(value, palette)})"
 
 
 def render(tokens, palette):

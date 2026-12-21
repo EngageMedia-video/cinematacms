@@ -1,4 +1,4 @@
-.PHONY: docker-up docker-down docker-restart docker-logs docker-ps docker-clean docker-build docker-shell-db docker-shell-redis test-db-up test-db-stop sync help dev-server start-celery-beat stop-celery-beat start-celery-long stop-celery-long start-celery-short stop-celery-short start-celery-whisper stop-celery-whisper celery-beat-start celery-beat-stop celery-beat-restart celery-long-start celery-long-stop celery-long-restart celery-short-start celery-short-stop celery-short-restart celery-whisper-start celery-whisper-stop celery-whisper-restart celery-start-all celery-stop-all celery-restart-all celery-status frontend-build frontend-dev storybook storybook-build storybook-test frontend-clean quick-build test lint agent-check test-ci
+.PHONY: docker-up docker-down docker-restart docker-logs docker-ps docker-clean docker-build docker-shell-db docker-shell-redis test-db-up test-db-stop sync help dev-server start-celery-beat stop-celery-beat start-celery-long stop-celery-long start-celery-short stop-celery-short start-celery-whisper stop-celery-whisper celery-beat-start celery-beat-stop celery-beat-restart celery-long-start celery-long-stop celery-long-restart celery-short-start celery-short-stop celery-short-restart celery-whisper-start celery-whisper-stop celery-whisper-restart celery-start-all celery-stop-all celery-restart-all celery-status frontend-build frontend-dev storybook storybook-build storybook-test design-system frontend-clean quick-build test lint agent-check test-ci
 
 # Docker compose file to use
 COMPOSE_FILE = docker-compose.dev.yml
@@ -50,6 +50,7 @@ help:
 	@echo "  make storybook - Start Storybook for shared components"
 	@echo "  make storybook-build - Build static Storybook output"
 	@echo "  make storybook-test - Run shared component tests"
+	@echo "  make design-system   - Build the Cinemata design-system export into frontend/build/design-system"
 	@echo "  make frontend-clean  - Clean frontend build directories"
 	@echo "  make quick-build     - Quick frontend build (main app only)"
 	@echo ""
@@ -278,23 +279,29 @@ frontend-build:
 
 frontend-dev:
 	@echo "Starting frontend development server..."
-	cd frontend && npm run dev
+	cd frontend && pnpm run dev
 
 storybook:
 	@echo "Starting Storybook..."
-	cd frontend && npm run storybook
+	cd frontend && pnpm run storybook
 
 storybook-build:
 	@echo "Building Storybook..."
-	cd frontend && npm run build-storybook
+	cd frontend && pnpm run build-storybook
 
 storybook-test:
 	@echo "Running shared component tests..."
-	cd frontend && npm run test:components
+	cd frontend && pnpm run test:components
+
+design-system:
+	@echo "Building the design-system export..."
+	cd frontend && pnpm run build:design-system
+	uv run python -m scripts.build_design_system
 
 frontend-clean:
 	@echo "Cleaning frontend build directories..."
 	rm -rf frontend/build/production
+	rm -rf frontend/build/design-system
 	rm -rf frontend/storybook-static
 	rm -rf frontend/packages/vjs-plugin/dist
 	rm -rf frontend/packages/vjs-plugin-font-icons/dist
@@ -305,7 +312,7 @@ frontend-clean:
 # Quick development build command
 quick-build:
 	@echo "Quick frontend build (main app only)..."
-	cd frontend && npm run build
+	cd frontend && pnpm run build
 	python manage.py collectstatic --noinput
 	@echo "Quick build complete!"
 

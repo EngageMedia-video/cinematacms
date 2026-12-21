@@ -41,7 +41,7 @@ def user_has_elevated_access(user, media: Media) -> bool:
     if not user.is_authenticated:
         return False
 
-    cache_key = get_elevated_access_cache_key(user.id, media.uid)
+    cache_key = get_elevated_access_cache_key(user, media.uid)
 
     cached_result = get_cached_permission(cache_key)
     if cached_result is not None:
@@ -80,9 +80,6 @@ def _calculate_access_permission(request, media: Media) -> bool:
 
 def check_media_access_permission(request, media: Media) -> bool:
     """Check if the user has permission to access the media, with caching."""
-    user = request.user
-    user_id = user.id if user.is_authenticated else "anonymous"
-
     if media.state in ("public", "unlisted"):
         return True
 
@@ -94,7 +91,7 @@ def check_media_access_permission(request, media: Media) -> bool:
         token_hash = hashlib.blake2b(token_material.encode("utf-8"), digest_size=6).hexdigest()
         additional_data = f"restricted:{token_hash}"
 
-    cache_key = get_permission_cache_key(user_id, media.uid, additional_data)
+    cache_key = get_permission_cache_key(request.user, media.uid, additional_data)
 
     cached_result = get_cached_permission(cache_key)
     if cached_result is not None:
@@ -131,6 +128,8 @@ PUBLIC_MEDIA_PATHS = [
     "original/topics/",
     # Composite thumbnails for playlist social sharing
     "composite_thumbnails/",
+    # Profile share cards; users.share_card draws them only from what a visitor can see
+    "profile_cards/",
 ]
 
 # Security headers for different content types
@@ -158,10 +157,13 @@ This module implements Redis caching for user permission checks to improve perfo
 when serving secure media files. The caching strategy includes:
 
 1. Elevated Access Caching: Caches whether a user has owner/editor/manager permissions
-   Cache key format: "elevated_access:{user_id}:{media_uid}"
+   Cache key format: "elevated_access:{user_id}:{role_token}:{media_uid}"
 
 2. Permission Result Caching: Caches the final permission decision
-   Cache key format: "media_permission:{user_id}:{media_uid}[:{additional_data_hash}]"
+   Cache key format: "media_permission:{user_id}:{role_token}:{media_uid}[:{additional_data_hash}]"
+   Anonymous users use "anonymous" in place of "{user_id}:{role_token}".
+   The role token encodes is_superuser, is_manager, is_editor and is_curator, so a
+   role change moves the user to new keys and no decision from the old role is reused.
 
 3. Different cache timeouts:
    - Standard permissions: 5 minutes (300 seconds)
@@ -390,6 +392,13 @@ class SecureMediaView(View):
         if not self._is_valid_file_path(file_path):
             logger.warning(f"Invalid file path detected: {file_path}")
             raise Http404("Invalid file path")
+
+        # A profile card is served only while its member's account exists, so a card left behind is not.
+        if file_path.startswith("profile_cards/"):
+            from users.share_card import card_owner_exists
+
+            if not card_owner_exists(file_path):
+                raise Http404("Profile card not found")
 
         # Check if it's a public file that bypasses media permissions
         if self._is_public_media_file(file_path):

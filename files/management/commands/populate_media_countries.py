@@ -22,7 +22,8 @@ class Command(BaseCommand):
 
         # Fetch all media counts in a single query
         media_counts = dict(
-            Media.objects.filter(state="public", is_reviewed=True, media_country__isnull=False)
+            Media.objects.listed()
+            .filter(media_country__isnull=False)
             .exclude(media_country="")
             .values("media_country")
             .annotate(count=Count("id"))

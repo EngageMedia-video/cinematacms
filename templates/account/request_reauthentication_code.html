@@ -1,0 +1,22 @@
+{% extends "account/base_reauthenticate.html" %}
+{% load allauth %}
+{% load i18n %}
+{% block reauthenticate_content %}
+    <form class="flex w-full flex-col gap-6" method="POST" action="{% url 'account_request_reauthentication_code' %}">
+      {% csrf_token %}
+      <div class="space-y-4 px-1 py-4">
+        <div class="auth-field flex h-[84px] w-full flex-col justify-center gap-2 overflow-hidden border-b border-border py-[14px] pr-[22px] text-left text-base leading-6 text-text-strong">
+          <label class="mb-0" for="id_recipient">{% translate "Send the code to" %}</label>
+          <select id="id_recipient" class="m-0 block h-6 w-full border-0 bg-transparent p-0 leading-6 text-text-strong outline-none focus-visible:ring-0" name="recipient" required>
+            {% for value, label in form.fields.recipient.choices %}
+              <option value="{{ value }}"{% if form.recipient.value == value %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      {{ redirect_field }}
+      <button class="auth-button-primary w-fit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring-focus" type="submit">
+        {% translate "Request Code" %}
+      </button>
+    </form>
+{% endblock %}

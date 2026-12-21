@@ -7,7 +7,7 @@ This document provides instructions for setting up and working with the Cinemata
 ## Prerequisites
 
 - Node.js **26** (as specified in `.nvmrc`)
-- npm, at the version that `packageManager` declares in `frontend/package.json`
+- pnpm, at the version that `packageManager` declares in `frontend/package.json`. From `frontend/`, install it with `npm i -g "$(node -p "require('./package.json').packageManager")"`
 
 ## Project Structure
 
@@ -43,47 +43,31 @@ frontend/
 
 ## Initial Setup
 
-### 1. Install Dependencies for Local Packages
+### 1. Install Dependencies
 
-Before installing the main project dependencies, you need to install and build the dependencies for the local packages:
+`frontend/` and the packages under `frontend/packages/` are one pnpm workspace.
+One install covers all of them:
 
 ```bash
-# Navigate to each package and install dependencies
-cd frontend/packages/media-player
-npm install
-npm run build
-
-cd ../vjs-plugin
-npm install
-npm run build
-
-cd ../vjs-plugin-font-icons
-npm install
-npm run build
-
-cd ../ejs-compiled-loader
-npm install
-npm run build
-
-# Return to the frontend directory
-cd ../../
+cd frontend
+pnpm install --frozen-lockfile
 ```
 
-> **Important**: Make sure that the `/dist` folders for all packages have their respective `.css` and `.js` files. This is necessary for the main project to work correctly.
-
-### 2. Install Main Project Dependencies
+### 2. Build the Local Packages
 
 ```bash
 # From the frontend directory
-npm install
+pnpm run build:packages
 ```
+
+> **Important**: Make sure that the `/dist` folders for all packages have their respective `.css` and `.js` files. This is necessary for the main project to work correctly.
 
 ## Development
 
 To start the development server:
 
 ```bash
-npm run start
+pnpm run start
 ```
 
 This will start the development server at [http://localhost:8088](http://localhost:8088).
@@ -95,7 +79,7 @@ This will start the development server at [http://localhost:8088](http://localho
 To build the project for production:
 
 ```bash
-npm run build
+pnpm run build
 ```
 
 This generates the production-ready files in the `build/production/` directory.
@@ -130,11 +114,11 @@ The project configuration is defined in `config/cinemata.config.js`, which refer
 
 ## Available Scripts
 
-- `npm run start` - Start the development server
-- `npm run build` - Build the project for production
-- `npm run clean-build` - Clean the build directory
-- `npm run serve-build` - Serve the built files locally
-- `npm run test:run` - Run frontend component tests with Vitest
+- `pnpm run start` - Start the development server
+- `pnpm run build` - Build the project for production
+- `pnpm run clean-build` - Clean the build directory
+- `pnpm run serve-build` - Serve the built files locally
+- `pnpm run test:run` - Run frontend component tests with Vitest
 
 ## Modern SVG Icons
 

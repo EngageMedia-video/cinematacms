@@ -109,7 +109,13 @@ export function useBulkUpload() {
 						updateFile(id, { uploadStatus: UPLOAD_STATUS.PAUSED, error: null });
 					} else if (status === TRANSFER_STATUS.AWAITING_SIGN_IN) {
 						// Signing in again and pressing Continue resumes from the server's offset.
-						updateFile(id, { uploadStatus: UPLOAD_STATUS.PAUSED, error: message });
+						updateFile(id, { uploadStatus: UPLOAD_STATUS.PAUSED, error: message, awaitingSignIn: true });
+					} else if (status === TRANSFER_STATUS.FILE_NEEDED) {
+						updateFile(id, {
+							uploadStatus: UPLOAD_STATUS.FILE_NEEDED,
+							error: message,
+							awaitingSignIn: false,
+						});
 					} else if (status === TRANSFER_STATUS.EXPIRED) {
 						updateFile(id, { uploadStatus: UPLOAD_STATUS.FAILED, error: message });
 					}
@@ -175,7 +181,7 @@ export function useBulkUpload() {
 		(id) => {
 			if (uploaderRef.current?.continueUpload(id)) {
 				window.CinemataAnalytics?.uploadEvent('resume', id);
-				updateFile(id, { uploadStatus: UPLOAD_STATUS.UPLOADING, error: null });
+				updateFile(id, { uploadStatus: UPLOAD_STATUS.UPLOADING, error: null, awaitingSignIn: false });
 			}
 		},
 		[updateFile]
@@ -206,6 +212,16 @@ export function useBulkUpload() {
 		[updateFile]
 	);
 
+	const selectFileAgain = useCallback(
+		(id, file) => {
+			if (uploaderRef.current?.selectFileAgain(id, file)) {
+				window.CinemataAnalytics?.uploadEvent('resume', id);
+				updateFile(id, { uploadStatus: UPLOAD_STATUS.UPLOADING, error: null });
+			}
+		},
+		[updateFile]
+	);
+
 	const reupload = useCallback(
 		(id) => {
 			const file = filesByIdRef.current.get(id);
@@ -221,7 +237,7 @@ export function useBulkUpload() {
 	// Stable action bag so consumers — and the context provider value built from
 	// it — don't get a brand-new reference on every render.
 	return useMemo(
-		() => ({ addFiles, pause, pauseBeforeLeave, resume, cancel, retry, reupload, confirmResumes }),
-		[addFiles, pause, pauseBeforeLeave, resume, cancel, retry, reupload, confirmResumes]
+		() => ({ addFiles, pause, pauseBeforeLeave, resume, cancel, retry, selectFileAgain, reupload, confirmResumes }),
+		[addFiles, pause, pauseBeforeLeave, resume, cancel, retry, selectFileAgain, reupload, confirmResumes]
 	);
 }

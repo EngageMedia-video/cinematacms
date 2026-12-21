@@ -15,6 +15,11 @@ from .models import DeliveryStatus, EmailDeliveryReceipt, EmailKind
 from .service import EmailEnvelope, enqueue, recipient_reference, recipient_reference_candidates
 from .tasks import _reason, cleanup_email_delivery_receipts, deliver_email, recover_stale_email_deliveries
 
+QUEUED_MAILERS = {
+    "default": {"BACKEND": "email_delivery.backend.EmailBackend"},
+    "transport": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"},
+}
+
 
 @override_settings(EMAIL_RECIPIENT_HMAC_KEY="test-key", EMAIL_RECIPIENT_HMAC_VERSION="v7")
 class EnqueueTests(TestCase):
@@ -87,7 +92,7 @@ class EnqueueTests(TestCase):
                 status="not-a-state",
             )
 
-    @override_settings(EMAIL_BACKEND="email_delivery.backend.EmailBackend")
+    @override_settings(MAILERS=QUEUED_MAILERS)
     def test_django_backend_creates_one_receipt_per_recipient(self):
         message = EmailMultiAlternatives(
             "Notice",
@@ -107,14 +112,22 @@ class EnqueueTests(TestCase):
             {EmailKind.CONTACT_FORM},
         )
 
-    @override_settings(EMAIL_BACKEND="email_delivery.backend.EmailBackend")
+    @override_settings(MAILERS=QUEUED_MAILERS)
+    def test_a_unicode_line_separator_in_a_subject_is_delivered_as_a_space(self):
+        subject = "Screening" + chr(0x2028) + "in Manila"
+        with self.captureOnCommitCallbacks(execute=True):
+            EmailMultiAlternatives(subject, "Text", None, ["one@example.test"]).send()
+
+        self.assertEqual([message.subject for message in mail.outbox], ["Screening in Manila"])
+
+    @override_settings(MAILERS=QUEUED_MAILERS)
     def test_django_backend_preserves_custom_sender(self):
         message = EmailMultiAlternatives("Notice", "Text", "custom@example.test", ["one@example.test"])
         with patch("email_delivery.backend.enqueue") as publish:
             self.assertEqual(message.send(), 1)
         self.assertEqual(publish.call_args.args[0].from_email, "custom@example.test")
 
-    @override_settings(EMAIL_BACKEND="email_delivery.backend.EmailBackend")
+    @override_settings(MAILERS=QUEUED_MAILERS)
     def test_django_backend_rejects_unsupported_fields_before_enqueueing(self):
         supported = EmailMultiAlternatives("First", "Text", None, ["one@example.test"])
         unsupported = EmailMultiAlternatives(
@@ -130,7 +143,7 @@ class EnqueueTests(TestCase):
             EmailBackend().send_messages([supported, unsupported])
         publish.assert_not_called()
 
-    @override_settings(EMAIL_BACKEND="email_delivery.backend.EmailBackend")
+    @override_settings(MAILERS=QUEUED_MAILERS)
     def test_django_account_mail_uses_bounded_account_kinds(self):
         with self.captureOnCommitCallbacks(execute=False):
             EmailMultiAlternatives("Confirm your email", "Body", None, ["one@example.test"]).send()
@@ -143,7 +156,7 @@ class EnqueueTests(TestCase):
 
 @override_settings(
     EMAIL_RECIPIENT_HMAC_KEY="test-key",
-    EMAIL_TRANSPORT_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    MAILERS=QUEUED_MAILERS,
     DEFAULT_FROM_EMAIL="noreply@example.test",
 )
 class DeliveryTaskTests(TestCase):

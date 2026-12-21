@@ -9,10 +9,12 @@ import time
 
 from django.conf import settings
 from django.utils.deprecation import MiddlewareMixin
+from django.utils.http import http_date
 
 from .cache_telemetry import owned_cache
 
 maintenance_cache = owned_cache.bind("maintenance_timing")
+session_cache = owned_cache.bind("session")
 
 
 class MaintenanceTimingMiddleware(MiddlewareMixin):
@@ -169,3 +171,37 @@ class MaintenanceTimingMiddleware(MiddlewareMixin):
         if os.path.exists(lock_file):
             with contextlib.suppress(OSError):
                 os.remove(lock_file)
+
+
+class SessionRefreshMiddleware:
+    """Restart a signed-in session's age, so it ends that long after the user's last request, not after login.
+
+    It renews the cache entry's expiry and the cookie but never saves the session, so it cannot overwrite
+    what a concurrent request saved. It renews once an eighth of the age has passed since the last renewal.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        session = request.session
+        if session.modified or not session.session_key or not request.user.is_authenticated:
+            return response
+        age = settings.SESSION_COOKIE_AGE
+        remaining = session_cache.ttl(session.cache_key)
+        if remaining is None or remaining > age * 7 / 8 or not session_cache.expire(session.cache_key, age):
+            return response
+        if not session.get_expire_at_browser_close():
+            response.set_cookie(
+                settings.SESSION_COOKIE_NAME,
+                session.session_key,
+                max_age=age,
+                expires=http_date(time.time() + age),
+                domain=settings.SESSION_COOKIE_DOMAIN,
+                path=settings.SESSION_COOKIE_PATH,
+                secure=settings.SESSION_COOKIE_SECURE,
+                httponly=settings.SESSION_COOKIE_HTTPONLY,
+                samesite=settings.SESSION_COOKIE_SAMESITE,
+            )
+        return response

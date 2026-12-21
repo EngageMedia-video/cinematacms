@@ -1,8 +1,14 @@
 import { useCallback } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../shared/utils/api';
-import { getPlaylistApiUrl, moveItem } from '../utils/playlist';
+import { getPlaylistApiUrl, moveItem, playlistEntryKey } from '../utils/playlist';
 import { playlistQueryKey } from './usePlaylistQuery';
+
+function entryFields(item) {
+	return item.playlist_media_id == null
+		? { media_friendly_token: item.friendly_token }
+		: { media_friendly_token: item.friendly_token, playlist_media_id: item.playlist_media_id };
+}
 
 // Follow-up: the API only supports per-item `PUT type=ordering`, so a
 // long-distance move still costs one sequential request per shifted row and is
@@ -14,14 +20,14 @@ async function updateMediaOrder(config, token, media, previousMedia) {
 
 	for (let index = 0; index < media.length; index += 1) {
 		const item = media[index];
-		if (previousMedia?.[index]?.friendly_token === item.friendly_token) {
+		if (playlistEntryKey(previousMedia?.[index]) === playlistEntryKey(item)) {
 			continue;
 		}
 		const response = await apiFetch(playlistUrl, {
 			method: 'PUT',
 			body: {
 				type: 'ordering',
-				media_friendly_token: item.friendly_token,
+				...entryFields(item),
 				ordering: index + 1,
 			},
 		});
@@ -89,12 +95,12 @@ export function useRemovePlaylistMediaMutation(token, config) {
 	const queryClient = useQueryClient();
 
 	return useMutation({
-		mutationFn: async ({ mediaToken }) => {
+		mutationFn: async ({ entry }) => {
 			const response = await apiFetch(getPlaylistApiUrl(config, token), {
 				method: 'PUT',
 				body: {
 					type: 'remove',
-					media_friendly_token: mediaToken,
+					...entryFields(entry),
 				},
 			});
 
@@ -102,9 +108,9 @@ export function useRemovePlaylistMediaMutation(token, config) {
 				throw new Error(`Failed to remove playlist media: ${response.status}`);
 			}
 
-			return mediaToken;
+			return entry;
 		},
-		onMutate: async ({ mediaToken }) => {
+		onMutate: async ({ entry }) => {
 			await queryClient.cancelQueries({ queryKey: playlistQueryKey(token) });
 			const previous = queryClient.getQueryData(playlistQueryKey(token));
 
@@ -113,7 +119,7 @@ export function useRemovePlaylistMediaMutation(token, config) {
 					? {
 							...current,
 							playlist_media: (current.playlist_media || []).filter(
-								(item) => item.friendly_token !== mediaToken
+								(item) => playlistEntryKey(item) !== playlistEntryKey(entry)
 							),
 						}
 					: current
@@ -126,19 +132,18 @@ export function useRemovePlaylistMediaMutation(token, config) {
 				queryClient.setQueryData(playlistQueryKey(token), context.previous);
 			}
 		},
-		onSuccess: (_result, { mediaToken }, context) => {
-			const item = context?.previous?.playlist_media?.find((media) => media.friendly_token === mediaToken);
+		onSuccess: (_result, { entry }) => {
 			window.CinemataAnalytics?.track(
 				'playlist_remove',
 				{},
-				item?.uid
+				entry.uid
 					? {
-							id: item.uid,
-							type: item.media_type,
+							id: entry.uid,
+							type: entry.media_type,
 							context: 'playlist',
-							revision: item.analytics_revision,
-							state: item.state,
-							title: item.title,
+							revision: entry.analytics_revision,
+							state: entry.state,
+							title: entry.title,
 						}
 					: null
 			);

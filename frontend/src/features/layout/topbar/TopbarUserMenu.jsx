@@ -118,7 +118,7 @@ export function TopbarUserMenu() {
 				{canRegister ? (
 					<a
 						href={links?.register || '/accounts/signup/'}
-						className="hidden sm:inline-flex items-center justify-center rounded h-10 px-3 text-sm font-bold uppercase tracking-wide transition-all shrink-0 no-underline border border-white/15 hover:bg-white/[0.04] text-text-on-chrome"
+						className="hidden sm:inline-flex items-center justify-center rounded h-10 px-3 text-sm font-bold uppercase tracking-wide transition-colors shrink-0 no-underline border border-white/15 hover:bg-white/[0.04] text-text-on-chrome"
 					>
 						Register
 					</a>
@@ -126,7 +126,7 @@ export function TopbarUserMenu() {
 				{canLogin ? (
 					<a
 						href={links?.signin || '/accounts/login/'}
-						className="inline-flex items-center justify-center rounded h-10 px-4 text-sm font-bold uppercase tracking-wide transition-all shrink-0 no-underline bg-bg-secondary text-text-on-secondary hover:bg-bg-secondary-hover"
+						className="inline-flex items-center justify-center rounded h-10 px-4 text-sm font-bold uppercase tracking-wide transition-colors shrink-0 no-underline bg-bg-secondary text-text-on-secondary hover:bg-bg-secondary-hover"
 					>
 						Sign in
 					</a>

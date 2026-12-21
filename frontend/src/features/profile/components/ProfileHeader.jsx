@@ -13,6 +13,7 @@ export function ProfileHeader({ author }) {
 	const displayName = author.name || author.username;
 	const roleText = [author.title, author.institution].filter(Boolean).join(', ');
 	const location = getLocation(author);
+	const mediaCount = Number(author.media_count || 0);
 
 	async function deleteProfile() {
 		if (!window.confirm(`Delete ${displayName}'s account? This cannot be undone.`)) return;
@@ -43,7 +44,8 @@ export function ProfileHeader({ author }) {
 						name={displayName}
 						src={author.thumbnail_url || ''}
 						alt={`${displayName}'s profile photo`}
-						className="ring-4 ring-bg-page"
+						className="ring-4 ring-bg-page max-sm:-mt-[66px]"
+						initialsClassName="text-[28px] font-semibold"
 						style={{ width: 83, height: 83 }}
 					/>
 					<div className="min-w-0">
@@ -80,7 +82,7 @@ export function ProfileHeader({ author }) {
 							) : null}
 							<span className="body-body-14-regular inline-flex items-center gap-2">
 								<Icon name="myMedia" size="xs" decorative />
-								{Number(author.media_count || 0).toLocaleString()} videos
+								{mediaCount.toLocaleString()} {mediaCount === 1 ? 'video' : 'videos'}
 							</span>
 							<span className="body-body-14-regular inline-flex items-center gap-2">
 								<Icon name="clock" size="xs" decorative />

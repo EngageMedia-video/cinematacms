@@ -5,4 +5,4 @@ class UsersConfig(AppConfig):
     name = "users"
 
     def ready(self):
-        from . import analytics_signals  # noqa: F401
+        from . import analytics_signals, domain_signals  # noqa: F401

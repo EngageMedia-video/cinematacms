@@ -5,7 +5,7 @@ vi.mock('../../shared/utils/tusUpload', async (importOriginal) => ({
 }));
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MediaUploadSection } from './MediaUploadSection';
 
@@ -153,6 +153,89 @@ describe('MediaUploadSection', () => {
 			await waitFor(() => expect(trackedActions()).toContain('discard'));
 			expect(uploader.cancel).toHaveBeenCalledWith(0);
 			expect(trackedActions()).toEqual(['start', 'cancel', 'discard']);
+		});
+	});
+
+	describe('a replacement that waits for the user', () => {
+		let uploader;
+
+		beforeEach(() => {
+			tus.create = ({ callbacks }) => {
+				uploader = {
+					callbacks,
+					addFiles: ([file]) => callbacks.onSubmitted(0, file.name),
+					continueUpload: vi.fn(() => true),
+					selectFileAgain: vi.fn(() => true),
+					cancel: vi.fn(),
+					reset: vi.fn(),
+					getSize: () => 512,
+				};
+				return uploader;
+			};
+		});
+
+		afterEach(() => {
+			tus.create = null;
+			delete window.CinemataAnalytics;
+		});
+
+		async function startReplacement(user) {
+			renderMediaUploadSection({ phase: 'idle', name: '', progress: 0, error: '', size: null });
+			await user.upload(
+				screen.getByLabelText('Choose media files'),
+				new File(['video'], 'replacement.mp4', { type: 'video/mp4' })
+			);
+		}
+
+		it('links to the sign-in page while the replacement waits for a sign-in', async () => {
+			const user = userEvent.setup();
+			await startReplacement(user);
+
+			act(() => uploader.callbacks.onStatusChange(0, 'awaiting-sign-in', 'Sign in again.'));
+
+			expect(await screen.findByText('Sign in again.')).toBeInTheDocument();
+			expect(screen.getByRole('link', { name: 'Sign in (opens in a new tab)' })).toHaveAttribute(
+				'href',
+				'/accounts/login/'
+			);
+
+			await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+			expect(uploader.continueUpload).toHaveBeenCalledExactlyOnceWith(0);
+			expect(screen.queryByRole('link', { name: /Sign in/ })).not.toBeInTheDocument();
+		});
+
+		it('continues a replacement the browser can no longer read with the file selected again', async () => {
+			const user = userEvent.setup();
+			await startReplacement(user);
+			vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+			const uploadEvent = vi.fn();
+			window.CinemataAnalytics = { uploadEvent };
+
+			act(() => uploader.callbacks.onStatusChange(0, 'file-needed', 'Select it again.'));
+
+			expect(await screen.findByText('Select it again.')).toBeInTheDocument();
+
+			await user.click(screen.getByRole('button', { name: 'Select file' }));
+			const selected = new File(['video'], 'replacement.mp4', { type: 'video/mp4' });
+			fireEvent.change(
+				screen.getByText('replacement.mp4').closest('article').querySelector('input[type="file"]'),
+				{ target: { files: [selected] } }
+			);
+
+			expect(uploader.selectFileAgain).toHaveBeenCalledExactlyOnceWith(0, selected);
+			expect(uploadEvent).toHaveBeenCalledExactlyOnceWith('resume', 0);
+		});
+
+		it('deletes the stored part when a replacement that waits for its file is cancelled', async () => {
+			const user = userEvent.setup();
+			vi.spyOn(window, 'fetch').mockResolvedValue({ ok: true });
+			await startReplacement(user);
+
+			act(() => uploader.callbacks.onStatusChange(0, 'file-needed', 'Select it again.'));
+			await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+
+			await waitFor(() => expect(uploader.cancel).toHaveBeenCalledExactlyOnceWith(0));
 		});
 	});
 });

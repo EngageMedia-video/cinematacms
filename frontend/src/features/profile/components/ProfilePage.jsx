@@ -51,7 +51,7 @@ function ProfilePageContent({ author, activeTab }) {
 				aria-hidden="true"
 			/>
 
-			<div className="relative z-10 mx-auto -mt-[84px] w-[calc(100%_-_32px)] max-w-[1515px] overflow-hidden rounded-lg bg-bg-page">
+			<div className="relative z-10 mx-auto -mt-[84px] w-[calc(100%_-_32px)] max-w-[1515px] rounded-lg bg-bg-page">
 				<ProfileHeader author={author} />
 				<div className="mx-4 border-t border-border sm:mx-8" />
 				<div className="mx-4 mt-4 overflow-hidden rounded-2xl bg-bg-surface sm:mx-8">

@@ -28,13 +28,17 @@ Install the Python and frontend dependencies before you edit the code:
 uv sync --all-extras
 cd frontend
 npm i -g "$(node -p "require('./package.json').packageManager")"
-npm ci --no-fund --no-audit
+pnpm install --frozen-lockfile
+pnpm run build:packages
 cd ..
 ```
 
-The frontend requires Node.js 26 and the npm version that `packageManager`
+The frontend requires Node.js 26 and the pnpm version that `packageManager`
 declares in `frontend/package.json`. The `npm i -g` command above installs that
-version. Regenerate `frontend/package-lock.json` only with that npm version.
+version. pnpm does not switch to it by itself, so run the command again after the
+field changes. `frontend/` is one workspace with one lockfile,
+`frontend/pnpm-lock.yaml`. Change it only with that pnpm version. A package can
+import only the dependencies that its own `package.json` declares.
 
 ## Follow the coding standards
 
@@ -49,10 +53,6 @@ read the [frontend workflow](docs/technical/FRONTEND_WORKFLOW.md).
 For a new visitor-facing feature, follow
 [Track new visitor features](CODING_STANDARDS.md#track-new-visitor-features)
 and record the event decision in the pull request.
-
-If you use a coding agent, follow the
-[shared agentic workflow](docs/technical/agentic-workflow.md). It defines the
-task paths, shared skills, verification sequence, and human decision points.
 
 ## Verify the change
 
@@ -79,6 +79,10 @@ disposable PostgreSQL service on port 5433. Tests must create their own data
 with test helpers or explicitly declared fixtures. Do not depend on records
 from the development database or load production fixtures globally.
 
+`cms.test_settings` turns Django's deprecation warnings into errors. Replace the
+deprecated call. If an installed package raises the warning, add the narrowest
+filter in `cms/test_settings.py` and name the package and the reason.
+
 `make agent-check` is the shared baseline for human and agent-authored changes.
 It checks staged and unstaged diffs. It runs pre-commit hooks on untracked files
 and runs every hook against tracked files. It does not replace the tests for the
@@ -94,8 +98,8 @@ CI runs the lint and the Django tests on Python 3.14, the version in
 
 ```bash
 cd frontend
-npm run lint:modern
-npm run test:run
+pnpm run lint:modern
+pnpm run test:run
 cd ..
 make frontend-build
 ```
@@ -103,13 +107,13 @@ make frontend-build
 If you changed legacy frontend code, also run:
 
 ```bash
-npm --prefix frontend run lint:legacy
+pnpm --dir frontend run lint:legacy
 ```
 
 To inspect the informational coverage report, run:
 
 ```bash
-npm --prefix frontend run test:coverage
+pnpm --dir frontend run test:coverage
 ```
 
 Record the commands and manual checks in the pull request. For a UI change, add

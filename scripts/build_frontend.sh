@@ -11,33 +11,6 @@ YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 echo -e "${GREEN}Starting frontend build process...${NC}"
 
-# Function to build a package
-build_package() {
-    local package_path=$1
-    local package_name=$2
-
-    echo -e "${YELLOW}Building ${package_name}...${NC}"
-
-    # Use pushd to safely change directory
-    pushd "$package_path" >/dev/null
-
-    # Check if package.json exists
-    if [ ! -f "package.json" ]; then
-        echo -e "${RED}Warning: package.json not found in ${package_path}${NC}"
-        popd >/dev/null
-        return 0
-    fi
-
-    # Install dependencies
-    echo "Installing dependencies for ${package_name}..."
-    npm install
-
-    # Run build
-    npm run build
-    echo -e "${GREEN}✓ ${package_name} built successfully${NC}"
-    popd >/dev/null
-}
-
 # Get the script directory (should be in scripts/)
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
@@ -59,34 +32,18 @@ fi
 
 PYTHON_DISPLAY="${PYTHON_CMD[*]}"
 
-# Build frontend packages
-echo -e "${YELLOW}Building frontend packages...${NC}"
-
-# Build vjs-plugin-font-icons
-if [ -d "${PROJECT_ROOT}/frontend/packages/vjs-plugin-font-icons" ]; then
-    build_package "${PROJECT_ROOT}/frontend/packages/vjs-plugin-font-icons" "vjs-plugin-font-icons"
-fi
-
-# Build vjs-plugin
-if [ -d "${PROJECT_ROOT}/frontend/packages/vjs-plugin" ]; then
-    build_package "${PROJECT_ROOT}/frontend/packages/vjs-plugin" "vjs-plugin"
-fi
-
-# Build media-player
-if [ -d "${PROJECT_ROOT}/frontend/packages/media-player" ]; then
-    build_package "${PROJECT_ROOT}/frontend/packages/media-player" "media-player"
-fi
-
-# Build main frontend application
-echo -e "${YELLOW}Building main frontend application...${NC}"
 cd "${PROJECT_ROOT}/frontend"
 
-# Always install dependencies to ensure consistency
 echo "Installing frontend dependencies..."
-npm install
+# Copies, because install.sh gives this tree to www-data and pnpm's default
+# hardlinks would hand over the files of the installing user's store with it.
+pnpm install --frozen-lockfile --package-import-method=clone-or-copy
 
-# Run the main build
-npm run build
+echo -e "${YELLOW}Building frontend packages...${NC}"
+pnpm run build:packages
+
+echo -e "${YELLOW}Building main frontend application...${NC}"
+pnpm run build
 echo -e "${GREEN}✓ Main frontend built successfully${NC}"
 
 # Return to project root

@@ -9,6 +9,7 @@ repos:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
       - id: end-of-file-fixer
+        exclude: ^static/lib/tinymce/\d+\.\d+\.\d+/  # Unmodified npm release files
       - id: check-yaml
       - id: check-json
         exclude: ^\.vscode/  # VS Code uses JSONC (JSON with Comments)
@@ -16,6 +17,8 @@ repos:
       - id: check-merge-conflict
       - id: check-added-large-files
         args: [--maxkb=1000]
+        # The share card's CJK, Tibetan and Sinhala fonts are larger (users/share_card_assets/fonts/README.md).
+        exclude: ^users/share_card_assets/fonts/.+\.ttf$
       - id: debug-statements
       - id: detect-private-key
         exclude: ^deploy/mediacms\.io_privkey\.pem$
@@ -32,10 +35,10 @@ repos:
 
   # ── Django ─────────────────────────────────────────────
   - repo: https://github.com/adamchainz/django-upgrade
-    rev: "1.25.0"
+    rev: "1.33.0"
     hooks:
       - id: django-upgrade
-        args: [--target-version, "5.2"]
+        args: [--target-version, "6.0"]
 
   # ── Frontend (Prettier) ────────────────────────────────
   - repo: https://github.com/pre-commit/mirrors-prettier
@@ -53,7 +56,10 @@ repos:
             frontend/build/|
             frontend/node_modules/|
             frontend/packages/media-player/dist/|
-            frontend/packages/ejs-compiled-loader/
+            frontend/packages/ejs-compiled-loader/|
+            # pnpm writes these files in its own format.
+            frontend/pnpm-lock\.yaml$|
+            frontend/pnpm-workspace\.yaml$
           )
 
   # ── Color tokens (tokens.json → tailwind.css) ──────────
@@ -71,3 +77,53 @@ repos:
         language: python
         pass_filenames: false
         files: ^((frontend/src|templates)/.*\.(js|jsx|ts|tsx|mdx|html|css|scss)|scripts/check_color_token_references\.py)$
+
+  # ── Agent instructions ─────────────────────────────────
+  - repo: local
+    hooks:
+      - id: agent-instructions
+        name: agent instructions keep their structural contract
+        entry: python scripts/check_agent_instructions.py
+        language: python
+        pass_filenames: false
+        always_run: true
+
+  # ── Ruff rules adopted with a baseline ─────────────────
+  - repo: local
+    hooks:
+      - id: ruff-ratchet
+        name: no new violations of the ratcheted Ruff rules
+        entry: python scripts/check_ruff_ratchet.py
+        language: python
+        additional_dependencies: ["ruff==0.15.2"]
+        pass_filenames: false
+        files: (\.py|pyproject\.toml|ruff-ratchet\.json)$
+      - id: script-tests
+        name: tests for the repository scripts
+        entry: python -m unittest discover -s scripts -t . -p test_*.py
+        language: python
+        pass_filenames: false
+        files: ^scripts/
+
+  # ── Media listing fields (ADR 0002) ─────────────────────
+  - repo: local
+    hooks:
+      - id: media-listing-writes
+        name: Media state, review and encoding change only in files/media_operations.py
+        entry: python scripts/check_media_listing_writes.py
+        language: python
+        pass_filenames: false
+        types: [python]
+
+  # ── Python requirements ────────────────────────────────
+  # Servers install requirements.txt, so it must be the export of uv.lock.
+  # Dependabot's uv updates change uv.lock; run `uv export --no-hashes --frozen
+  # --no-dev -o requirements.txt` on such a branch, or let this hook do it.
+  - repo: local
+    hooks:
+      - id: requirements-match-uv-lock
+        name: requirements.txt is the export of uv.lock
+        entry: uv export --no-hashes --frozen --no-dev --quiet -o requirements.txt
+        language: system
+        pass_filenames: false
+        files: ^(pyproject\.toml|uv\.lock|requirements\.txt)$

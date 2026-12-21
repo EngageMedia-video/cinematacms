@@ -341,7 +341,7 @@ The backend job uses Coverage.py with branch coverage. It runs
 files from the report.
 
 The frontend job uses the Vitest V8 provider and runs
-`npm run test:coverage`. It includes JavaScript and JSX under
+`pnpm run test:coverage`. It includes JavaScript and JSX under
 `frontend/src/features/` and `frontend/src/static/js/`. It excludes tests and
 test setup.
 

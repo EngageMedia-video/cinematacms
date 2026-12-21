@@ -2,7 +2,6 @@ from django.test import TestCase
 
 from notifications.models import (
     Notification,
-    NotificationChannel,
     NotificationPreference,
     NotificationType,
 )
@@ -21,9 +20,9 @@ def _create_user(username, email=None):
 
 
 class NotificationTypeEnumTest(TestCase):
-    """Test NotificationType enum has all 9 types."""
+    """NotificationType choices come from the registry."""
 
-    def test_enum_has_all_nine_types(self):
+    def test_enum_has_every_registered_type(self):
         expected = {
             "comment",
             "reply",
@@ -32,14 +31,34 @@ class NotificationTypeEnumTest(TestCase):
             "mention",
             "new_media",
             "added_to_playlist",
-            "media_report",
-            "system_announcement",
+            "media_uploaded",
+            "media_reported",
+            "role_upgraded",
+            "user_registered",
+            "upload_received",
+            "media_published",
+            "visibility_changed",
+            "subtitle_generated",
+            "impact_moderation",
+            "impact_on_film",
+            "impact_film_change",
+            "impact_reviewed",
+            "impact_removed",
+            "impact_thanked",
         }
         actual = {choice.value for choice in NotificationType}
         self.assertEqual(actual, expected)
+        self.assertEqual(len(NotificationType.choices), len(expected))
 
-    def test_enum_count(self):
-        self.assertEqual(len(NotificationType.choices), 9)
+    def test_members_keep_their_names_and_labels(self):
+        self.assertEqual(NotificationType.MENTION, "mention")
+        self.assertEqual(NotificationType.ADDED_TO_PLAYLIST.label, "Your media was added to a playlist")
+
+    def test_every_type_fits_the_column(self):
+        max_length = Notification._meta.get_field("notification_type").max_length
+        for value in NotificationType.values:
+            with self.subTest(value=value):
+                self.assertLessEqual(len(value), max_length)
 
 
 class NotificationModelTest(TestCase):
@@ -113,15 +132,14 @@ class NotificationModelTest(TestCase):
         notification.mark_as_read()
         self.assertEqual(notification.read_at, first_read_at)
 
-    def test_create_without_actor_system_notification(self):
+    def test_create_without_actor(self):
         notification = Notification.objects.create(
             recipient=self.recipient,
             actor=None,
-            notification_type=NotificationType.SYSTEM_ANNOUNCEMENT,
-            message="System maintenance scheduled",
+            notification_type=NotificationType.LIKE,
+            message="Someone liked your media",
         )
         self.assertIsNone(notification.actor)
-        self.assertEqual(notification.notification_type, "system_announcement")
 
     def test_str_format(self):
         notification = Notification.objects.create(
@@ -183,145 +201,51 @@ class NotificationModelTest(TestCase):
 
 
 class NotificationPreferenceModelTest(TestCase):
-    """Test NotificationPreference model defaults and get_channel_for_type."""
+    """The stored overrides, per type, over the registry defaults."""
 
     def setUp(self):
         self.user = _create_user("pref_user")
 
-    def test_default_preferences(self):
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(pref.on_comment, NotificationChannel.EMAIL)
-        self.assertEqual(pref.on_reply, NotificationChannel.EMAIL)
-        self.assertEqual(pref.on_like, NotificationChannel.IN_APP)
-        self.assertEqual(pref.on_follow, NotificationChannel.EMAIL)
-        self.assertEqual(pref.on_mention, NotificationChannel.EMAIL)
-        self.assertEqual(pref.on_new_media_from_following, NotificationChannel.IN_APP)
-        self.assertEqual(pref.on_added_to_playlist, NotificationChannel.IN_APP)
+    def test_channels_for_each_type(self):
+        # Defaults from the type table in #1019; an empty list means off.
+        cases = [
+            ("comment", {}, ("in_app", "email")),
+            ("reply", {}, ("in_app", "email")),
+            ("mention", {}, ("in_app", "email")),
+            ("like", {}, ("in_app",)),
+            ("added_to_playlist", {}, ("in_app",)),
+            ("follow", {}, ("in_app", "email")),
+            ("new_media", {}, ("in_app",)),
+            ("media_uploaded", {}, ("in_app", "email")),
+            ("like", {"like": ["in_app", "email"]}, ("in_app", "email")),
+            ("comment", {"comment": []}, ()),
+            ("comment", {"comment": ["email"]}, ("email",)),
+            ("comment", {"comment": ["push", "in_app"]}, ("in_app",)),
+            ("comment", {"like": []}, ("in_app", "email")),
+            ("media_uploaded", {"media_uploaded": []}, ("in_app", "email")),
+            ("role_upgraded", {"role_upgraded": ["in_app"]}, ("in_app", "email")),
+            ("media_reported", {"media_reported": ["in_app", "email"]}, ("in_app", "email")),
+        ]
+        for notification_type, stored, expected in cases:
+            with self.subTest(notification_type=notification_type, stored=stored):
+                pref = NotificationPreference(user=self.user, channels_by_type=stored)
+                self.assertEqual(pref.channels_for(notification_type), expected)
 
-    def test_default_filter_topics_empty(self):
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(pref.filter_topics, [])
+    def test_set_channels_keeps_the_other_types(self):
+        pref = NotificationPreference.objects.create(user=self.user, channels_by_type={"like": []})
+        pref.set_channels("comment", ["in_app"])
+        pref.save()
+        pref.refresh_from_db()
+        self.assertEqual(pref.channels_by_type, {"like": [], "comment": ["in_app"]})
 
-    def test_default_filter_categories_empty(self):
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(pref.filter_categories, [])
-
-    def test_get_channel_for_comment(self):
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.COMMENT),
-            NotificationChannel.EMAIL,
-        )
-
-    def test_get_channel_for_reply(self):
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.REPLY),
-            NotificationChannel.EMAIL,
-        )
-
-    def test_get_channel_for_like(self):
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.LIKE),
-            NotificationChannel.IN_APP,
-        )
-
-    def test_get_channel_for_follow(self):
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.FOLLOW),
-            NotificationChannel.EMAIL,
-        )
-
-    def test_get_channel_for_mention(self):
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.MENTION),
-            NotificationChannel.EMAIL,
-        )
-
-    def test_get_channel_for_new_media(self):
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.NEW_MEDIA),
-            NotificationChannel.IN_APP,
-        )
-
-    def test_get_channel_for_added_to_playlist(self):
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.ADDED_TO_PLAYLIST),
-            NotificationChannel.IN_APP,
-        )
-
-    def test_system_announcement_always_in_app(self):
-        """system_announcement is non-disableable — always returns in_app."""
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.SYSTEM_ANNOUNCEMENT),
-            NotificationChannel.IN_APP,
-        )
-
-    def test_media_report_always_in_app(self):
-        """media_report is admin-facing — always returns in_app, non-configurable."""
-        pref = NotificationPreference.objects.create(user=self.user)
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.MEDIA_REPORT),
-            NotificationChannel.IN_APP,
-        )
-
-    def test_system_announcement_ignores_custom_preferences(self):
-        """Even if somehow all prefs are set to none, system_announcement still returns in_app."""
-        pref = NotificationPreference.objects.create(
-            user=self.user,
-            on_comment=NotificationChannel.NONE,
-            on_reply=NotificationChannel.NONE,
-            on_like=NotificationChannel.NONE,
-            on_follow=NotificationChannel.NONE,
-            on_mention=NotificationChannel.NONE,
-            on_new_media_from_following=NotificationChannel.NONE,
-            on_added_to_playlist=NotificationChannel.NONE,
-        )
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.SYSTEM_ANNOUNCEMENT),
-            NotificationChannel.IN_APP,
-        )
-
-    def test_custom_channel_preference(self):
-        """User sets on_like to email — get_channel_for_type reflects it."""
-        pref = NotificationPreference.objects.create(
-            user=self.user,
-            on_like=NotificationChannel.EMAIL,
-        )
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.LIKE),
-            NotificationChannel.EMAIL,
-        )
-
-    def test_disabled_channel_preference(self):
-        """User sets on_comment to none — get_channel_for_type reflects it."""
-        pref = NotificationPreference.objects.create(
-            user=self.user,
-            on_comment=NotificationChannel.NONE,
-        )
-        self.assertEqual(
-            pref.get_channel_for_type(NotificationType.COMMENT),
-            NotificationChannel.NONE,
-        )
+    def test_set_channels_rejects_an_unknown_type(self):
+        pref = NotificationPreference(user=self.user)
+        with self.assertRaises(LookupError):
+            pref.set_channels("broadcast", [])
 
     def test_str_format(self):
         pref = NotificationPreference.objects.create(user=self.user)
         self.assertEqual(str(pref), "NotificationPreference for pref_user")
-
-    def test_lazy_creation_pattern(self):
-        """Verify get_or_create works for lazy preference initialization."""
-        pref, created = NotificationPreference.objects.get_or_create(user=self.user)
-        self.assertTrue(created)
-
-        pref2, created2 = NotificationPreference.objects.get_or_create(user=self.user)
-        self.assertFalse(created2)
-        self.assertEqual(pref.id, pref2.id)
 
 
 class NotificationEdgeCaseTest(TestCase):

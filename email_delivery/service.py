@@ -38,7 +38,8 @@ class EmailEnvelope:
         validate_email(from_email)
         return EmailEnvelope(
             recipient=recipient,
-            subject=self.subject,
+            # Django 6.0 refuses a header holding a line boundary such as U+2028, which can be pasted into a title.
+            subject=" ".join(self.subject.splitlines()),
             text_body=self.text_body,
             html_body=self.html_body,
             reply_to=tuple(self.reply_to),

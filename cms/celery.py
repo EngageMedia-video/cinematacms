@@ -2,8 +2,12 @@ import os
 
 from celery import Celery
 from celery.signals import worker_process_init, worker_process_shutdown
+from django.conf import settings
+from django.core.checks import Warning as CheckWarning
+from django.core.checks import register
 from prometheus_client import multiprocess
 
+from cms.broker_database import broker_database, cache_databases
 from cms.error_tracking import configure_error_tracking
 from cms.observability import configure_celery_worker_process
 
@@ -19,6 +23,36 @@ app.conf.broker_transport_options = {"visibility_timeout": 60 * 60 * 24}  # 1 da
 
 
 app.conf.worker_prefetch_multiplier = 1
+
+BROKER_DATABASE_CHECK_TAG = "celery_broker"
+
+
+def broker_urls() -> set[str]:
+    """Return every URL that this application reads tasks from or sends them to."""
+    urls = set()
+    for configured in (app.conf.broker_read_url, app.conf.broker_write_url):
+        urls.update(configured.split(";") if isinstance(configured, str) else configured or ())
+    return urls
+
+
+@register(BROKER_DATABASE_CHECK_TAG)
+def broker_database_is_not_a_cache_database(app_configs, **kwargs):
+    """Warn when a cache clear, which flushes the cache's whole Redis database, would delete the queued tasks."""
+    if app.conf.task_always_eager:
+        return []
+    broker_databases = {broker_database(url) for url in broker_urls()}
+    return [
+        CheckWarning(
+            f"The Celery broker and the cache share Redis database {database.number} of {database.server}, "
+            "so a cache clear deletes the queued tasks.",
+            hint=(
+                "Give the broker an empty Redis database of its own with CELERY_BROKER_URL. On a running server, "
+                'change it in a maintenance window as "Celery broker database" in deploy/README.md describes.'
+            ),
+            id="cms.W001",
+        )
+        for database in sorted(broker_databases & cache_databases(settings.CACHES))
+    ]
 
 
 @worker_process_init.connect(weak=False, dispatch_uid="cinematacms_otel_worker_process")

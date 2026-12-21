@@ -5,48 +5,49 @@ description = "An open-source project wrapper of MediaCMS tailor-fit to showcasi
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "celery==5.6.3",
-    "django-allauth==65.19.7",
+    "celery==5.7.0",
+    "django-allauth==65.23.1",
     "django-cors-headers==4.9.0",
     "django-crispy-forms>=2.3,<3.0",
     "crispy-forms-bootstrap2==2024.1",
-    "django-debug-toolbar==8.0.0",
+    "django-debug-toolbar==9.0.0",
     "django-imagekit==6.1.1",
-    "django-mptt==0.21.0",
+    "django-mptt==0.22.0",
     "django-recaptcha==4.1.0",
     "django-redis==7.0.0",
-    "django==5.2.18",
+    "django==6.1.4",
     "djangorestframework==3.18.3",
     "psycopg2-binary==2.9.13",
     "filetype==1.2.0",
     "m3u8==6.0.0",
-    "pillow==12.3.0",
+    "pillow==13.0.0",
     "python-dotenv==1.2.4",
     "requests==2.34.2",
-    "urllib3>=2.7.0",
-    "fido2==2.2.1",
+    "urllib3>=2.8.1",
+    "fido2==2.3.0",
     "gunicorn==27.0.1",
-    "qrcode==8.2",
+    "qrcode==8.3",
     "django-tinymce==5.0.0",
     "django-maintenance-mode==0.23.0",
     "django-prometheus>=2.4.1",
     "django-vite>=3.1.0",
-    "django-waffle>=4.2.0,<6.0",
-    "prometheus-client>=0.26.0",
+    "django-waffle>=6.0.0,<7.0",
+    "prometheus-client>=0.27.0",
     "python-json-logger>=4.2.0",
-    "opentelemetry-api>=1.44.0",
-    "opentelemetry-sdk>=1.44.0",
-    "opentelemetry-exporter-otlp-proto-http>=1.44.0",
+    "opentelemetry-api>=1.46.1",
+    "opentelemetry-sdk>=1.46.1",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.1",
     "opentelemetry-instrumentation-django>=0.65b0",
     "opentelemetry-instrumentation-celery>=0.65b0",
     "opentelemetry-instrumentation-redis>=0.65b0",
     "opentelemetry-instrumentation-requests>=0.65b0",
     "opentelemetry-instrumentation-psycopg2>=0.65b0",
-    "sentry-sdk==2.73.0",
+    "sentry-sdk==3.1.0",
     "django-csp==4.0",
     "channels==4.3.2",
     "channels-redis==4.3.0",
     "uvicorn[standard]==0.58.0",
+    "resvg-py==0.5.0",
 ]
 
 [dependency-groups]
@@ -112,6 +113,7 @@ select = [
     "S",   # flake8-bandit (security)
     "SIM", # flake8-simplify
     "C4",  # flake8-comprehensions
+    "RUF100", # unused noqa, so a noqa cannot outlive its violation
 ]
 ignore = [
     # ── Existing codebase patterns (fix incrementally) ──
@@ -153,6 +155,9 @@ ignore = [
 "**/tests.py" = ["S101", "S105", "S106"]
 "tests/**" = ["S101", "S106"]
 "e2e/**" = ["S101", "S106"]
+# Command-line tools print to the terminal by design
+"scripts/**" = ["T20"]
+"deploy/**" = ["T20"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["cms", "files", "users", "uploader", "actions"]

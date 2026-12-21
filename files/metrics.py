@@ -242,6 +242,8 @@ DOMAIN_OPERATIONS = frozenset(
         "scheduled.record_beat_freshness",
         "scheduled.recover_stale_email_deliveries",
         "scheduled.cleanup_email_delivery_receipts",
+        "scheduled.recover_domain_events",
+        "scheduled.cleanup_domain_events",
         "scheduled.clear_sessions",
         "scheduled.update_listings_thumbnails",
         "scheduled.cleanup_orphaned_uploads",
@@ -252,6 +254,7 @@ DOMAIN_OPERATIONS = frozenset(
         "scheduled.apply_visibility_schedules",
         "scheduled.recover_stalled_chunk_groups",
         "scheduled.check_running_states",
+        "scheduled.get_list_of_popular_media",
         "other",
     }
 )
@@ -350,7 +353,10 @@ TASK_FAMILY_BY_NAME = {
     "deliver_email": "email_delivery",
     "recover_stale_email_deliveries": "email_delivery",
     "cleanup_email_delivery_receipts": "email_delivery",
-    "notify_followers_new_media": "user_activity",
+    "dispatch_domain_event": "domain_events",
+    "run_domain_event_handler": "domain_events",
+    "recover_domain_events": "domain_events",
+    "cleanup_domain_events": "domain_events",
     "record_beat_freshness": "platform_maintenance",
     "cms.celery.debug_task": "diagnostic",
 }

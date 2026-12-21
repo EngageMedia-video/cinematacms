@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
 from rest_framework import status
@@ -12,6 +12,8 @@ from users.models import User
 from users.serializers import UserSerializer
 
 from . import lists
+from .community_impact_events import impact_content, record_impact_deleted, record_impact_updated
+from .media_operations import change_visibility
 from .methods import is_mediacms_manager
 from .models import (
     Category,
@@ -21,8 +23,8 @@ from .models import (
     License,
     Media,
     Topic,
+    community_impact_date_ordering,
     get_language_choices,
-    invalidate_playlists_after_state_change,
 )
 from .permissions import (
     IsFilmImpactManager,
@@ -218,12 +220,10 @@ class MyUploadsBulkState(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            original_states = dict(qs.values_list("pk", "state"))
-            updated = qs.update(state=new_state)
-            # update() skips the Media post_save receiver, so refresh the
-            # affected playlists once the new state is committed.
-            transaction.on_commit(lambda: invalidate_playlists_after_state_change(original_states, new_state))
-        return Response({"updated": updated}, status=status.HTTP_200_OK)
+            medias = list(qs.order_by("pk"))
+            for media in medias:
+                change_visibility(media, new_state, request.user)
+        return Response({"updated": len(medias)}, status=status.HTTP_200_OK)
 
 
 def _normalize_license_field(value):
@@ -384,11 +384,9 @@ class CommunityImpactList(APIView):
         if impact_status not in status_options:
             impact_status = None
 
-        qs = CommunityImpact.objects.select_related("media", "user")
+        qs = CommunityImpact.objects.select_related("media", "user", "edited_by")
         if category:
             qs = qs.filter(category=category)
-        if impact_status:
-            qs = qs.filter(status=impact_status)
         if search:
             qs = qs.filter(
                 Q(title__icontains=search)
@@ -397,22 +395,42 @@ class CommunityImpactList(APIView):
                 | Q(user__username__icontains=search)
             )
 
+        # An entry with only a year matches a date range that reaches into that year.
         parsed_event_date_from = parse_date(event_date_from) if event_date_from else None
         if parsed_event_date_from:
-            qs = qs.filter(event_date__gte=parsed_event_date_from)
+            qs = qs.filter(
+                Q(event_date__gte=parsed_event_date_from)
+                | Q(event_date__isnull=True, year__gte=parsed_event_date_from.year)
+            )
 
         parsed_event_date_to = parse_date(event_date_to) if event_date_to else None
         if parsed_event_date_to:
-            qs = qs.filter(event_date__lte=parsed_event_date_to)
+            qs = qs.filter(
+                Q(event_date__lte=parsed_event_date_to)
+                | Q(event_date__isnull=True, year__lte=parsed_event_date_to.year)
+            )
 
-        impacts = qs.order_by(f"{ordering}{sort_by}", "-add_date")
+        # The status tabs count every status under the other filters, in one query.
+        counts = qs.aggregate(
+            all=Count("pk"),
+            **{value: Count("pk", filter=Q(status=value)) for value, _label in CommunityImpact.STATUS_CHOICES},
+        )
+        if impact_status:
+            qs = qs.filter(status=impact_status)
+
+        if sort_by == "event_date":
+            impacts = qs.order_by(*community_impact_date_ordering(descending=ordering == "-"))
+        else:
+            impacts = qs.order_by(f"{ordering}{sort_by}", "-add_date")
 
         pagination_class = api_settings.DEFAULT_PAGINATION_CLASS
         paginator = pagination_class()
         page = paginator.paginate_queryset(impacts, request)
 
         serializer = ManageCommunityImpactSerializer(page, many=True, context={"request": request})
-        return paginator.get_paginated_response(serializer.data)
+        response = paginator.get_paginated_response(serializer.data)
+        response.data["counts"] = counts
+        return response
 
 
 class CommunityImpactDetail(APIView):
@@ -420,7 +438,7 @@ class CommunityImpactDetail(APIView):
     parser_classes = (JSONParser,)
 
     def get_object(self, uid):
-        return get_object_or_404(CommunityImpact.objects.select_related("media", "user"), uid=uid)
+        return get_object_or_404(CommunityImpact.objects.select_related("media", "user", "edited_by"), uid=uid)
 
     def get(self, request, uid, format=None):
         impact = self.get_object(uid)
@@ -429,15 +447,21 @@ class CommunityImpactDetail(APIView):
 
     def patch(self, request, uid, format=None):
         impact = self.get_object(uid)
+        previous_status = impact.status
+        previous_content = impact_content(impact)
         serializer = ManageCommunityImpactSerializer(
             impact, data=request.data, partial=True, context={"request": request}
         )
         if serializer.is_valid():
-            serializer.save()
+            with transaction.atomic():
+                impact = serializer.save(edited_by=request.user)
+                record_impact_updated(request.user, impact, previous_status, previous_content)
             return Response(serializer.data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, uid, format=None):
         impact = self.get_object(uid)
-        impact.delete()
+        with transaction.atomic():
+            impact.delete()
+            record_impact_deleted(request.user, impact)
         return Response(status=status.HTTP_204_NO_CONTENT)

@@ -100,4 +100,38 @@ describe('useBulkUpload engine bookkeeping', () => {
 			['add', 'film-1.mp4'],
 		]);
 	});
+
+	const row = (id) => useBulkUploadStore.getState().files.find((file) => file.id === id);
+
+	it('marks a row that waits for a sign-in, and clears the mark when it continues', () => {
+		const { result } = startTwoUploads();
+		uploader.continueUpload = vi.fn(() => true);
+
+		act(() => callbacks.onStatusChange(0, 'awaiting-sign-in', 'Sign in again.'));
+
+		expect(row(0)).toMatchObject({ uploadStatus: 'paused', error: 'Sign in again.', awaitingSignIn: true });
+		expect(row(1).awaitingSignIn).toBeFalsy();
+
+		act(() => result.current.resume(0));
+
+		expect(row(0)).toMatchObject({ uploadStatus: 'uploading', error: null, awaitingSignIn: false });
+	});
+
+	it('asks for a file the browser can no longer read, and continues with the file selected again', () => {
+		const { result } = startTwoUploads();
+		uploader.selectFileAgain = vi.fn(() => true);
+		const uploadEvent = vi.fn();
+		vi.stubGlobal('CinemataAnalytics', { uploadEvent });
+
+		act(() => callbacks.onStatusChange(0, 'file-needed', 'Select it again.'));
+
+		expect(row(0)).toMatchObject({ uploadStatus: 'file-needed', error: 'Select it again.' });
+
+		const file = new File(['video'], 'film-0.mp4');
+		act(() => result.current.selectFileAgain(0, file));
+
+		expect(uploader.selectFileAgain).toHaveBeenCalledExactlyOnceWith(0, file);
+		expect(uploadEvent).toHaveBeenCalledExactlyOnceWith('resume', 0);
+		expect(row(0)).toMatchObject({ uploadStatus: 'uploading', error: null });
+	});
 });

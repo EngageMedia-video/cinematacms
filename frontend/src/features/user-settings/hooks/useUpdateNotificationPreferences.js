@@ -1,11 +1,19 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import getCSRFToken from '../../../static/js/functions/getCSRFToken';
 
+// DRF nests field errors, as in {"channels_by_type": {"like": ["..."]}}, so collect every message.
+function errorMessages(body) {
+	if (typeof body === 'string') return [body];
+	if (Array.isArray(body)) return body.flatMap(errorMessages);
+	if (body && typeof body === 'object') return Object.values(body).flatMap(errorMessages);
+	return [];
+}
+
 export function useUpdateNotificationPreferences() {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: async (patch) => {
-			const r = await fetch('/api/v1/notifications/preferences/', {
+			const r = await fetch('/api/v2/notifications/preferences/', {
 				method: 'PATCH',
 				headers: {
 					'Content-Type': 'application/json',
@@ -22,7 +30,7 @@ export function useUpdateNotificationPreferences() {
 					const body = await r.json();
 					// `||` not `??`: empty strings must fall through to the
 					// default so we never render `Failed to update (400): `.
-					detail = body.detail || Object.values(body).flat().join(', ') || detail;
+					detail = body.detail || errorMessages(body).join(', ') || detail;
 				} catch {
 					// Non-JSON response — leave the generic message in place.
 				}
@@ -30,8 +38,11 @@ export function useUpdateNotificationPreferences() {
 			}
 			return r.json();
 		},
-		onSuccess: (data) => {
+		onSuccess: async (data) => {
 			window.CinemataAnalytics?.track('notification_preferences_save');
+			// A fetch still in flight may carry the choices from before this save, so stop it before
+			// storing the answer. Later refetches still run and show newer choices.
+			await queryClient.cancelQueries({ queryKey: ['notification-preferences'] });
 			queryClient.setQueryData(['notification-preferences'], data);
 		},
 	});

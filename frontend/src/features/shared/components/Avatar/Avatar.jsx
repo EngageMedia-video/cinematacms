@@ -76,6 +76,7 @@ export function Avatar({
 	badgeIcon = '',
 	badgeType = '',
 	className = '',
+	initialsClassName = '',
 	label = '',
 	name = '',
 	size = 'small',
@@ -132,7 +133,9 @@ export function Avatar({
 					/>
 				) : (
 					<span aria-hidden="true" className="inline-flex h-full w-full items-center justify-center">
-						<span className={cn('leading-none uppercase', sizeConfig.textClassName)}>{initials}</span>
+						<span className={cn('leading-none uppercase', initialsClassName || sizeConfig.textClassName)}>
+							{initials}
+						</span>
 					</span>
 				)}
 			</span>

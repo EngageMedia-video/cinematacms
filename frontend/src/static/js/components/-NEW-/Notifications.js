@@ -45,10 +45,13 @@ function NotificationItem(props) {
 }
 
 export function Notifications() {
-	const [notificationsLength, setNotificationsLength] = useState(visibleNotifications.length);
+	// Re-render on every added notification. Storing only the count would skip the render when a
+	// new notification arrives after an earlier one hid, because the count would repeat.
+	const [, setRevision] = useState(0);
+	const notificationsLength = PageStore.get('notifications-size') + visibleNotifications.length;
 
 	function onNotificationsUpdate() {
-		setNotificationsLength(PageStore.get('notifications-size') + visibleNotifications.length);
+		setRevision((revision) => revision + 1);
 	}
 
 	function onNotificationHide(id) {

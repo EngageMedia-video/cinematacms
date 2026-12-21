@@ -113,6 +113,11 @@ class WorkflowAnalyticsContextTests(SimpleTestCase):
     def test_authentication_signal_counts_only_completed_eligible_authentication(self):
         from allauth.account.signals import user_logged_in, user_signed_up
 
+        from users.domain_signals import record_user_registered
+
+        # The stub user has no row, so the user.registered event (tested in notifications) stays out of this test.
+        user_signed_up.disconnect(dispatch_uid="events.user_registered")
+        self.addCleanup(user_signed_up.connect, record_user_registered, dispatch_uid="events.user_registered")
         request = RequestFactory().post("/accounts/signup", {"email": "private@example.org", "subscribe": "on"})
         request.user = AnonymousUser()
         request.session = {}

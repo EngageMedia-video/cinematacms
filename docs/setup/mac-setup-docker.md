@@ -50,12 +50,6 @@ This command works on both Intel Macs (which use `/usr/local`) and Apple Silicon
 > [!NOTE]
 > The `uv` package manager is installed via Homebrew in the previous step. It will be used to manage Python dependencies and virtual environments for the Cinemata project. This is a faster alternative to `pip` and provides better dependency resolution.
 
-CinemataCMS requires a minimum `npm` version 11. Enter the following to check your `npm` version:
-
-```zsh
-npm --version   # must report 11.x
-```
-
 3. ### Prepare for Dockerized Services
 
 PostgreSQL and Redis will be run as Docker containers using Docker Compose. The configuration file (`docker-compose.dev.yml`) is located within the `cinematacms` repository, which you will clone in the next section.
@@ -79,6 +73,13 @@ First, clone the Cinemata repository:
 ```zsh
 git clone https://github.com/EngageMedia-video/cinematacms cinematacms
 cd cinematacms
+```
+
+CinemataCMS builds its frontend with the pnpm version that `packageManager` declares in `frontend/package.json`. Install it from the repository root:
+
+```zsh
+npm i -g "$(node -p "require('./frontend/package.json').packageManager")"
+pnpm --version   # must match packageManager
 ```
 
 Then clone the Whisper speech recognition repository:
@@ -283,7 +284,7 @@ VITE_DEV_MODE=true make dev-server
 
 **Terminal 2 — Vite HMR server** (serves JS/CSS with instant hot reload on port 5173):
 ```zsh
-cd frontend && npm run dev
+cd frontend && pnpm run dev
 ```
 
 Open http://127.0.0.1:8000 in your browser. Django serves the pages and Vite injects the HMR client for instant updates when you edit frontend files.
