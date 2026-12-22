@@ -6,10 +6,29 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import traceback
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from cms.env_schema import DEPLOY, POSITIVE_INT, SCHEMA, SETTINGS, VARS, EnvError, SameAs, load_env
+from django.test import RequestFactory, SimpleTestCase, override_settings
+
+from cms.context_processors import ui_settings
+from cms.env_schema import (
+    BOOL,
+    DEPLOY,
+    FLOAT,
+    INT,
+    POSITIVE_INT,
+    SCHEMA,
+    SETTINGS,
+    VARS,
+    EnvError,
+    Kind,
+    SameAs,
+    Var,
+    load_env,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 RENDERER = ROOT / "deploy" / "render-app-env.py"
@@ -21,10 +40,21 @@ RAW_SETTINGS_READS = {"DJANGO_SETTINGS_MODULE", "MP4HLS_COMMAND"}
 DOMAIN_DERIVED = {"FRONTEND_HOST", "ALLOWED_HOSTS"}
 
 
-def render(output, domain="video.example.org"):
+def render(output, domain="video.example.org", legacy_local_settings=None):
     environment = {name: value for name, value in os.environ.items() if name not in SCHEMA}
+    legacy = ["--legacy-local-settings", str(legacy_local_settings)] if legacy_local_settings else []
     subprocess.run(
-        [sys.executable, str(RENDERER), "--output", str(output), "--domain", domain, "--otel-enabled", "false"],
+        [
+            sys.executable,
+            str(RENDERER),
+            "--output",
+            str(output),
+            "--domain",
+            domain,
+            "--otel-enabled",
+            "false",
+            *legacy,
+        ],
         env=environment,
         check=True,
         capture_output=True,
@@ -43,6 +73,32 @@ def error_for(environ):
     except EnvError as error:
         return str(error)
     raise AssertionError(f"{environ} was accepted")
+
+
+def traceback_for(environ):
+    """The whole traceback of the rejection, chained exceptions included, or "" when the value is accepted."""
+    try:
+        load_env(environ)
+    except EnvError as error:
+        return "".join(traceback.format_exception(error))
+    return ""
+
+
+# Each holds the word "hunter2", or a run of digits, that no error may repeat. urlsplit rejects the first two
+# under NFKC normalisation with a message that quotes the whole network location.
+HOSTILE_VALUES = (
+    "redis://user:hunter2\uff1a@cache.example/1",
+    "redis://user:hunter2\uff20cache.example/1",
+    "http://[hunter2/v1/traces",
+    "hunter2",
+    "9" * 5000,
+)
+
+
+def render_over(output, earlier):
+    """Render app.env over a file that an earlier renderer wrote, as a deploy does, and read it as systemd does."""
+    output.write_text(earlier)
+    return render(output)
 
 
 class TypedParsingTests(unittest.TestCase):
@@ -118,6 +174,23 @@ class TypedParsingTests(unittest.TestCase):
         self.assertIsNone(load_env({})["MAINTENANCE_MODE"])
         self.assertIs(load_env({"MAINTENANCE_MODE": "false"})["MAINTENANCE_MODE"], False)
 
+    def test_a_blank_optional_url_reads_as_unset(self):
+        env = load_env({"SENTRY_DSN": "  ", "ANALYTICS_URL": "\t"})
+
+        self.assertEqual(env["SENTRY_DSN"], "")
+        self.assertEqual(env["ANALYTICS_URL"], "")
+
+    def test_an_empty_trace_endpoint_takes_the_default(self):
+        env = load_env({"OTEL_ENABLED": "false", "OTEL_EXPORTER_OTLP_ENDPOINT": ""})
+
+        self.assertEqual(env["OTEL_EXPORTER_OTLP_ENDPOINT"], "http://127.0.0.1:4318/v1/traces")
+
+    def test_a_broker_url_of_any_kombu_transport_passes(self):
+        # Kombu fills in the host of each of these; cms/tests/test_broker_database.py reads them too.
+        for url in ("memory://", "amqp://", "amqp://guest@localhost//", "sqs://key:secret@"):
+            with self.subTest(url=url):
+                self.assertEqual(load_env({"CELERY_BROKER_URL": url})["CELERY_BROKER_URL"], url)
+
     def test_get_falls_back_only_when_the_variable_is_unset(self):
         self.assertEqual(load_env({}).get("WHISPER_CPP_DIR", "/computed"), "/computed")
         self.assertEqual(
@@ -169,6 +242,44 @@ class MalformedValueTests(unittest.TestCase):
 
         self.assertNotIn("hunter2-secret", message)
         self.assertNotIn("token-abc123", message)
+
+    def test_no_variable_repeats_a_rejected_value_anywhere_in_its_traceback(self):
+        for var in VARS:
+            for value in HOSTILE_VALUES:
+                with self.subTest(name=var.name, value=value[:40]):
+                    text = traceback_for({var.name: value})
+                    self.assertNotIn("hunter2", text)
+                    self.assertNotIn("9" * 50, text)
+
+    def test_a_parser_that_fails_unexpectedly_names_only_the_variable(self):
+        def leaky_value_error(raw):
+            raise ValueError(f"cannot read {raw}")
+
+        def leaky_type_error(raw):
+            raise TypeError(f"cannot read {raw}")
+
+        for parse in (leaky_value_error, leaky_type_error):
+            with self.subTest(parse=parse.__name__), mock.patch("cms.env_schema.VARS", (Var("LEAKY", Kind(parse)),)):
+                text = traceback_for({"LEAKY": "hunter2"})
+
+                self.assertIn("LEAKY must be", text)
+                self.assertNotIn("hunter2", text)
+
+    def test_settings_never_print_a_rejected_url(self):
+        environment = {
+            **os.environ,
+            "SECRET_KEY": "test-key",
+            "REDIS_LOCATION": "redis://user:hunter2\uff1a@cache.example/1",
+        }
+        environment.pop("DJANGO_SETTINGS_MODULE", None)
+
+        result = subprocess.run(
+            [sys.executable, "-c", "import cms.settings"], cwd=ROOT, env=environment, capture_output=True, text=True
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("REDIS_LOCATION must be", result.stderr)
+        self.assertNotIn("hunter2", result.stderr)
 
     def test_settings_stop_the_application_from_starting_on_a_malformed_value(self):
         environment = {**os.environ, "SECRET_KEY": "test-key", "EMAIL_PORT": "not-a-port", "DEBUG": "perhaps"}
@@ -233,6 +344,13 @@ class RendererDriftTests(unittest.TestCase):
             {var.name for var in VARS if var.reader == DEPLOY and var.kind is POSITIVE_INT},
         )
 
+    def test_the_renderer_drops_none_for_exactly_the_typed_variables(self):
+        # The earlier parsers read a None they could not parse as the variable's default.
+        self.assertEqual(
+            set(self.renderer["NONE_READS_AS_DEFAULT"]),
+            {var.name for var in VARS if var.rendered and not var.nullable and var.kind in (BOOL, INT, FLOAT)},
+        )
+
     def test_every_variable_the_renderer_writes_is_declared(self):
         with tempfile.TemporaryDirectory() as directory:
             written = render(Path(directory) / "app.env")
@@ -261,6 +379,59 @@ class RendererDriftTests(unittest.TestCase):
 
         self.assertEqual(env["FRONTEND_HOST"], "https://video.example.org")
         self.assertEqual(env["ALLOWED_HOSTS"], ["127.0.0.1", "localhost", "video.example.org"])
+
+
+class UpgradeFromAnEarlierRendererTests(unittest.TestCase):
+    """A host keeps the app.env that the renderer before cms/env_schema.py wrote. Its next deploy must still boot."""
+
+    def test_an_app_env_with_none_values_boots_after_the_next_render(self):
+        # The earlier renderer wrote None for a legacy local_settings.py value of None, MAINTENANCE_MODE included,
+        # and the earlier parsers read MAINTENANCE_MODE=None as off and the others as their defaults.
+        earlier = (
+            "DEBUG=None\n"
+            "EMAIL_PORT=None\n"
+            "MAINTENANCE_MODE=None\n"
+            "SECRET_KEY=kept-secret\n"
+            "SECURE_HSTS_SECONDS=None\n"
+            "SENTRY_SAMPLE_RATE=None\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            written = render_over(Path(directory) / "app.env", earlier)
+
+        env = load_env(written)
+
+        self.assertEqual(written["MAINTENANCE_MODE"], "__none__")
+        self.assertIsNone(env["MAINTENANCE_MODE"])
+        self.assertIs(env["DEBUG"], False)
+        self.assertEqual(env["EMAIL_PORT"], 587)
+        self.assertEqual(env["SECURE_HSTS_SECONDS"], 0)
+        self.assertEqual(env["SENTRY_SAMPLE_RATE"], 1.0)
+        self.assertEqual(env["SECRET_KEY"], "kept-secret")
+
+    def test_a_legacy_setting_of_none_renders_a_value_the_schema_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = Path(directory) / "local_settings.py"
+            legacy.write_text("DEBUG = None\nEMAIL_PORT = None\nMAINTENANCE_MODE = None\nPORTAL_NAME = 'Kept'\n")
+            written = render(Path(directory) / "app.env", legacy_local_settings=legacy)
+
+        env = load_env(written)
+
+        self.assertIs(env["DEBUG"], False)
+        self.assertEqual(env["EMAIL_PORT"], 587)
+        self.assertIsNone(env["MAINTENANCE_MODE"])
+        self.assertEqual(env["PORTAL_NAME"], "Kept")
+
+
+class TemplateViteModeTests(SimpleTestCase):
+    def test_templates_see_the_dev_mode_that_settings_hold(self):
+        request = RequestFactory().get("/")
+        for raw, dev_mode in (("on", True), ("yes", False)):
+            with (
+                self.subTest(raw=raw),
+                mock.patch.dict(os.environ, {"VITE_DEV_MODE": raw}),
+                override_settings(DJANGO_VITE={"default": {"dev_mode": dev_mode}}),
+            ):
+                self.assertIs(ui_settings(request)["VITE_DEV_MODE"], dev_mode)
 
 
 class SettingsConsumptionTests(unittest.TestCase):

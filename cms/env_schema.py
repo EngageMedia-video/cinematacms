@@ -28,9 +28,13 @@ class EnvError(ValueError):
     """The environment holds values that their declared types reject. The message names them, never the values."""
 
 
+class Expected(ValueError):
+    """What a parser expected. load_env repeats only this text, so it must never hold the raw value."""
+
+
 @dataclass(frozen=True)
 class Kind:
-    """How to read a raw value. parse raises ValueError with what it expected."""
+    """How to read a raw value. parse raises Expected with what it expected."""
 
     parse: Callable[[str], Any]
     # An empty value reads as the default, as for KEY= in a .env file.
@@ -68,20 +72,20 @@ def parse_bool(raw: str) -> bool:
         return True
     if normalized in _FALSE:
         return False
-    raise ValueError("a boolean: true, false, 1, 0, yes, no, on or off")
+    raise Expected("a boolean: true, false, 1, 0, yes, no, on or off")
 
 
 def parse_int(raw: str) -> int:
     try:
         return int(raw.strip())
     except ValueError:
-        raise ValueError("an integer") from None
+        raise Expected("an integer") from None
 
 
 def parse_positive_int(raw: str) -> int:
     value = parse_int(raw)
     if value < 1:
-        raise ValueError("a positive integer")
+        raise Expected("a positive integer")
     return value
 
 
@@ -89,7 +93,7 @@ def parse_float(raw: str) -> float:
     try:
         return float(raw.strip())
     except ValueError:
-        raise ValueError("a number") from None
+        raise Expected("a number") from None
 
 
 def parse_csv(raw: str) -> list[str]:
@@ -111,21 +115,29 @@ def _one_of(*options: str) -> Callable[[str], str]:
         try:
             return by_lowercase[raw.strip().lower()]
         except KeyError:
-            raise ValueError("one of " + ", ".join(options)) from None
+            raise Expected("one of " + ", ".join(options)) from None
 
     return parse
 
 
-def _url(*schemes: str, blank: bool = False) -> Callable[[str], str]:
-    """Read a URL with one of schemes, or with any scheme when none is named."""
+def _url(*schemes: str, blank: bool = False, host_optional: bool = False) -> Callable[[str], str]:
+    """Read a URL with one of schemes, or with any scheme when none is named.
+
+    blank reads an empty or whitespace-only value as "". host_optional accepts a URL with nothing after the scheme.
+    """
+    expected = "a URL with the scheme " + " or ".join(schemes) if schemes else "a URL"
 
     def parse(raw: str) -> str:
-        if blank and raw == "":
-            return raw
-        parts = urlsplit(raw)
+        if blank and not raw.strip():
+            return ""
+        try:
+            parts = urlsplit(raw)
+        except ValueError:
+            # urlsplit quotes the network location, password included, in its message.
+            raise Expected(expected) from None
         has_scheme = parts.scheme in schemes if schemes else bool(parts.scheme) and "://" in raw
-        if not has_scheme or not (parts.netloc or parts.path.strip("/")):
-            raise ValueError("a URL with the scheme " + " or ".join(schemes) if schemes else "a URL")
+        if not has_scheme or not (host_optional or parts.netloc or parts.path.strip("/")):
+            raise Expected(expected)
         return raw
 
     return parse
@@ -146,11 +158,13 @@ INT = Kind(parse_int, blank_is_default=True)
 POSITIVE_INT = Kind(parse_positive_int)
 FLOAT = Kind(parse_float, blank_is_default=True)
 CSV = Kind(parse_csv)
-WEB_URL = Kind(_web_url)
+# Only the trace exporter's endpoint has this kind. Empty reads as the default, so KEY= does not stop boot.
+WEB_URL = Kind(_web_url, blank_is_default=True)
 OPTIONAL_WEB_URL = Kind(_url("http", "https", blank=True))
 REDIS_URL = Kind(_url("redis", "rediss", "unix"))
-# Celery takes any transport Kombu knows, so only the shape of the URL is checked.
-BROKER_URL = Kind(_url())
+# Celery takes any transport Kombu knows, so only the shape of the URL is checked. Kombu fills in the host of
+# memory:// or amqp://.
+BROKER_URL = Kind(_url(host_optional=True))
 FRONTEND_HOST = Kind(parse_frontend_host)
 SAMESITE = Kind(_one_of("Lax", "Strict", "None"))
 EMAIL_VERIFICATION = Kind(_one_of("mandatory", "optional", "none"))
@@ -364,11 +378,13 @@ def load_env(environ: Mapping[str, str] | None = None) -> Env:
             continue
         try:
             values[var.name] = var.kind.parse(raw)
-        except ValueError as error:
+        except Exception as error:
+            # Any other exception may quote the raw value, so only an Expected reaches the message.
+            expected = str(error) if isinstance(error, Expected) else "a value of its declared type"
             if var.malformed_is_default:
                 values[var.name] = _default(var, values)
             else:
-                errors.append(f"{var.name} must be {error}")
+                errors.append(f"{var.name} must be {expected}")
     if errors:
         raise EnvError("invalid environment: " + "; ".join(errors))
     return Env(values, present)
