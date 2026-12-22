@@ -5352,6 +5352,8 @@ class StaticReleaseTests(unittest.TestCase):
         cd() { if [ "$1" = /home/cinemata ]; then builtin cd "$FAKE_SERVER_HOME"; else builtin cd "$@"; fi; }
         source() { case "$1" in /home/cinemata/venv/bin/activate | /etc/cinematacms/app.env) ;; *) builtin source "$@" ;; esac; }
         mkdir() { [ "$*" = "-p /var/log/cinemata" ] || command mkdir "$@"; }
+        # DeploymentHealthCheckTests runs the check against fakes of the services.
+        verify_deployment_health() { echo verify_deployment_health >> "$FAKE_COMMAND_LOG"; }
         main "$@"
         """
     )
@@ -5910,6 +5912,7 @@ class StaticReleaseTests(unittest.TestCase):
             "systemctl daemon-reload",
             f"systemctl enable {self.UNITS}",
             *APPLICATION_RESTART,
+            "verify_deployment_health",
         ]
         checkout = self.host_checkout()
         self.serve_from_a_release(checkout)
@@ -6377,6 +6380,379 @@ class LocalGrafanaInstallerTests(unittest.TestCase):
             nginx_config,
         )
         self.assertIn("ssl_ecdh_curve X25519:P-256:P-384;", nginx_config)
+
+
+# Answers each URL with the next response that FAKE_HTTP lists for the first key the URL contains,
+# repeating the last one. A code of 0 is a connection that fails, and an unlisted URL answers 404.
+FAKE_HTTP_CURL = """\
+#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+arguments = sys.argv[1:]
+with open(os.environ["FAKE_COMMAND_LOG"], "a") as log:
+    log.write("curl " + " ".join(arguments) + "\\n")
+url = arguments[-1]
+responses = json.loads(os.environ["FAKE_HTTP"])
+key = next((key for key in responses if key in url), None)
+code, body = 404, "Not Found"
+if key is not None:
+    counter = Path(os.environ["FAKE_COUNTERS"]) / key.replace("/", "_")
+    calls = int(counter.read_text()) if counter.exists() else 0
+    counter.write_text(str(calls + 1))
+    code, body = responses[key][min(calls, len(responses[key]) - 1)]
+if code == 0:
+    sys.exit(7)
+if "--output" not in arguments:
+    sys.stdout.write(body)
+if "--write-out" in arguments:
+    template = arguments[arguments.index("--write-out") + 1]
+    sys.stdout.write(template.replace("\\\\n", "\\n").replace("%{http_code}", str(code)))
+"""
+
+
+class DeploymentHealthCheckTests(unittest.TestCase):
+    HOST = "web1"
+    UNITS = (
+        "mediacms",
+        "cinematacms-ws",
+        "nginx",
+        "celery_long",
+        "celery_short",
+        "celery_whisper",
+        "celery_email",
+        "celery_beat",
+    )
+    WORKERS = tuple(f"{worker}@web1" for worker in ("short", "long", "whisper", "email"))
+    ASSET = "assets/base-abc123.js"
+    OK = '{"status": "ok"}'
+    HEALTHY_HTTP = {
+        "/health/live": [[200, OK]],
+        "/health/ready": [[200, '{"status": "ok", "checks": {"database": {"ok": true, "detail": "ok"}}}']],
+        f"/static/{ASSET}": [[200, "console.log(1)"]],
+    }
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.test_root = Path(self.temp_dir.name)
+        self.host = self.test_root / "cinematacms"
+        upstream = self.host / "deploy" / "nginx" / "cinematacms-upstream.conf"
+        upstream.parent.mkdir(parents=True)
+        upstream.write_text("upstream cinematacms_app {\n    server 127.0.0.1:9123;\n}\n")
+        self.manifest = self.host / STATIC_RELEASES / "current" / "build" / ".vite" / "manifest.json"
+        self.manifest.parent.mkdir(parents=True)
+        self.manifest.write_text(
+            json.dumps(
+                {
+                    "src/styles.css": {"file": "assets/styles-def456.css"},
+                    "src/entries/base.js": {"file": self.ASSET, "isEntry": True},
+                }
+            )
+        )
+
+    def fake(self, name, text):
+        command = self.test_root / "bin" / name
+        command.parent.mkdir(exist_ok=True)
+        command.write_text(text)
+        command.chmod(0o755)
+
+    def verify(self, *, http=None, inactive_units=(), celery_replies=None, frontend_host=""):
+        """Runs verify_deployment_health against fakes and returns its result and the commands it ran."""
+        command_log = self.test_root / "commands.log"
+        command_log.unlink(missing_ok=True)
+        counters = self.test_root / "counters"
+        shutil.rmtree(counters, ignore_errors=True)
+        counters.mkdir()
+        logged = 'printf \'%s\\n\' "$(basename "$0") $*" >> "$FAKE_COMMAND_LOG"\n'
+        self.fake("curl", FAKE_HTTP_CURL)
+        self.fake("sleep", f"#!/bin/sh\n{logged}")
+        self.fake("hostname", f"#!/bin/sh\necho {self.HOST}\n")
+        self.fake(
+            "systemctl",
+            f'#!/bin/sh\n{logged}for unit in $FAKE_INACTIVE_UNITS; do [ "$3" != "$unit" ] || exit 3; done\n',
+        )
+        self.fake("runuser", f'#!/bin/sh\n{logged}[ "$1 $2 $3" = "-u www-data --" ] || exit 1\nshift 3\nexec "$@"\n')
+        # Each run prints the next reply, repeating the last one. An empty reply is a ping that no worker answered.
+        self.fake(
+            "celery",
+            textwrap.dedent(
+                f"""\
+                #!/bin/sh
+                {logged}calls=$(cat "$FAKE_COUNTERS/celery" 2>/dev/null || echo 0)
+                echo $((calls + 1)) > "$FAKE_COUNTERS/celery"
+                reply=$(printf '%s\\n' "$FAKE_CELERY_REPLIES" | sed -n "$((calls + 1))p")
+                [ -n "$reply" ] || reply=$(printf '%s\\n' "$FAKE_CELERY_REPLIES" | tail -n 1)
+                [ "$reply" != "{{}}" ] || {{ echo "Error: No nodes replied within time constraint" >&2; exit 69; }}
+                echo "$reply"
+                """
+            ),
+        )
+        if celery_replies is None:
+            celery_replies = [{worker: {"ok": "pong"} for worker in self.WORKERS}]
+        env = os.environ.copy()
+        env.pop("FRONTEND_HOST", None)
+        if frontend_host:
+            env["FRONTEND_HOST"] = frontend_host
+        env.update(
+            {
+                "FAKE_COMMAND_LOG": str(command_log),
+                "FAKE_COUNTERS": str(counters),
+                "FAKE_HTTP": json.dumps(self.HEALTHY_HTTP if http is None else http),
+                "FAKE_INACTIVE_UNITS": " ".join(inactive_units),
+                "FAKE_CELERY_REPLIES": "\n".join(json.dumps(reply) for reply in celery_replies),
+                "PATH": f"{self.test_root / 'bin'}:{env['PATH']}",
+            }
+        )
+        result = subprocess.run(
+            ["bash", "-c", 'source "$1"; set -e; verify_deployment_health', "restart-test", str(RESTART_SCRIPT)],
+            cwd=self.host,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        commands = command_log.read_text().splitlines() if command_log.exists() else []
+        return result, commands
+
+    def assert_fails_with_rollback_guidance(self, result, commands):
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("sudo /home/cinemata/cinematacms/rollback.sh", result.stderr)
+        self.assertFalse([command for command in commands if "rollback" in command])
+        # The issue bounds the wait for a restarting site at 30 seconds.
+        waited = sum(int(command.split()[1]) for command in commands if command.startswith("sleep "))
+        self.assertLessEqual(waited, 30)
+
+    def test_a_healthy_deploy_passes_every_probe(self):
+        result, commands = self.verify()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("rollback.sh", result.stderr)
+        requested = [command.split()[-1] for command in commands if command.startswith("curl ")]
+        self.assertEqual(
+            requested,
+            [
+                "http://127.0.0.1:9123/health/live",
+                "http://127.0.0.1:9123/health/ready",
+                f"https://127.0.0.1/static/{self.ASSET}",
+            ],
+        )
+        for unit in self.UNITS:
+            self.assertIn(f"systemctl is-active --quiet {unit}", commands)
+        (ping,) = [command for command in commands if command.startswith("celery ")]
+        self.assertIn("inspect ping --timeout=5", ping)
+        self.assertIn(f"--destination {','.join(self.WORKERS)}", ping)
+        self.assertIn("runuser -u www-data --", "\n".join(commands))
+
+    def test_static_asset_probe_sends_sni_and_host_when_frontend_host_is_set(self):
+        result, commands = self.verify(frontend_host="https://dev.cinemata.org")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (static_probe,) = [command for command in commands if f"/static/{self.ASSET}" in command]
+        self.assertIn("--resolve dev.cinemata.org:443:127.0.0.1", static_probe)
+        self.assertTrue(static_probe.endswith(f"https://dev.cinemata.org/static/{self.ASSET}"), static_probe)
+
+    def test_the_health_probes_name_the_site_so_allowed_hosts_may_leave_out_loopback(self):
+        _, commands = self.verify(frontend_host="https://films.example.org:8443/")
+        probes = [command for command in commands if "/health/" in command]
+        self.assertEqual(len(probes), 2)
+        for command in probes:
+            self.assertIn("--header Host: films.example.org --write-out", command)
+
+        for frontend_host in ("", "http://127.0.0.1"):
+            _, commands = self.verify(frontend_host=frontend_host)
+            self.assertFalse([command for command in commands if "Host:" in command], frontend_host)
+
+    def test_the_probes_ask_gunicorn_as_https_so_an_ssl_redirect_does_not_answer(self):
+        _, commands = self.verify()
+
+        for command in commands:
+            if "/health/" in command:
+                self.assertIn("--header X-Forwarded-Proto: https", command)
+
+    def test_a_site_that_becomes_ready_within_the_wait_passes(self):
+        http = dict(self.HEALTHY_HTTP)
+        http["/health/live"] = [[0, ""], [200, self.OK]]
+        http["/health/ready"] = [[503, '{"status": "fail"}'], [200, self.OK]]
+
+        result, _ = self.verify(http=http)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_health_endpoint_that_does_not_answer_ok_fails_the_deploy(self):
+        for path, response in (
+            ("/health/ready", [503, '{"status": "fail", "checks": {"database": "fail"}}']),
+            ("/health/ready", [200, '{"status": "fail"}']),
+            ("/health/ready", [200, "<html>not json</html>"]),
+            ("/health/live", [500, "Server Error"]),
+            ("/health/live", [0, ""]),
+        ):
+            with self.subTest(path=path, response=response):
+                http = dict(self.HEALTHY_HTTP)
+                http[path] = [response]
+
+                result, commands = self.verify(http=http)
+
+                self.assert_fails_with_rollback_guidance(result, commands)
+                self.assertIn(path, result.stderr)
+                self.assertFalse([command for command in commands if command.startswith("celery ")])
+
+    def test_a_static_asset_that_nginx_does_not_serve_fails_the_deploy(self):
+        for response in ([404, "Not Found"], [403, "Forbidden"]):
+            with self.subTest(response=response):
+                http = dict(self.HEALTHY_HTTP)
+                http[f"/static/{self.ASSET}"] = [response]
+
+                result, commands = self.verify(http=http)
+
+                self.assert_fails_with_rollback_guidance(result, commands)
+                self.assertIn(f"/static/{self.ASSET}", result.stderr)
+
+    def test_a_missing_manifest_fails_the_deploy(self):
+        self.manifest.unlink()
+
+        result, commands = self.verify()
+
+        self.assert_fails_with_rollback_guidance(result, commands)
+        self.assertIn("manifest.json", result.stderr)
+
+    def test_any_inactive_unit_fails_the_deploy(self):
+        for unit in self.UNITS:
+            with self.subTest(unit=unit):
+                result, commands = self.verify(inactive_units=[unit])
+
+                self.assert_fails_with_rollback_guidance(result, commands)
+                self.assertIn(f"{unit} is not active", result.stderr)
+
+    def test_a_celery_worker_that_does_not_answer_fails_the_deploy(self):
+        everyone = {worker: {"ok": "pong"} for worker in self.WORKERS}
+        for missing in (*self.WORKERS, "all"):
+            with self.subTest(missing=missing):
+                reply = {} if missing == "all" else {k: v for k, v in everyone.items() if k != missing}
+
+                result, commands = self.verify(celery_replies=[reply])
+
+                self.assert_fails_with_rollback_guidance(result, commands)
+
+    def test_workers_that_answer_within_the_wait_pass(self):
+        everyone = {worker: {"ok": "pong"} for worker in self.WORKERS}
+
+        result, _ = self.verify(celery_replies=[{}, {self.WORKERS[0]: {"ok": "pong"}}, everyone])
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_the_restart_checks_health_before_it_reports_success(self):
+        script = RESTART_SCRIPT.read_text()
+        main = script[script.index("\nmain() {") :]
+
+        restart = main.index("\nrestart_application_services\n")
+        verify = main.index("\nverify_deployment_health\n")
+        self.assertLess(restart, verify)
+        # The EXIT trap still restarts the services when the check fails.
+        self.assertLess(verify, main.index("\ntrap - EXIT\n"))
+        self.assertLess(verify, main.index("completed successfully"))
+
+
+class DeployDevSmokeTestTests(unittest.TestCase):
+    TOKEN = "s3cret-token"
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.test_root = Path(self.temp_dir.name)
+
+    def steps(self):
+        return yaml.safe_load(CI_WORKFLOW.read_text())["jobs"]["deploy-dev"]["steps"]
+
+    def run_smoke_test(self, *, site_url="https://dev.example.org", token="", http=None):
+        (step,) = (step for step in self.steps() if step["name"] == "Smoke-test the dev site")
+        self.assertEqual(
+            step["env"],
+            {
+                "DEV_SITE_URL": "${{ vars.DEPLOY_DEV_SITE_URL }}",
+                "HEALTH_READY_TOKEN": "${{ secrets.DEPLOY_DEV_HEALTH_READY_TOKEN }}",
+            },
+        )
+        fake = self.test_root / "bin" / "curl"
+        fake.parent.mkdir(exist_ok=True)
+        fake.write_text(FAKE_HTTP_CURL)
+        fake.chmod(0o755)
+        command_log = self.test_root / "commands.log"
+        command_log.unlink(missing_ok=True)
+        counters = self.test_root / "counters"
+        shutil.rmtree(counters, ignore_errors=True)
+        counters.mkdir()
+        ok = [[200, "ok"]]
+        env = os.environ.copy()
+        env.update(
+            {
+                "DEV_SITE_URL": site_url,
+                "HEALTH_READY_TOKEN": token,
+                "FAKE_COMMAND_LOG": str(command_log),
+                "FAKE_COUNTERS": str(counters),
+                # The homepage key matches every URL, so it comes last.
+                "FAKE_HTTP": json.dumps(http or {"/health/live": ok, "/health/ready": ok, "dev.example.org": ok}),
+                "PATH": f"{fake.parent}:{env['PATH']}",
+            }
+        )
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result, command_log.read_text().splitlines() if command_log.exists() else []
+
+    def test_the_smoke_test_runs_after_the_deploy_and_before_its_status(self):
+        names = [step["name"] for step in self.steps()]
+
+        smoke = names.index("Smoke-test the dev site")
+        self.assertLess(names.index("Deploy via SSH"), smoke)
+        self.assertLess(smoke, names.index("Set deployment success"))
+
+    def test_a_healthy_site_passes(self):
+        result, commands = self.run_smoke_test(token=self.TOKEN)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        requested = [command.split()[-1] for command in commands]
+        self.assertEqual(
+            requested,
+            [
+                "https://dev.example.org/health/live",
+                "https://dev.example.org/health/ready",
+                "https://dev.example.org/",
+            ],
+        )
+        with_token = [command.split()[-1] for command in commands if f"X-Healthcheck-Token: {self.TOKEN}" in command]
+        self.assertEqual(with_token, ["https://dev.example.org/health/ready"])
+
+    def test_no_token_header_is_sent_without_the_secret(self):
+        result, commands = self.run_smoke_test()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse([command for command in commands if "X-Healthcheck-Token" in command])
+
+    def test_a_probe_that_does_not_answer_200_fails_the_deploy(self):
+        ok = [[200, "ok"]]
+        for failing in ("/health/live", "/health/ready", "dev.example.org"):
+            with self.subTest(failing=failing):
+                http = {"/health/live": ok, "/health/ready": ok, "dev.example.org": ok}
+                http[failing] = [[503, '{"status": "fail"}']]
+
+                result, _ = self.run_smoke_test(http=http)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("answered 503", result.stdout)
+
+    def test_the_smoke_test_fails_without_a_site_url(self):
+        for site_url in ("", "http://dev.example.org", "https://dev.example.org/path", "https://dev.example.org extra"):
+            with self.subTest(site_url=site_url):
+                result, commands = self.run_smoke_test(site_url=site_url)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("DEPLOY_DEV_SITE_URL", result.stdout)
+                self.assertEqual(commands, [])
 
 
 if __name__ == "__main__":

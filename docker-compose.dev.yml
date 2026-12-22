@@ -45,48 +45,41 @@ services:
     networks:
       - cinemata_network
 
-  # celery_worker:
-  #   image: cinemata/cinematacms-dev:latest
-  #   build:
-  #     context: .
-  #     dockerfile: ./Dockerfile.dev
-  #   deploy:
-  #     replicas: 1
-  #   command: celery -A cms worker -l info
-  #   volumes:
-  #     - ./:/app/
-  #   environment:
-  #     DEVELOPMENT_MODE: True
-  #     DJANGO_SETTINGS_MODULE: cms.settings
-  #     DATABASE_URL: postgres://cinemata:cinemata@db:5432/cinemata
-  #     REDIS_URL: redis://redis:6379/0
-  #     DEBUG: True
-  #   depends_on:
-  #     redis:
-  #       condition: service_healthy
-  #     db:
-  #       condition: service_healthy
-  #   networks:
-  #     - cinemata_network
-
-  # celery_beat:
-  #   image: cinemata/cinematacms-dev:latest
-  #   build:
-  #     context: .
-  #     dockerfile: ./Dockerfile.dev
-  #   command: celery -A cms beat -l info
-  #   volumes:
-  #     - ./:/app/
-  #   environment:
-  #     DEVELOPMENT_MODE: True
-  #     DJANGO_SETTINGS_MODULE: cms.settings
-  #     DATABASE_URL: postgres://cinemata:cinemata@db:5432/cinemata
-  #     REDIS_URL: redis://redis:6379/0
-  #     DEBUG: True
-  #   depends_on:
-  #     - celery_worker
-  #   networks:
-  #     - cinemata_network
+  # Optional local encode worker: docker compose -f docker-compose.dev.yml --profile worker up -d
+  celery:
+    profiles: ["worker"]
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim
+        RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg git && rm -rf /var/lib/apt/lists/*
+        ENV UV_PROJECT_ENVIRONMENT=/opt/venv UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
+        COPY pyproject.toml uv.lock /app/
+        WORKDIR /app
+        RUN uv sync --frozen --no-dev --no-install-project
+    # Runs as the checkout's owner, so the files it writes to the mount stay yours.
+    command:
+      - sh
+      - -c
+      - >-
+        exec setpriv --reuid=$$(stat -c %u /app) --regid=$$(stat -c %g /app) --clear-groups
+        sh -c 'mkdir -p logs media_files/hls && exec /opt/venv/bin/celery -A cms worker
+        -Q short_tasks,long_tasks -n dev_worker@%h -Ofair --prefetch-multiplier=1 --concurrency=2 --loglevel=info'
+    working_dir: /app
+    volumes:
+      - ./:/app/
+    environment:
+      HOME: /tmp
+      # Settings load .env without overriding these, so the worker reaches the compose services.
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
+      REDIS_LOCATION: redis://redis:6379/1
+      CELERY_BROKER_URL: redis://redis:6379/2
+    depends_on:
+      - db
+      - redis
+    networks:
+      - cinemata_network
 
 volumes:
   postgres18_data:

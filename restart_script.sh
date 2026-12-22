@@ -337,6 +337,143 @@ restart_application_services() {
   return "$status"
 }
 
+# A check that can fail while the services start runs up to this many times, two
+# seconds apart. Each try of the HTTP probes takes at most 4 seconds.
+HEALTH_CHECK_ATTEMPTS=8
+
+retry_health_check() {
+  local attempt
+  for ((attempt = 1; attempt <= HEALTH_CHECK_ATTEMPTS; attempt++)); do
+    "$@" && return 0
+    [ "$attempt" -eq "$HEALTH_CHECK_ATTEMPTS" ] || sleep 2
+  done
+  return 1
+}
+
+# The address that deploy/gunicorn.conf.py binds, read from the file that it reads.
+application_address() {
+  sed -n 's/^[[:space:]]*server[[:space:]]\{1,\}\(127\.0\.0\.1:[0-9]\{1,\}\);.*$/\1/p' \
+    deploy/nginx/cinematacms-upstream.conf
+}
+
+# The hostname in FRONTEND_HOST. Prints nothing when it is unset or holds an IP address.
+site_hostname() {
+  python3 -c '
+import ipaddress, sys
+from urllib.parse import urlsplit
+raw = sys.argv[1].strip()
+if raw:
+    host = urlsplit(raw if "://" in raw else f"https://{raw}").hostname or ""
+    if host:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            print(host)
+' "${FRONTEND_HOST:-}" 2>/dev/null || true
+}
+
+# The probe goes to gunicorn, not through nginx: nginx would tell Django that the
+# request came over plain HTTP, and with SECURE_SSL_REDIRECT Django answers 301.
+# Gunicorn takes X-Forwarded-Proto from loopback, as it does from nginx.
+# ALLOWED_HOSTS may leave out 127.0.0.1, so the request names the site's own host.
+health_endpoint_is_ok() {
+  local url host response code body
+  local curl_args=(--silent --max-time 2 --header "X-Forwarded-Proto: https")
+  url="http://$(application_address)$1"
+  host=$(site_hostname)
+  [ -z "$host" ] || curl_args+=(--header "Host: $host")
+  response=$(curl "${curl_args[@]}" --write-out '\n%{http_code}' "$url") || response=$'\n000'
+  code=${response##*$'\n'}
+  body=${response%$'\n'*}
+  if [ "$code" = 200 ] &&
+    printf '%s' "$body" | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("status") != "ok")' 2>/dev/null; then
+    return 0
+  fi
+  echo "$url answered $code: $body" >&2
+  return 1
+}
+
+application_answers_health_probes() {
+  health_endpoint_is_ok /health/live && health_endpoint_is_ok /health/ready
+}
+
+# /health/ready checks that the manifest exists. Requesting a file that the manifest
+# names from nginx also catches a broken release link or file permission. The
+# request goes to port 443, because certbot can turn port 80 into a redirect that
+# answers 404 to any other host name. When FRONTEND_HOST carries a hostname,
+# --resolve routes that SNI and Host header to 127.0.0.1 so nginx matches the
+# site's server block rather than a catch-all default_server.
+static_asset_is_served() {
+  local manifest=$STATIC_RELEASES/current/build/.vite/manifest.json asset host url code
+  local curl_args=(--silent --insecure --output /dev/null --max-time 5 --write-out '%{http_code}')
+  if ! asset=$(python3 -c 'import json, sys; print(next(chunk["file"] for chunk in json.load(open(sys.argv[1])).values() if chunk.get("isEntry")))' "$manifest" 2>/dev/null); then
+    echo "Error: found no entry file in $manifest." >&2
+    return 1
+  fi
+  host=$(site_hostname)
+  if [ -n "$host" ]; then
+    curl_args+=(--resolve "$host:443:127.0.0.1")
+    url="https://$host/static/$asset"
+  else
+    url="https://127.0.0.1/static/$asset"
+  fi
+  code=$(curl "${curl_args[@]}" "$url") || code=000
+  [ "$code" = 200 ] && return 0
+  echo "Error: nginx answered $code for $url, which the served manifest names." >&2
+  return 1
+}
+
+# systemctl is-active succeeds when any one of several units is active, so each
+# unit is asked on its own.
+application_units_are_active() {
+  local unit status=0
+  for unit in mediacms cinematacms-ws nginx celery_long celery_short celery_whisper celery_email celery_beat; do
+    if ! systemctl is-active --quiet "$unit"; then
+      echo "Error: $unit is not active." >&2
+      status=1
+    fi
+  done
+  return "$status"
+}
+
+# celery inspect ping succeeds when any one worker answers, so the reply must name
+# each worker of the units. celery_beat runs no worker. The ping runs as the
+# workers' user, so no log file that Django opens becomes root's. The broker
+# connection has no time limit of its own.
+celery_workers_answer() {
+  local host workers=() worker replies
+  host=$(hostname)
+  for worker in short long whisper email; do
+    workers+=("$worker@$host")
+  done
+  replies=$(timeout 30 runuser -u www-data -- "$(command -v celery)" -A cms inspect ping --timeout=5 --json \
+    --destination "$(IFS=,; echo "${workers[*]}")") || replies='{}'
+  if printf '%s' "$replies" |
+    python3 -c 'import json, sys; replies = json.load(sys.stdin); sys.exit(any(worker not in replies for worker in sys.argv[1:]))' \
+      "${workers[@]}" 2>/dev/null; then
+    return 0
+  fi
+  echo "Celery workers that answered the ping: $replies" >&2
+  return 1
+}
+
+# It rolls nothing back, because a rollback does not reverse migrations.
+verify_deployment_health() {
+  echo "Checking the deployed site..."
+  if retry_health_check application_answers_health_probes &&
+    static_asset_is_served &&
+    application_units_are_active &&
+    retry_health_check celery_workers_answer; then
+    echo "The site, its static files and every Celery worker answer."
+    return 0
+  fi
+  echo "Error: the new release is running but failed its health check." >&2
+  echo "Fix the failure and run restart_script.sh again, or roll back to the previous deploy:" >&2
+  echo "  sudo /home/cinemata/cinematacms/rollback.sh --dry-run" >&2
+  echo "  sudo /home/cinemata/cinematacms/rollback.sh" >&2
+  return 1
+}
+
 # Bash runs the EXIT trap at once when a signal reaches only this shell, while a
 # foreground pip keeps writing packages. A background pip is a job the trap can wait for.
 install_python_requirements() {
@@ -359,7 +496,7 @@ restart_application_services_after_interrupted_deploy() {
 main() {
 parse_restart_args "$@"
 
-if [ `id -u` -ne 0 ]
+if [ "$(id -u)" -ne 0 ]
   then echo "Please run as root"
   exit 1
 fi
@@ -379,6 +516,7 @@ trust_checkout
 
 # Activate virtual environment
 deploy/migrate-python-runtime.sh --adopt-legacy-venv
+# shellcheck source=/dev/null
 source /home/cinemata/venv/bin/activate
 
 # Both steps can fail, and neither changes what is served, so they run before the
@@ -415,7 +553,7 @@ install_python_requirements
 # Reconcile the single runtime environment before Django or systemd reads it.
 deploy/apply-release-config.sh --no-restart
 set -a
-# shellcheck source=/etc/cinematacms/app.env
+# shellcheck source=/dev/null
 source /etc/cinematacms/app.env
 set +a
 
@@ -453,6 +591,7 @@ systemctl daemon-reload
 echo "Restarting services..."
 systemctl enable mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
 restart_application_services
+verify_deployment_health
 trap - EXIT
 
 echo "Cinemata restart completed successfully!"
