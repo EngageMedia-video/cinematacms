@@ -1423,10 +1423,11 @@ class CeleryAndMediaMetricTests(SimpleTestCase):
 
         from files import tasks
 
+        encoding = SimpleNamespace(media_file=SimpleNamespace(path="/in.mp4"))
         media = SimpleNamespace(
             uid=SimpleNamespace(hex="a" * 32),
             is_encrypted=False,
-            encodings=Mock(filter=Mock(return_value=[SimpleNamespace(media_file=SimpleNamespace(path="/in.mp4"))])),
+            encodings=Mock(filter=Mock(return_value=Mock(all=Mock(return_value=[encoding])))),
             refresh_from_db=Mock(),
         )
         with tempfile.TemporaryDirectory() as directory:
