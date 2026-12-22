@@ -147,3 +147,34 @@ class ReencodeKeepsListedTests(TestCase):
             [(self.new.pk, "success")],
         )
         self.assertIn(b"new rendition", self._stored_files())
+
+    def test_an_error_after_the_final_save_keeps_the_file_of_a_replacement_row(self):
+        self._arrange("replacement_row_owner")
+        self.media.encodings.filter(pk=self.new.pk).delete()  # encode_media then creates a row with a new id
+
+        result, outcomes = self._reencode_with_failing_final_save(lambda save: save())
+
+        self.assertIs(result, True)
+        self.assertEqual(outcomes, ["success"])
+        stored = self.media.encodings.get(profile=self.profile)
+        self.assertNotEqual(stored.pk, self.new.pk)
+        self.assertEqual(Path(stored.media_file.path).read_bytes(), b"new rendition")
+
+    def test_a_replacement_row_whose_final_save_fails_is_reported_as_failed(self):
+        self._arrange("replacement_failed_owner")
+        self.media.encodings.filter(pk=self.new.pk).delete()
+
+        result, outcomes = self._reencode_with_failing_final_save(lambda save: None)
+
+        self.assertIsInstance(result, DatabaseError)
+        self.assertEqual(outcomes, ["fail"])
+
+    def test_a_save_accepts_an_iterator_of_field_names(self):
+        self._arrange("iterator_owner")
+        self.previous.progress = 40  # pyright: ignore[reportAttributeAccessIssue]
+        self.previous.logs = "stored"  # pyright: ignore[reportAttributeAccessIssue]
+
+        self.previous.save(update_fields=iter(["progress", "media_file", "logs"]))
+
+        self.previous.refresh_from_db()
+        self.assertEqual((self.previous.progress, self.previous.logs), (40, "stored"))

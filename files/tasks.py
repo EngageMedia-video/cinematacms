@@ -637,7 +637,7 @@ def encode_media(
         try:
             encoding.save(update_fields=update_fields)
         except (Encoding.DoesNotExist, django.db.DatabaseError) as e:
-            stored = Encoding.objects.filter(pk=encoding_id)  # pyright: ignore[reportAttributeAccessIssue]
+            stored = Encoding.objects.filter(pk=encoding.pk)  # pyright: ignore[reportAttributeAccessIssue]
             stored_status = stored.values_list("status", flat=True).first()
             if stored_status != encoding.status:
                 record_encoding_failure(f"could not save the final encoding state: {e}")
@@ -647,7 +647,7 @@ def encode_media(
                 if stored_status is None:
                     return False  # deleted with its media
                 raise  # on_failure marks the encoding failed
-            logger.warning(f"Encoding {encoding_id} is saved, but a step that runs after the save failed: {e}")
+            logger.warning(f"Encoding {encoding.pk} is saved, but a step that runs after the save failed: {e}")
         if success and not chunk:
             _retire_superseded_encodings(encoding)
 
