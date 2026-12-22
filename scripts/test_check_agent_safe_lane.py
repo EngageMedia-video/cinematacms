@@ -9,12 +9,17 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 from scripts.check_agent_safe_lane import (
     BASELINES,
     basedpyright_entries,
     baseline_errors,
+    debt_errors,
+    directive_errors,
     error_budget,
     eslint_entries,
+    file_debt,
     main,
     patch_bump_errors,
     ratchet_rule_errors,
@@ -22,6 +27,9 @@ from scripts.check_agent_safe_lane import (
     scope_errors,
     suppression_errors,
 )
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+WORKFLOW = REPOSITORY / ".github" / "workflows" / "agent-safe-lane.yml"
 
 RUFF = "config/ruff-ratchet.json"
 ESLINT = "frontend/eslint-suppressions.json"
@@ -72,6 +80,35 @@ class BaselineParsingTests(unittest.TestCase):
     def test_the_three_tracked_baselines(self):
         self.assertEqual(set(BASELINES), {RUFF, ESLINT, PYRIGHT})
 
+    def test_a_count_that_is_not_a_positive_integer_is_rejected(self):
+        # A negative count would lower the total without a fix; True counts as 1 in a Counter.
+        for count in (-3, 0, True, 1.5, "2", None):
+            with self.subTest(count=count):
+                with self.assertRaisesRegex(ValueError, "positive integer"):
+                    ruff_entries(ruff_text({"a.py": {"B904": count}}))
+                with self.assertRaisesRegex(ValueError, "positive integer"):
+                    eslint_entries(eslint_text({"src/a.js": {"no-unused-vars": count}}))
+
+    def test_a_malformed_basedpyright_baseline_is_rejected(self):
+        # basedpyright counts error objects, so a count cannot go below zero; a malformed shape must not pass.
+        for text in (
+            json.dumps({"files": []}),
+            json.dumps({"files": {"./a.py": {"code": "reportCallIssue"}}}),
+            json.dumps({"files": {"./a.py": ["reportCallIssue"]}}),
+            json.dumps({"files": {"./a.py": [{"code": 3}]}}),
+            json.dumps({"files": {"./a.py": [{}]}}),
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                basedpyright_entries(text)
+
+    def test_debt_is_counted_per_repository_path(self):
+        counted = {
+            RUFF: ruff_entries(ruff_text({"users/a.py": {"B904": 2}})),
+            ESLINT: eslint_entries(eslint_text({"src/a.js": {"no-unused-vars": 3}})),
+            PYRIGHT: basedpyright_entries(pyright_text({"./users/a.py": ["reportCallIssue"]})),
+        }
+        self.assertEqual(file_debt(counted), Counter({"users/a.py": 3, "frontend/src/a.js": 3}))
+
 
 class ScopeTests(unittest.TestCase):
     def test_accepts_source_files_and_baselines(self):
@@ -102,11 +139,42 @@ class ScopeTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(len(scope_errors([path], dependabot=False)), 1)
 
+    def test_rejects_security_and_settings_modules_whatever_their_name(self):
+        for path in [
+            "cms/env_schema.py",
+            "cms/csp.py",
+            "cms/permissions.py",
+            "users/middleware.py",
+            "users/adapter.py",
+            "files/token_utils.py",
+            "files/tests/test_restricted_media_views.py",
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(len(scope_errors([path], dependabot=False)), 1)
+
     def test_dependabot_bump_changes_only_manifests_and_lockfiles(self):
         allowed = ["uv.lock", "pyproject.toml", "requirements.txt", "frontend/pnpm-lock.yaml"]
         allowed.append("frontend/packages/vjs-plugin/package.json")
         self.assertEqual(scope_errors(allowed, dependabot=True), [])
         self.assertEqual(len(scope_errors(["uploader/views.py", RUFF], dependabot=True)), 2)
+
+
+class DebtTests(unittest.TestCase):
+    def test_a_file_whose_own_entries_shrink_passes(self):
+        base = Counter({"uploader/views.py": 2, "frontend/src/a.js": 1})
+        head = Counter({"uploader/views.py": 1})
+        self.assertEqual(debt_errors(["uploader/views.py", "frontend/src/a.js", RUFF], base, head), [])
+
+    def test_a_file_without_baseline_entries_is_outside_the_lane(self):
+        # A new or unlisted module, such as one that signs links, has no tracked debt to burn down.
+        for path in ("users/signing.py", "files/new_helper.py", "frontend/src/features/x/New.jsx"):
+            with self.subTest(path=path):
+                errors = debt_errors([path], Counter({"uploader/views.py": 1}), Counter())
+                self.assertEqual(errors, [f"{path}: holds no baseline entry at the merge base, so outside the lane"])
+
+    def test_a_file_whose_entries_do_not_shrink_is_outside_the_lane(self):
+        errors = debt_errors(["users/a.py"], Counter({"users/a.py": 2}), Counter({"users/a.py": 2}))
+        self.assertEqual(errors, ["users/a.py: its own baseline entries do not shrink, so outside the lane"])
 
 
 class BaselineTests(unittest.TestCase):
@@ -176,17 +244,121 @@ class SuppressionTests(unittest.TestCase):
             "# pyright: basic",
             "# pyright: reportAttributeAccessIssue=false",
             "/* eslint no-unused-vars: off */",
+            "# ruff: disable[B904]",
+            "# isort: skip",
+            "# isort: skip_file",
+            "/* global jQuery */",
+            "// @ts-nocheck",
         ]:
             with self.subTest(line=line):
-                self.assertEqual(len(suppression_errors(diff_adding("a.py", line))), 1)
+                self.assertEqual(len(suppression_errors("a.py", diff_adding("a.py", line))), 1)
 
     def test_removed_suppressions_and_clean_lines_pass(self):
         diff = diff_adding("a.py", "    raise PermissionDenied() from None", removed=["x = 1  # noqa: B904"])
-        self.assertEqual(suppression_errors(diff), [])
+        self.assertEqual(suppression_errors("a.py", diff), [])
 
     def test_names_the_file_of_the_added_line(self):
-        diff = diff_adding("a.py", "clean = 1") + diff_adding("src/b.js", "// eslint-disable-line")
-        self.assertEqual(suppression_errors(diff), ["src/b.js: adds an inline suppression: // eslint-disable-line"])
+        diff = diff_adding("src/b.js", "// eslint-disable-line")
+        self.assertEqual(
+            suppression_errors("src/b.js", diff), ["src/b.js: adds an inline suppression: // eslint-disable-line"]
+        )
+
+
+class DirectiveTests(unittest.TestCase):
+    """The suppression directives of a whole changed file, compared between the merge base and the head."""
+
+    def test_rejects_each_new_directive(self):
+        cases = {
+            "a.py": [
+                "x = 1  # noqa: B904",
+                "# ruff: noqa",
+                "# ruff: disable[B904]",
+                "# isort: skip_file",
+                "import os  # isort: skip",
+                "x = f()  # type: ignore[attr-defined]",
+                "x = f()  # pyright: ignore",
+                "# basedpyright: basic",
+                "# flake8: noqa",
+            ],
+            "a.js": [
+                "/* eslint-disable */",
+                "f(); // eslint-disable-line no-console",
+                "// eslint-disable-next-line no-unused-vars",
+                "/*\n  eslint no-console: off\n*/",
+                "/* eslint-disable\n   no-console,\n   no-alert */",
+                "/* global jQuery */",
+                "/*\n globals $ */",
+                "/* exported init */",
+                "// @ts-ignore",
+                "// @ts-expect-error",
+                "// @ts-nocheck",
+            ],
+        }
+        for path, texts in cases.items():
+            for text in texts:
+                with self.subTest(path=path, text=text):
+                    self.assertEqual(len(directive_errors(path, "x = 1\n", f"x = 1\n{text}\n")), 1)
+
+    def test_rejects_widening_a_directive_in_place(self):
+        self.assertEqual(len(directive_errors("a.py", "f()  # noqa: E501\n", "f()  # noqa\n")), 1)
+        base = "/* eslint-disable\n   no-console */\n"
+        head = "/* eslint-disable\n   no-console,\n   no-alert */\n"
+        self.assertEqual(len(directive_errors("a.js", base, head)), 1)
+
+    def test_rejects_a_directive_in_a_new_file(self):
+        self.assertEqual(len(directive_errors("new.py", None, "import os  # noqa: F401\n")), 1)
+
+    def test_kept_moved_and_removed_directives_pass(self):
+        base = "a = 1  # noqa: E501\nb = 2\n"
+        self.assertEqual(directive_errors("a.py", base, "a = 1  # noqa: E501\nb = 3\n"), [])
+        self.assertEqual(directive_errors("a.py", base, "b = 2\n"), [])
+        self.assertEqual(directive_errors("a.py", base, None), [])
+        self.assertEqual(directive_errors("a.py", "a = 1  # noqa: E501\n", "x = 0\na = 1  # noqa: E501\n"), [])
+
+
+class WorkflowTests(unittest.TestCase):
+    """The workflow judges the pull request with the base branch's code, and never runs the pull request's own."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.workflow = yaml.safe_load(WORKFLOW.read_text())
+        # PyYAML reads the key on: as True.
+        cls.trigger = cls.workflow[True]
+        cls.steps = cls.workflow["jobs"]["lane"]["steps"]
+
+    def test_runs_the_base_branch_workflow_on_every_change_of_the_pull_request(self):
+        self.assertEqual(set(self.trigger), {"pull_request_target"})
+        self.assertEqual(
+            set(self.trigger["pull_request_target"]["types"]),
+            {"opened", "edited", "synchronize", "reopened", "labeled", "unlabeled"},
+        )
+
+    def test_holds_a_read_only_token(self):
+        self.assertEqual(self.workflow["permissions"], {"contents": "read", "pull-requests": "read"})
+        self.assertNotIn("permissions", self.workflow["jobs"]["lane"])
+
+    def test_checks_out_only_the_base_commit_without_credentials(self):
+        checkouts = [step for step in self.steps if str(step.get("uses", "")).startswith("actions/checkout@")]
+        self.assertEqual(len(checkouts), 1)
+        self.assertEqual(checkouts[0]["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
+        self.assertIs(checkouts[0]["with"]["persist-credentials"], False)
+
+    def test_fetches_the_head_only_as_git_objects(self):
+        runs = "\n".join(step.get("run", "") for step in self.steps)
+        self.assertIn('git fetch --no-tags --no-recurse-submodules origin "$HEAD_SHA"', runs)
+        # A command at the start of a line or after git, a pipe or a separator, so "--state merged" is not one.
+        for command in ("checkout", "switch", "worktree", "reset", "merge", "pip", "uv", "pnpm", "npm", "make"):
+            self.assertNotRegex(runs, rf"(?m)(^\s*|\bgit\s+|[;&|]\s*){command}\b", command)
+
+    def test_every_value_reaches_the_shell_through_the_environment(self):
+        for step in self.steps:
+            with self.subTest(step=step.get("name")):
+                self.assertNotIn("${{", step.get("run", ""))
+
+    def test_runs_the_checker_of_the_base_checkout(self):
+        runs = [step.get("run", "") for step in self.steps]
+        self.assertTrue(any("python3 scripts/check_agent_safe_lane.py --error-budget" in run for run in runs))
+        self.assertTrue(any('--dependabot-title="$PR_TITLE"' in run for run in runs))
 
 
 class PatchBumpTests(unittest.TestCase):
@@ -329,12 +501,83 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("--base-ref 'origin/nowhere' is not a commit in this repository", output)
 
+    def test_a_negative_count_that_lowers_the_total_fails(self):
+        self.commit({RUFF: ruff_text({"uploader/views.py": {"B904": 1}, "users/a.py": {"B904": 2, "S110": -5}})})
+        code, output = self.run_main("--base-ref", "main")
+        self.assertNotEqual(code, 0)
+        self.assertIn("users/a.py S110 has the count -5", output)
+
+    def test_a_multi_line_eslint_block_comment_fails(self):
+        self.commit(
+            {ESLINT: eslint_text({}), "frontend/src/a.js": "/*\n  eslint no-unused-vars: off\n*/\nconst unused = 1;\n"}
+        )
+        code, output = self.run_main("--base-ref", "main")
+        self.assertEqual(code, 1)
+        self.assertIn("frontend/src/a.js: adds the suppression /* eslint no-unused-vars: off */", output)
+
+    def test_moving_a_suppression_to_another_line_fails(self):
+        self.git("checkout", "--quiet", "main")
+        self.commit({"users/a.py": "a = 1  # noqa: S110\nb = 2\n"})
+        self.git("checkout", "--quiet", "-B", "burn-down")
+        self.commit(
+            {
+                RUFF: ruff_text({"uploader/views.py": {"B904": 1}, "users/a.py": {"B904": 1}}),
+                "users/a.py": "a = 1\nb = 2  # noqa: S110\n",
+            }
+        )
+        code, output = self.run_main("--base-ref", "main")
+        self.assertEqual(code, 1)
+        self.assertIn("users/a.py: adds an inline suppression: b = 2  # noqa: S110", output)
+
+    def test_a_file_without_baseline_entries_fails_even_beside_a_burn_down(self):
+        self.burn_down()
+        self.commit({"users/signing.py": "SECRET_LENGTH = 32\n"})
+        code, output = self.run_main("--base-ref", "main")
+        self.assertEqual(code, 1)
+        self.assertIn("users/signing.py: holds no baseline entry at the merge base", output)
+
+    def test_a_burn_down_in_a_file_with_a_non_ascii_name_passes(self):
+        self.git("checkout", "--quiet", "main")
+        self.commit(
+            {
+                RUFF: ruff_text(
+                    {"uploader/views.py": {"B904": 1}, "users/a.py": {"B904": 2}, "users/café.py": {"B904": 1}}
+                ),
+                "users/café.py": "except KeyError:\n    raise ValueError()\n",
+            }
+        )
+        self.git("checkout", "--quiet", "-B", "burn-down")
+        self.commit(
+            {
+                RUFF: ruff_text({"uploader/views.py": {"B904": 1}, "users/a.py": {"B904": 2}}),
+                "users/café.py": "except KeyError:\n    raise ValueError() from None\n",
+            }
+        )
+        code, output = self.run_main("--base-ref", "main")
+        self.assertEqual(code, 0, output)
+
     def test_reads_the_error_budget_from_a_file(self):
         outcomes = self.root / "outcomes.json"
         outcomes.write_text(json.dumps([merged(1, 1, "agent-safe:rework"), merged(2, 2, "agent-safe:revert")]))
         code, output = self.run_main("--error-budget", str(outcomes))
         self.assertEqual(code, 1)
         self.assertIn("error budget spent by #2 (revert), #1 (rework)", output)
+
+
+class PilotTests(unittest.TestCase):
+    PILOT = "a8ddd903"
+
+    def test_the_pilot_burn_down_still_passes(self):
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        present = subprocess.run(
+            ["git", "cat-file", "-e", f"{self.PILOT}^{{commit}}"], cwd=REPOSITORY, env=environment, capture_output=True
+        )
+        if present.returncode != 0:
+            self.skipTest(f"the pilot commit {self.PILOT} is not in this clone")
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, environment, clear=True), contextlib.redirect_stdout(out):
+            code = main(["--base-ref", f"{self.PILOT}~1", "--head-ref", self.PILOT], root=REPOSITORY)
+        self.assertEqual(code, 0, out.getvalue())
 
 
 if __name__ == "__main__":
