@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,6 +53,42 @@ class CheckAgentInstructionsTests(unittest.TestCase):
             check(self.root),
             ["AGENTS.md:3: state the reason instead of an emphasis word (MUST)"],
         )
+
+    def write_skill(self, source: str, name: str, frontmatter: str) -> None:
+        owner = source.split("/", 1)[0]
+        write(
+            self.root / ".agents/skills" / f"SOURCES.{owner}.json",
+            json.dumps({"source": source, "skills": {name: {"files": {}}}}),
+        )
+        write(self.root / ".agents/skills" / name / "SKILL.md", f"---\n{frontmatter}---\n\n# Skill\n")
+
+    def test_rejects_an_opt_in_skill_that_loads_into_every_turn(self):
+        self.write_skill("emilkowalski/skills", "animate", "name: animate\ndescription: Animate.\n")
+        self.assertEqual(
+            check(self.root),
+            [".agents/skills/animate/SKILL.md: a skill from emilkowalski/skills needs disable-model-invocation: true"],
+        )
+
+    def test_rejects_the_flag_when_it_sits_in_the_body(self):
+        self.write_skill("emilkowalski/skills", "gestures", "name: gestures\n")
+        skill = self.root / ".agents/skills/gestures/SKILL.md"
+        skill.write_text(skill.read_text() + "disable-model-invocation: true\n")
+        self.assertEqual(
+            check(self.root),
+            [".agents/skills/gestures/SKILL.md: a skill from emilkowalski/skills needs disable-model-invocation: true"],
+        )
+
+    def test_accepts_an_opt_in_skill_that_waits_to_be_invoked(self):
+        self.write_skill(
+            "emilkowalski/skills",
+            "animate",
+            "name: animate\ndescription: Animate.\ndisable-model-invocation: true\n",
+        )
+        self.assertEqual(check(self.root), [])
+
+    def test_lets_core_skills_load_into_every_turn(self):
+        self.write_skill("mattpocock/skills", "grilling", "name: grilling\ndescription: Grill.\n")
+        self.assertEqual(check(self.root), [])
 
 
 if __name__ == "__main__":

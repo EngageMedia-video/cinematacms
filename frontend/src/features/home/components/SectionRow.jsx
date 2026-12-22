@@ -65,13 +65,12 @@ function SectionRowDescription({ text }) {
 }
 
 function SectionRowHtmlDescription({ html }) {
-	const sanitized = useMemo(() => (html ? DOMPurify.sanitize(html) : ''), [html]);
-	if (!sanitized) return null;
+	if (!html || !DOMPurify.sanitize(html)) return null;
 
 	return (
 		<div
 			className="body-body-14-regular space-y-2 text-text-subtle [&_a]:font-semibold [&_a]:text-text-link [&_a]:underline [&_a]:underline-offset-2 [&_a:hover]:text-text-link-hover [&_a:focus-visible]:outline [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-2 [&_a:focus-visible]:outline-ring-focus [&_br+br]:hidden [&_p]:m-0"
-			dangerouslySetInnerHTML={{ __html: sanitized }}
+			dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }}
 		/>
 	);
 }

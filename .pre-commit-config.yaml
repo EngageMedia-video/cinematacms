@@ -24,14 +24,23 @@ repos:
         exclude: ^deploy/mediacms\.io_privkey\.pem$
 
   # ── Python (Ruff — lint + format) ──────────────────────
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.2
+  # Runs the Ruff that uv.lock pins, so hooks and `uv run ruff` never differ.
+  - repo: local
     hooks:
       # Linter — runs before formatter so auto-fixes (e.g. unused imports) are formatted
       - id: ruff
-        args: [--fix, --exit-non-zero-on-fix]
+        name: ruff
+        entry: uv run --frozen ruff check --force-exclude --fix --exit-non-zero-on-fix
+        language: system
+        types_or: [python, pyi, jupyter]
+        require_serial: true
       # Formatter — replaces Black
       - id: ruff-format
+        name: ruff-format
+        entry: uv run --frozen ruff format --force-exclude
+        language: system
+        types_or: [python, pyi, jupyter]
+        require_serial: true
 
   # ── Django ─────────────────────────────────────────────
   - repo: https://github.com/adamchainz/django-upgrade
@@ -93,15 +102,14 @@ repos:
     hooks:
       - id: ruff-ratchet
         name: no new violations of the ratcheted Ruff rules
-        entry: python scripts/check_ruff_ratchet.py
-        language: python
-        additional_dependencies: ["ruff==0.15.2"]
+        entry: uv run --frozen python scripts/check_ruff_ratchet.py
+        language: system
         pass_filenames: false
-        files: (\.py|pyproject\.toml|ruff-ratchet\.json)$
+        files: (\.py|pyproject\.toml|uv\.lock|ruff-ratchet\.json)$
       - id: script-tests
         name: tests for the repository scripts
-        entry: python -m unittest discover -s scripts -t . -p test_*.py
-        language: python
+        entry: uv run --frozen python -m unittest discover -s scripts -t . -p test_*.py
+        language: system
         pass_filenames: false
         files: ^scripts/
 

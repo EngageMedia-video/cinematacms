@@ -1,5 +1,4 @@
 import DOMPurify from 'dompurify';
-import { useMemo } from 'react';
 import { Icon, Link, Text } from '../../../shared/components';
 import { useAuthorPlaylists } from '../../hooks/useAuthorPlaylists';
 import { useOwnerMedia } from '../../hooks/useOwnerMedia';
@@ -179,7 +178,6 @@ export function AboutSection({ author }) {
 	const playlistQuery = useAuthorPlaylists(author.username);
 	const favorites = normalizeMediaList(favoritesQuery.data).slice(0, 4);
 	const playlists = normalizeList(playlistQuery.data);
-	const sanitizedBiography = useMemo(() => DOMPurify.sanitize(author.description || ''), [author.description]);
 	const showPlaylists = playlistQuery.isSuccess && playlists.length > 0;
 	const playlistsLoading = playlistQuery.isLoading;
 	const playlistsError = playlistQuery.isError;
@@ -189,10 +187,10 @@ export function AboutSection({ author }) {
 			<div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
 				<section className="rounded-lg border border-border p-4">
 					<ProfileSectionHeader icon="profileBionote" title="Bionote" />
-					{sanitizedBiography ? (
+					{author.description && DOMPurify.sanitize(author.description) ? (
 						<div
 							className="body-body-14-regular mt-4 space-y-3 whitespace-pre-line text-text sm:ml-10 [&_a]:text-text-link [&_p]:m-0"
-							dangerouslySetInnerHTML={{ __html: sanitizedBiography }}
+							dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(author.description) }}
 						/>
 					) : (
 						<Text as="p" variant="body-14" className="mt-4 mb-0 text-text-muted sm:ml-10">

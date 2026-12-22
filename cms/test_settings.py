@@ -15,6 +15,7 @@ SECRET_KEY = "test-key-not-for-production"
 EMAIL_RECIPIENT_HMAC_KEY = "test-email-hmac-key-not-for-production"
 MEDIA_ACTION_IP_HMAC_KEY = "test-action-ip-hmac-key-not-for-production"
 DEBUG = False
+CORS_ORIGIN_ALLOW_ALL = False
 CELERY_TASK_ALWAYS_EAGER = True
 SENTRY_DSN = ""
 ERROR_TRACKING_DIAGNOSTICS_ENABLED = False

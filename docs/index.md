@@ -130,9 +130,9 @@ rules. The wiki helps contributors find those sources.
 
 If you can't find what you're looking for:
 1. Check the [🚨 Troubleshooting Guide](admin-guides/troubleshooting_guide.md)
-2. Review the [🤝 Contributing Guidelines](contributing/CONTRIBUTING.md)
+2. Review the [🤝 Contributing Guidelines](../CONTRIBUTING.md)
 3. Create an issue using our templates in the [🤝 Contributing](#-contributing) section
 
 ---
 
-*This documentation is continuously updated. If you find outdated information or would like to contribute improvements, please see our [contributing guidelines](contributing/CONTRIBUTING.md).*
+*This documentation is continuously updated. If you find outdated information or would like to contribute improvements, please see our [contributing guidelines](../CONTRIBUTING.md).*

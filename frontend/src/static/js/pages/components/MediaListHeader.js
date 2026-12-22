@@ -1,5 +1,6 @@
 import React from 'react';
 import PropTypes from 'prop-types';
+import DOMPurify from 'dompurify';
 export function MediaListHeader(props) {
 	props = { viewAllText: 'VIEW ALL', ...props };
 	return (
@@ -28,7 +29,10 @@ export function MediaListHeader(props) {
 				)}
 			</div>
 			{props.desc && (
-				<div className="hw-category-description" dangerouslySetInnerHTML={{ __html: props.desc }}></div>
+				<div
+					className="hw-category-description"
+					dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(props.desc) }}
+				></div>
 			)}
 		</>
 	);

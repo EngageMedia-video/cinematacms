@@ -1,8 +1,10 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Domain events go through a transactional outbox
+
+Shipped in v3.6.0 by [#1219](https://github.com/EngageMedia-video/cinematacms/pull/1219).
 
 Notifications, the audit of `/manage/` actions, owner notices for those actions and follower fan-out all react to the same changes. Code that makes a change records a Domain event in the same database transaction, and a Celery worker runs every handler for it at least once (#1143, #1019). Each handler must therefore be idempotent.
 
