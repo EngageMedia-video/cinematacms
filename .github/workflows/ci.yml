@@ -420,6 +420,101 @@ jobs:
           RESULT: ${{ needs.backend-tests-per-python.result }}
         run: test "$RESULT" = success
 
+  # Signs in and drives the viewer and search pages in Chromium against a seeded
+  # database. scripts/verify_flow.py fails on a page error, console error, failed
+  # same-origin response or request that leaves the runner.
+  browser-smoke:
+    name: Browser Smoke (verify_flow)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: mediacms
+          POSTGRES_PASSWORD: mediacms
+          POSTGRES_DB: mediacms
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      # Django serves the Vite build, and the build artifact uploads only from main.
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build:packages
+          pnpm run build
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.14
+
+      # seed_dev_sandbox generates its sample video with FFmpeg.
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg imagemagick libfribidi0 libmagic1
+
+      - name: Install Python dependencies and Chromium
+        run: |
+          uv sync --extra e2e
+          uv run --extra e2e playwright install --with-deps chromium
+
+      - name: Verify the video viewer
+        run: uv run --extra e2e python scripts/verify_flow.py video-viewer
+
+      - name: Verify search
+        if: ${{ !cancelled() }}
+        run: uv run --extra e2e python scripts/verify_flow.py search
+
+      - name: Upload traces and screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-flow-${{ github.sha }}
+          path: |
+            artifacts/verify/
+            !artifacts/verify/media/**
+          if-no-files-found: warn
+          retention-days: 14
+
   deploy-dev:
     name: Deploy to Dev VPS
     needs:
@@ -538,6 +633,39 @@ jobs:
                  sudo /home/cinemata/cinematacms/restart_script.sh;
                fi'
           fi
+
+      # The restart script checks the site on loopback. This checks it the way
+      # visitors reach it, through DNS, TLS and any proxy in front of nginx.
+      - name: Smoke-test the dev site
+        env:
+          DEV_SITE_URL: ${{ vars.DEPLOY_DEV_SITE_URL }}
+          HEALTH_READY_TOKEN: ${{ secrets.DEPLOY_DEV_HEALTH_READY_TOKEN }}
+        run: |
+          if ! [[ "$DEV_SITE_URL" =~ ^https://[^/[:space:]]+$ ]]; then
+            echo "::error::Set the repository variable DEPLOY_DEV_SITE_URL to the dev site's origin, such as https://dev.example.org."
+            exit 1
+          fi
+          ready_headers=()
+          if [ -n "$HEALTH_READY_TOKEN" ]; then
+            ready_headers=(--header "X-Healthcheck-Token: $HEALTH_READY_TOKEN")
+          fi
+          failed=0
+          check() {
+            local path=$1 code
+            shift
+            code=$(curl --silent --output /dev/null --max-time 10 --retry 3 --retry-delay 5 --retry-connrefused \
+              --write-out '%{http_code}' "$@" "$DEV_SITE_URL$path") || code=000
+            if [ "$code" = 200 ]; then
+              echo "$path answered 200."
+            else
+              echo "::error::$DEV_SITE_URL$path answered $code, not 200."
+              failed=1
+            fi
+          }
+          check /health/live
+          check /health/ready "${ready_headers[@]}"
+          check /
+          exit "$failed"
 
       - name: Set deployment success
         if: success()

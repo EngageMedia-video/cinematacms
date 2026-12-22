@@ -119,6 +119,9 @@ src/entries/
 └── ...
 ```
 
+[The feature map](../agents/feature-map.md) lists the URL, view, template,
+entry and feature directory of each core user flow.
+
 Each entry imports the page component and calls `renderPage()`:
 
 ```javascript
