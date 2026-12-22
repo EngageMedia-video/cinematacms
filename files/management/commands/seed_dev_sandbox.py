@@ -262,7 +262,10 @@ class Command(BaseCommand):
     def reset(self):
         # Deleting the accounts cascades to their media and playlist. Deleting a
         # Media removes its file, so the synthetic video is generated again.
-        Media.objects.filter(friendly_token__in=[spec.friendly_token for spec in MEDIA]).delete()
+        # Another account's Media stays, whatever token it carries.
+        Media.objects.filter(
+            friendly_token__in=[spec.friendly_token for spec in MEDIA], user__username=CREATOR.username
+        ).delete()
         deleted, _ = User.objects.filter(username__in=[spec.username for spec in USERS]).delete()
         self.stdout.write(f"Reset the sandbox ({deleted} rows deleted)")
 
