@@ -288,7 +288,7 @@ class SyntheticVideoTests(SandboxTestCase):
 
         with (
             mock.patch(f"{COMMAND_MODULE}.subprocess.run", side_effect=run),
-            self.assertRaisesMessage(CommandError, "did not finish within"),
+            self.assertRaisesMessage(CommandError, "did not finish within"),  # pyright: ignore[reportOptionalContextManager]
         ):
             self.seed("--reset")
 
