@@ -1,5 +1,9 @@
 [Unit]
 Description=CinemataCMS web application (gunicorn)
+# Every release's restart of this unit starts the WebSocket server, which
+# restarts with it through its PartOf=, including the restart script of a
+# release that predates the WebSocket unit.
+Wants=cinematacms-ws.service
 
 [Service]
 Type=notify
