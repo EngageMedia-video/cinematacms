@@ -126,7 +126,9 @@ class SeedTwiceTests(SandboxTestCase):
         )
         self.assertEqual(sandbox_media().listed().count(), 1)
         self.assertEqual(sandbox_media().filter(published_at__isnull=False).count(), 1)
-        self.assertEqual(set(sandbox_media().values_list("media_file", flat=True)), {FIXTURE.as_posix()})
+        files = set(sandbox_media().values_list("media_file", flat=True))
+        self.assertEqual(len(files), 4)
+        self.assertNotIn(FIXTURE.as_posix(), files)
         self.assertFalse(sandbox_media().filter(metadata_saved_at__isnull=True).exists())
 
         playlist = Playlist.objects.get(user__username="sandbox_creator")  # pyright: ignore[reportAttributeAccessIssue]
@@ -252,9 +254,46 @@ class SyntheticVideoTests(SandboxTestCase):
             self.assertIn(expected, command)
         fixture = self.media_root / FIXTURE
         self.assertTrue(fixture.is_file())
-        self.assertEqual(list(fixture.parent.iterdir()), [fixture])
+        self.assertEqual(list(fixture.parent.glob("*.partial.mp4")), [])
         probes = [argv for argv in calls if argv[0] == "ffprobe"]
         self.assertEqual(probes[-1][-1], str(fixture))
+
+    def test_deleting_one_film_leaves_the_other_films_and_the_fixture(self):
+        self.fake_ffmpeg(VALID_PROBE)
+        self.seed()
+
+        Media.objects.get(friendly_token="sbxPublic").delete()
+
+        self.assertEqual(sandbox_media().count(), 3)
+        for media in sandbox_media():
+            self.assertEqual(Path(media.media_file.path).read_bytes(), b"synthetic video", media.friendly_token)
+        self.assertTrue((self.media_root / FIXTURE).is_file())
+
+    def test_reset_gives_every_film_its_file_again(self):
+        self.fake_ffmpeg(VALID_PROBE)
+        self.seed()
+
+        self.seed("--reset")
+
+        self.assertEqual([Path(media.media_file.path).is_file() for media in sandbox_media()], [True] * 4)
+
+    def test_reset_keeps_the_sandbox_when_the_encode_times_out(self):
+        self.seed("--skip-fixture")
+        before = set(sandbox_media().values_list("pk", flat=True))
+        self.enterContext(mock.patch(f"{COMMAND_MODULE}.shutil.which", return_value="/usr/bin/tool"))
+
+        def run(argv, **kwargs):
+            Path(argv[-1]).write_bytes(b"half a video")
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+        with (
+            mock.patch(f"{COMMAND_MODULE}.subprocess.run", side_effect=run),
+            self.assertRaisesMessage(CommandError, "did not finish within"),
+        ):
+            self.seed("--reset")
+
+        self.assertEqual(set(sandbox_media().values_list("pk", flat=True)), before)
+        self.assertEqual(list((self.media_root / "sandbox").iterdir()), [])
 
     def test_fails_and_keeps_no_file_when_ffprobe_finds_no_aac_audio(self):
         self.fake_ffmpeg({**VALID_PROBE, "streams": VALID_PROBE["streams"][:1]})

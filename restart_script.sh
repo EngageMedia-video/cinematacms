@@ -356,14 +356,33 @@ application_address() {
     deploy/nginx/cinematacms-upstream.conf
 }
 
+# The hostname in FRONTEND_HOST. Prints nothing when it is unset or holds an IP address.
+site_hostname() {
+  python3 -c '
+import ipaddress, sys
+from urllib.parse import urlsplit
+raw = sys.argv[1].strip()
+if raw:
+    host = urlsplit(raw if "://" in raw else f"https://{raw}").hostname or ""
+    if host:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            print(host)
+' "${FRONTEND_HOST:-}" 2>/dev/null || true
+}
+
 # The probe goes to gunicorn, not through nginx: nginx would tell Django that the
 # request came over plain HTTP, and with SECURE_SSL_REDIRECT Django answers 301.
 # Gunicorn takes X-Forwarded-Proto from loopback, as it does from nginx.
+# ALLOWED_HOSTS may leave out 127.0.0.1, so the request names the site's own host.
 health_endpoint_is_ok() {
-  local url response code body
+  local url host response code body
+  local curl_args=(--silent --max-time 2 --header "X-Forwarded-Proto: https")
   url="http://$(application_address)$1"
-  response=$(curl --silent --max-time 2 --header "X-Forwarded-Proto: https" \
-    --write-out '\n%{http_code}' "$url") || response=$'\n000'
+  host=$(site_hostname)
+  [ -z "$host" ] || curl_args+=(--header "Host: $host")
+  response=$(curl "${curl_args[@]}" --write-out '\n%{http_code}' "$url") || response=$'\n000'
   code=${response##*$'\n'}
   body=${response%$'\n'*}
   if [ "$code" = 200 ] &&
@@ -391,18 +410,7 @@ static_asset_is_served() {
     echo "Error: found no entry file in $manifest." >&2
     return 1
   fi
-  host=$(python3 -c '
-import ipaddress, sys
-from urllib.parse import urlsplit
-raw = sys.argv[1].strip()
-if raw:
-    host = urlsplit(raw if "://" in raw else f"https://{raw}").hostname or ""
-    if host:
-        try:
-            ipaddress.ip_address(host)
-        except ValueError:
-            print(host)
-' "${FRONTEND_HOST:-}" 2>/dev/null || true)
+  host=$(site_hostname)
   if [ -n "$host" ]; then
     curl_args+=(--resolve "$host:443:127.0.0.1")
     url="https://$host/static/$asset"
@@ -419,7 +427,7 @@ if raw:
 # unit is asked on its own.
 application_units_are_active() {
   local unit status=0
-  for unit in mediacms nginx celery_long celery_short celery_whisper celery_email celery_beat; do
+  for unit in mediacms cinematacms-ws nginx celery_long celery_short celery_whisper celery_email celery_beat; do
     if ! systemctl is-active --quiet "$unit"; then
       echo "Error: $unit is not active." >&2
       status=1
