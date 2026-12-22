@@ -405,7 +405,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         # the exception left encoding.save() in encode_media, so Celery runs on_failure
         task = EncodingTask()
         task.encoding = last_chunk
-        with patch("files.tasks.kill_ffmpeg_process"):
+        with patch("files.tasks.encoding.kill_ffmpeg_process"):
             task.on_failure(models.ChunkMergeError("not playable"), "task-id", (), {}, None)
 
         previous.refresh_from_db()
@@ -499,10 +499,10 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         task_args = (self.media.friendly_token, self.profile.id, chunk.id, "https://example.test/encoding")
         task_kwargs = {"force": True, "chunk": True, "chunk_file_path": chunk.chunk_file_path}
         with (
-            patch("files.tasks.produce_ffmpeg_commands", side_effect=one_pass),
-            patch("files.tasks.FFmpegBackend", FinishedEncoder),
-            patch("files.tasks.media_file_info", return_value={"is_video": True}),
-            patch("files.tasks.kill_ffmpeg_process"),
+            patch("files.tasks.encoding.produce_ffmpeg_commands", side_effect=one_pass),
+            patch("files.tasks.encoding.FFmpegBackend", FinishedEncoder),
+            patch("files.tasks.encoding.media_file_info", return_value={"is_video": True}),
+            patch("files.tasks.encoding.kill_ffmpeg_process"),
         ):
             encode_media: Any = tasks.encode_media
             try:
@@ -555,7 +555,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         def task_failure_after_publication():
             task = EncodingTask()
             task.encoding = stale_chunk
-            with patch("files.tasks.kill_ffmpeg_process"):
+            with patch("files.tasks.encoding.kill_ffmpeg_process"):
                 task.on_failure(RuntimeError("worker lost"), "task-id", (), {}, None)
 
         def recovery_run():
@@ -606,7 +606,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
 
         task = EncodingTask()
         task.encoding = leftover
-        with patch("files.tasks.kill_ffmpeg_process"):
+        with patch("files.tasks.encoding.kill_ffmpeg_process"):
             task.on_failure(RuntimeError("task retry failed"), "task-id", (), {}, None)
 
         self.assertEqual(self._assert_one_merged_rendition().pk, published.pk)
@@ -639,7 +639,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         # the exception left encoding.save() in encode_media, so Celery runs on_failure
         task = EncodingTask()
         task.encoding = last_chunk
-        with patch("files.tasks.kill_ffmpeg_process"):
+        with patch("files.tasks.encoding.kill_ffmpeg_process"):
             task.on_failure(ConnectionError("cache down"), "task-id", (), {}, None)
 
         failed_aggregates = Encoding.objects.filter(media=self.media, profile=self.profile, chunk=False, status="fail")

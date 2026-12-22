@@ -249,12 +249,14 @@ class ObservabilityConfigTests(SimpleTestCase):
             error_spans.append(active_span[-1] if active_span else None)
 
         common_patches = (
-            patch("files.tasks.os.path.exists", return_value=True),
-            patch("files.tasks.Media.objects.get", return_value=media),
-            patch("files.tasks.Language.objects.filter", return_value=Mock(first=Mock(return_value=Mock()))),
-            patch("files.tasks._claim_transcription_request", return_value=request),
-            patch("files.tasks.tempfile.TemporaryDirectory", return_value=tempfile.TemporaryDirectory()),
-            patch("files.tasks.start_span", side_effect=lambda name, _attributes: TrackedSpan(name)),
+            patch("files.tasks.transcription.os.path.exists", return_value=True),
+            patch("files.tasks.transcription.Media.objects.get", return_value=media),
+            patch(
+                "files.tasks.transcription.Language.objects.filter", return_value=Mock(first=Mock(return_value=Mock()))
+            ),
+            patch("files.tasks.transcription._claim_transcription_request", return_value=request),
+            patch("files.tasks.transcription.tempfile.TemporaryDirectory", return_value=tempfile.TemporaryDirectory()),
+            patch("files.tasks.transcription.start_span", side_effect=lambda name, _attributes: TrackedSpan(name)),
             patch("files.tasks.logger.error", side_effect=capture_error),
         )
 
@@ -267,7 +269,7 @@ class ObservabilityConfigTests(SimpleTestCase):
             common_patches[5],
             common_patches[6],
             patch(
-                "files.tasks.subprocess.run",
+                "files.tasks.transcription.subprocess.run",
                 return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"failed"),
             ),
         ):
@@ -291,9 +293,9 @@ class ObservabilityConfigTests(SimpleTestCase):
         media = SimpleNamespace(friendly_token="video-token", media_type="video")
 
         with (
-            patch("files.tasks.Media.objects.get", return_value=media),
-            patch("files.tasks.start_span", return_value=TrackedSpan()),
-            patch("files.tasks.generate_sprite_for_media", return_value={"ok": False, "reason": "failed"}),
+            patch("files.tasks.encoding.Media.objects.get", return_value=media),
+            patch("files.tasks.encoding.start_span", return_value=TrackedSpan()),
+            patch("files.tasks.encoding.generate_sprite_for_media", return_value={"ok": False, "reason": "failed"}),
             patch("files.tasks.logger.error", side_effect=lambda *_args, **_kwargs: self.assertTrue(active)),
         ):
             result = tasks.produce_sprite_from_video.run("video-token")
@@ -1433,10 +1435,10 @@ class CeleryAndMediaMetricTests(SimpleTestCase):
         with tempfile.TemporaryDirectory() as directory:
             with (
                 override_settings(MP4HLS_COMMAND=__file__, HLS_DIR=directory),
-                patch("files.tasks.Media.objects.get", return_value=media),
-                patch("files.tasks.hls_coordination_cache") as coordination_cache,
-                patch("files.tasks.subprocess.run", side_effect=PermissionError("not executable")),
-                patch("files.tasks.record_domain_outcome") as domain,
+                patch("files.tasks.hls.Media.objects.get", return_value=media),
+                patch("files.tasks.hls.hls_coordination_cache") as coordination_cache,
+                patch("files.tasks.hls.subprocess.run", side_effect=PermissionError("not executable")),
+                patch("files.tasks.hls.record_domain_outcome") as domain,
             ):
                 coordination_cache.add.return_value = True
                 coordination_cache.get.return_value = None

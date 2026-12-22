@@ -146,13 +146,13 @@ class TestEncodingProgressTracking(unittest.TestCase):
 
     def test_encoding_loop_safety_net(self):
         """Test that encoding loop doesn't run infinitely"""
-        with patch("files.tasks.FFmpegBackend") as mock_backend:
+        with patch("files.tasks.encoding.FFmpegBackend") as mock_backend:
             # Mock backend that returns unparseable output
             mock_encoding_command = Mock()
             mock_encoding_command.__iter__ = Mock(return_value=iter(["unparseable"] * 100))
             mock_backend.return_value.encode.return_value = mock_encoding_command
 
-            with patch("files.tasks.calculate_seconds", return_value=None):
+            with patch("files.tasks.encoding.calculate_seconds", return_value=None):
                 # This test is primarily to ensure the loop exits.
                 # The actual functionality is tested by the integration test.
                 # A simple call to a mocked function within the loop will suffice.
@@ -172,11 +172,11 @@ class TestEncodingProgressTracking(unittest.TestCase):
     def test_progress_updates_without_duration(self):
         """Test that progress tracking continues even when duration parsing fails"""
         # Mock scenario where calculate_seconds returns None
-        with patch("files.tasks.calculate_seconds", return_value=None):
-            with patch("files.tasks.Encoding.objects.get"):
-                with patch("files.tasks.Media.objects.get"):
-                    with patch("files.tasks.EncodeProfile.objects.get"):
-                        with patch("files.tasks.FFmpegBackend"):
+        with patch("files.tasks.encoding.calculate_seconds", return_value=None):
+            with patch("files.tasks.encoding.Encoding.objects.get"):
+                with patch("files.tasks.encoding.Media.objects.get"):
+                    with patch("files.tasks.encoding.EncodeProfile.objects.get"):
+                        with patch("files.tasks.encoding.FFmpegBackend"):
                             # This test is to ensure n_times increments.
                             # We can't easily test this without refactoring encode_media.
                             # The integration test will cover the behavior.
@@ -241,19 +241,19 @@ class TestFFmpegSpanLifetime(unittest.TestCase):
         )
 
         with (
-            patch("files.tasks.Media.objects.get", return_value=media),
-            patch("files.tasks.EncodeProfile.objects.get", return_value=profile),
-            patch("files.tasks.Encoding.objects.get", return_value=encoding),
-            patch("files.tasks.Encoding.objects.filter", return_value=query),
-            patch("files.tasks.create_temp_file", side_effect=["/tmp/output.mp4", "/tmp/pass"]),
-            patch("files.tasks.produce_ffmpeg_commands", return_value=[["ffmpeg", "-i", "source"]]),
-            patch("files.tasks.FFmpegBackend", return_value=backend),
-            patch("files.tasks.start_span", side_effect=fake_span),
-            patch("files.tasks.calculate_seconds", return_value=None),
+            patch("files.tasks.encoding.Media.objects.get", return_value=media),
+            patch("files.tasks.encoding.EncodeProfile.objects.get", return_value=profile),
+            patch("files.tasks.encoding.Encoding.objects.get", return_value=encoding),
+            patch("files.tasks.encoding.Encoding.objects.filter", return_value=query),
+            patch("files.tasks.encoding.create_temp_file", side_effect=["/tmp/output.mp4", "/tmp/pass"]),
+            patch("files.tasks.encoding.produce_ffmpeg_commands", return_value=[["ffmpeg", "-i", "source"]]),
+            patch("files.tasks.encoding.FFmpegBackend", return_value=backend),
+            patch("files.tasks.encoding.start_span", side_effect=fake_span),
+            patch("files.tasks.encoding.calculate_seconds", return_value=None),
             time_patch,
             patch("files.tasks.logger.error"),
             patch("files.tasks.logger.info"),
-            patch("files.tasks._check_media_exists_or_cleanup", side_effect=check_media_exists),
+            patch("files.tasks.encoding._check_media_exists_or_cleanup", side_effect=check_media_exists),
         ):
             encode_media.run("token", profile.id, encoding.id, "url")
 
@@ -261,13 +261,13 @@ class TestFFmpegSpanLifetime(unittest.TestCase):
 
     @override_settings(TEMP_DIRECTORY="/tmp")
     def test_ffmpeg_generator_is_closed_before_timeout_break_final_save(self):
-        observed_span_states = self._run_safety_break(patch("files.tasks.time.time", side_effect=[0, 1, 1801]))
+        observed_span_states = self._run_safety_break(patch("files.tasks.encoding.time.time", side_effect=[0, 1, 1801]))
 
         self.assertEqual(observed_span_states, [True, False])
 
     @override_settings(TEMP_DIRECTORY="/tmp")
     def test_ffmpeg_generator_is_closed_before_iteration_limit_final_save(self):
-        observed_span_states = self._run_safety_break(patch("files.tasks.time.time", return_value=0))
+        observed_span_states = self._run_safety_break(patch("files.tasks.encoding.time.time", return_value=0))
 
         self.assertEqual(observed_span_states, [True, False])
 
@@ -336,40 +336,40 @@ class TestEncodingOutcomeObservation(unittest.TestCase):
             return path == output_file and output_exists
 
         with ExitStack() as stack:
-            stack.enter_context(patch("files.tasks.Media.objects.get", return_value=media))
-            stack.enter_context(patch("files.tasks.EncodeProfile.objects.get", return_value=profile))
-            stack.enter_context(patch("files.tasks.Encoding.objects.get", return_value=encoding))
-            stack.enter_context(patch("files.tasks.Encoding.objects.filter", return_value=query))
-            stack.enter_context(patch("files.tasks._retire_superseded_encodings"))
-            stack.enter_context(patch("files.tasks.create_temp_file", side_effect=temporary_files))
+            stack.enter_context(patch("files.tasks.encoding.Media.objects.get", return_value=media))
+            stack.enter_context(patch("files.tasks.encoding.EncodeProfile.objects.get", return_value=profile))
+            stack.enter_context(patch("files.tasks.encoding.Encoding.objects.get", return_value=encoding))
+            stack.enter_context(patch("files.tasks.encoding.Encoding.objects.filter", return_value=query))
+            stack.enter_context(patch("files.tasks.encoding._retire_superseded_encodings"))
+            stack.enter_context(patch("files.tasks.encoding.create_temp_file", side_effect=temporary_files))
             stack.enter_context(
                 patch(
-                    "files.tasks.produce_ffmpeg_commands",
+                    "files.tasks.encoding.produce_ffmpeg_commands",
                     return_value=ffmpeg_commands if ffmpeg_commands is not None else [["ffmpeg", "-i", "source"]],
                 )
             )
-            stack.enter_context(patch("files.tasks.FFmpegBackend", return_value=backend))
-            stack.enter_context(patch("files.tasks._check_media_exists_or_cleanup", return_value=True))
-            stack.enter_context(patch("files.tasks.observe_media_pipeline", observer))
+            stack.enter_context(patch("files.tasks.encoding.FFmpegBackend", return_value=backend))
+            stack.enter_context(patch("files.tasks.encoding._check_media_exists_or_cleanup", return_value=True))
+            stack.enter_context(patch("files.tasks.encoding.observe_media_pipeline", observer))
             if task_retries is not None:
                 stack.enter_context(patch.object(encode_media.request, "retries", task_retries))
-            stack.enter_context(patch("files.tasks.os.path.exists", side_effect=path_exists))
+            stack.enter_context(patch("files.tasks.encoding.os.path.exists", side_effect=path_exists))
             if output_type is not None:
-                stack.enter_context(patch("files.tasks.get_file_type", return_value=output_type))
+                stack.enter_context(patch("files.tasks.encoding.get_file_type", return_value=output_type))
             if extension != "gif":
-                stack.enter_context(patch("files.tasks.media_file_info", return_value=media_info or {}))
+                stack.enter_context(patch("files.tasks.encoding.media_file_info", return_value=media_info or {}))
             if output_exists:
-                stack.enter_context(patch("files.tasks.os.path.getsize", return_value=1))
+                stack.enter_context(patch("files.tasks.encoding.os.path.getsize", return_value=1))
                 stack.enter_context(patch("builtins.open", mock_open(read_data=b"encoded")))
-                stack.enter_context(patch("files.tasks.File"))
+                stack.enter_context(patch("files.tasks.encoding.File"))
             if extension == "gif":
                 stack.enter_context(
                     patch(
-                        "files.tasks.run_command",
+                        "files.tasks.encoding.run_command",
                         run_command or Mock(return_value={"out": "", "error": "", "returncode": 0}),
                     )
                 )
-                stack.enter_context(patch("files.tasks.rm_file"))
+                stack.enter_context(patch("files.tasks.encoding.rm_file"))
 
             try:
                 result = encode_media.run("token", profile.id, encoding.id, "url")

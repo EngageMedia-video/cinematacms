@@ -85,14 +85,29 @@
       "B904": 1,
       "G004": 52
     },
-    "files/tasks.py": {
+    "files/tasks/encoding.py": {
       "B904": 2,
-      "DTZ005": 2,
-      "E722": 5,
+      "E722": 1,
       "G001": 1,
-      "G002": 3,
-      "G004": 65,
+      "G002": 2,
+      "G004": 22
+    },
+    "files/tasks/hls.py": {
+      "E722": 1,
+      "G002": 1,
+      "G004": 1
+    },
+    "files/tasks/maintenance.py": {
+      "DTZ005": 2,
+      "E722": 3,
+      "G004": 9
+    },
+    "files/tasks/media_cleanup.py": {
+      "G004": 3,
       "G201": 1
+    },
+    "files/tasks/transcription.py": {
+      "G004": 30
     },
     "files/tests/test_race_conditions.py": {
       "T201": 32
@@ -103,14 +118,30 @@
     "files/tests/test_visibility_schedule_task.py": {
       "DTZ001": 2
     },
-    "files/views.py": {
-      "B904": 3,
+    "files/views/comments.py": {
+      "B904": 1,
+      "E722": 1,
+      "G004": 1,
+      "G201": 1
+    },
+    "files/views/management.py": {
+      "E722": 3
+    },
+    "files/views/media.py": {
+      "E722": 1,
+      "G004": 14,
+      "G201": 6,
+      "T201": 1
+    },
+    "files/views/media_api.py": {
+      "B904": 2,
       "DTZ001": 2,
       "DTZ005": 5,
-      "E722": 7,
-      "G004": 17,
-      "G201": 9,
-      "T201": 1
+      "G004": 2,
+      "G201": 2
+    },
+    "files/views/playlists.py": {
+      "E722": 2
     },
     "notifications/models.py": {
       "DJ001": 1

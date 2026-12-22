@@ -392,7 +392,7 @@
       "privacy": "Fixed event names and sanitized context only; no form contents, identities or access tokens. An event of a public film carries its title as media_title, with the workflow: tag and the generic /media/workflow path, no audience group and no referrer; a private, unlisted or restricted film's title stays out of the response, the session queue and Umami.",
       "sources": [
         {
-          "path": "files/views.py",
+          "path": "files/views/media.py",
           "contains": "\"media_draft_save\""
         },
         {
@@ -488,7 +488,7 @@
       "privacy": "Fixed event names and sanitized context only; no form contents, titles, identities or access tokens.",
       "sources": [
         {
-          "path": "files/views.py",
+          "path": "files/views/pages.py",
           "contains": "\"contact_form_accepted\""
         },
         {
@@ -628,7 +628,7 @@
           "contains": "allow_profile_analytics(request, user)"
         },
         {
-          "path": "files/views.py",
+          "path": "files/views/playlists.py",
           "contains": "allow_playlist_analytics(request, playlist)"
         }
       ],
@@ -677,7 +677,7 @@
           "contains": "\"creator_analytics\""
         },
         {
-          "path": "files/views.py",
+          "path": "files/views/management.py",
           "contains": "\"film_impact\""
         }
       ],

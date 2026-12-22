@@ -1,9 +1,10 @@
 --------------------------- MODULE ChunkedEncoding ---------------------------
 (***************************************************************************)
 (* Chunked encoding, its merge lock, worker deaths and HLS dispatch for    *)
-(* one media and one chunked profile, as files/tasks.py and files/models.py *)
-(* implement them. docs/technical/statecharts/chunked-encoding.md explains *)
-(* the protocol, the abstractions and how to run TLC.                      *)
+(* one media and one chunked profile, as files/tasks/encoding.py and       *)
+(* files/models.py implement them.                                         *)
+(* docs/technical/statecharts/chunked-encoding.md explains the protocol,   *)
+(* the abstractions and how to run TLC.                                    *)
 (*                                                                         *)
 (* Actors are tuples <<kind, group, chunk>> so TLC compares like with like: *)
 (*   <<"task", g, i>>  the encode_media task of chunk i of group g, which   *)

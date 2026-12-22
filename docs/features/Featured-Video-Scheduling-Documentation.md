@@ -159,7 +159,7 @@ A schedule row is valid only when its film is featured, public, reviewed and enc
 
 ### Scheduling Filter
 
-**Location:** `files/views.py` (lines 1001-1005)
+**Location:** `files/views/pages.py` (`_build_featured_queryset`)
 
 Featured listings query includes a filter to respect scheduling:
 

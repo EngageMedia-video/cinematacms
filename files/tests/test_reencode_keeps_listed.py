@@ -60,9 +60,9 @@ class ReencodeKeepsListedTests(TestCase):
 
         backend = SimpleNamespace(encode=encode, terminate_process=lambda: None)
         with (
-            patch("files.tasks.produce_ffmpeg_commands", side_effect=ffmpeg_commands),
-            patch("files.tasks.FFmpegBackend", return_value=backend),
-            patch("files.tasks.media_file_info", return_value=media_info),
+            patch("files.tasks.encoding.produce_ffmpeg_commands", side_effect=ffmpeg_commands),
+            patch("files.tasks.encoding.FFmpegBackend", return_value=backend),
+            patch("files.tasks.encoding.media_file_info", return_value=media_info),
             patch("files.tasks.create_hls"),
             patch("files.models._schedule_storage_usage_refresh_for_media"),
         ):

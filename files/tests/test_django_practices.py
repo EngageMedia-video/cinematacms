@@ -24,7 +24,7 @@ CSRF_EXEMPT_VIEWS = {
 }
 
 # Task calls inside transaction.atomic() that predate this check.
-TASKS_INSIDE_ATOMIC = {("files/views.py", "media_init.apply_async")}
+TASKS_INSIDE_ATOMIC = {("files/views/media.py", "media_init.apply_async")}
 
 NETWORK_CALL = re.compile(r"^(requests|httpx|smtplib|urllib\.request)\.|(^|\.)(urlopen|send_mail|send_mass_mail)$")
 DATABASE_ERROR = re.compile(r"\b(IntegrityError|DatabaseError)\b")

@@ -1207,9 +1207,9 @@ class FullStackContractTests(unittest.TestCase):
         self.assertTrue(
             expression.startswith('(logger.name:"celery.worker.request" AND _msg:"Task handler raised error") OR (')
         )
-        # The worker units log plain text, so the failures are told apart by the messages files/tasks.py writes.
+        # The worker units log plain text, so the failures are told apart by the messages the files/tasks/ modules write.
         message_pattern = re.search(r'_msg:~"(.*)"$', expression).group(1)
-        tasks_source = (ROOT / "files/tasks.py").read_text()
+        tasks_source = "\n".join(path.read_text() for path in sorted((ROOT / "files/tasks").glob("*.py")))
         # whisper.cpp writes its progress to stderr on every run, and the subtitle cleanup error only
         # follows "Exception saving subtitle", which already lists the run.
         routine_error_prefixes = ("Whisper stderr:", "Error cleaning up subtitle")

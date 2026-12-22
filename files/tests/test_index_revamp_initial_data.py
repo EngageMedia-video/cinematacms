@@ -117,7 +117,7 @@ class IndexRevampInitialDataTest(TestCase):
 
     def test_index_featured_failure_keeps_media_payloads_and_leaves_playlists_unseeded(self):
         with (
-            patch("files.views._get_index_featured_payload", side_effect=RuntimeError("playlist query failed")),
+            patch("files.views.pages._get_index_featured_payload", side_effect=RuntimeError("playlist query failed")),
             self.assertLogs("files.views", level="ERROR") as logs,
         ):
             response = self._get_revamp_response()
@@ -261,7 +261,7 @@ class IndexRevampInitialDataTest(TestCase):
         first_payload = self._featured_payload()
         self.assertIn("hero_playback", first_payload["results"][0])
 
-        with patch("files.views.HeroPlaybackSerializer", side_effect=AssertionError("should use home cache")):
+        with patch("files.views.pages.HeroPlaybackSerializer", side_effect=AssertionError("should use home cache")):
             second_payload = self._featured_payload()
 
         self.assertEqual(second_payload["results"][0]["friendly_token"], hero.friendly_token)

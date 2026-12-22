@@ -223,7 +223,7 @@ class ChunkCleanupTests(TestCase):
                 }
             )
         )
-        with patch("files.tasks.run_command", return_value={"out": "", "error": ""}) as subprocess:
+        with patch("files.tasks.encoding.run_command", return_value={"out": "", "error": ""}) as subprocess:
             self.assertFalse(chunkize_media.run(self.media.friendly_token, []))
         command = subprocess.call_args.args[0]
         maps = [command[i + 1] for i, arg in enumerate(command) if arg == "-map"]
@@ -253,8 +253,8 @@ class ChunkCleanupTests(TestCase):
             return True
 
         with (
-            patch("files.tasks.produce_friendly_token", return_value="token"),
-            patch("files.tasks.run_command", side_effect=run_command),
+            patch("files.tasks.encoding.produce_friendly_token", return_value="token"),
+            patch("files.tasks.encoding.run_command", side_effect=run_command),
             patch.object(Media, "_dispatch_encoding", side_effect=observe_dispatch),
             patch("files.models._schedule_storage_usage_refresh_for_media"),
         ):
@@ -277,8 +277,8 @@ class ChunkCleanupTests(TestCase):
             return {"out": f"checksum {command[1]}"}
 
         with (
-            patch("files.tasks.produce_friendly_token", return_value="token"),
-            patch("files.tasks.run_command", side_effect=run_command),
+            patch("files.tasks.encoding.produce_friendly_token", return_value="token"),
+            patch("files.tasks.encoding.run_command", side_effect=run_command),
             patch("files.models._schedule_storage_usage_refresh_for_media"),
         ):
             from files.tasks import chunkize_media
@@ -300,8 +300,8 @@ class ChunkCleanupTests(TestCase):
             return {"out": ""}
 
         with (
-            patch("files.tasks.produce_friendly_token", return_value="token"),
-            patch("files.tasks.run_command", side_effect=run_command),
+            patch("files.tasks.encoding.produce_friendly_token", return_value="token"),
+            patch("files.tasks.encoding.run_command", side_effect=run_command),
         ):
             from files.tasks import chunkize_media
 
@@ -339,8 +339,8 @@ class ChunkCleanupTests(TestCase):
             return original_save(instance, *args, **kwargs)
 
         with (
-            patch("files.tasks.produce_friendly_token", return_value="token"),
-            patch("files.tasks.run_command", side_effect=run_command),
+            patch("files.tasks.encoding.produce_friendly_token", return_value="token"),
+            patch("files.tasks.encoding.run_command", side_effect=run_command),
             patch.object(Encoding, "save", new=fail_chunk_insert),
             patch.object(Media, "_dispatch_encoding") as dispatch,
         ):

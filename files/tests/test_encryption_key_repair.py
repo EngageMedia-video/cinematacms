@@ -191,7 +191,7 @@ class RepairEncryptionKeyTaskSafetyTests(TestCase):
         return MagicMock(returncode=0)
 
     def test_interrupted_regeneration_does_not_persist_a_new_key(self):
-        with patch("files.tasks.subprocess.run", side_effect=KeyboardInterrupt):
+        with patch("files.tasks.hls.subprocess.run", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 tasks.create_hls(self.media.friendly_token)
 
@@ -202,7 +202,7 @@ class RepairEncryptionKeyTaskSafetyTests(TestCase):
     def test_command_persists_new_key_only_after_encrypted_hls_succeeds(self):
         out = StringIO()
 
-        with patch("files.tasks.subprocess.run", side_effect=self._write_encrypted_playlist):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._write_encrypted_playlist):
             call_command("repair_encryption_keys", "--repair", stdout=out)
 
         self.media.refresh_from_db()

@@ -4,7 +4,7 @@ This guide explains how Cinemata, built on MediaCMS, handles video recommendatio
 
 ## Popular Videos Algorithm
 
-Cinemata calculates popular videos through the `get_list_of_popular_media` task in `files/tasks.py`. Celery beat runs this task at minute 0 of hours 0, 10 and 20 (`CELERY_BEAT_SCHEDULE` in `cms/settings.py`). It determines popular content based on two key metrics:
+Cinemata calculates popular videos through the `get_list_of_popular_media` task in `files/tasks/maintenance.py`. Celery beat runs this task at minute 0 of hours 0, 10 and 20 (`CELERY_BEAT_SCHEDULE` in `cms/settings.py`). It determines popular content based on two key metrics:
 
 1. **Recent Views**: The top 25 videos with the most views during the past week
 2. **Liked Content**: The top 25 videos that received the most likes over the past six months
