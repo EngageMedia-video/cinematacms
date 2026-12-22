@@ -212,6 +212,16 @@ class ResetTests(SandboxTestCase):
         self.assertTrue(self.client.login(username="sandbox_viewer", password="sandbox-viewer-pass"))
         self.assertTrue(Media.objects.filter(pk=bystander.pk).exists())
 
+    def test_reset_keeps_another_accounts_media_that_carries_a_sandbox_token(self):
+        self.seed("--skip-fixture")
+        bystander = create_test_media(create_test_user(username="bystander"))
+        Media.objects.filter(friendly_token="sbxPublic").delete()
+        Media.objects.filter(pk=bystander.pk).update(friendly_token="sbxPublic")
+
+        load_command_class("files", "seed_dev_sandbox").reset()
+
+        self.assertTrue(Media.objects.filter(pk=bystander.pk).exists())
+
 
 @override_settings(DEBUG=True)
 class SyntheticVideoTests(SandboxTestCase):

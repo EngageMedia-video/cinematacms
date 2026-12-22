@@ -374,7 +374,52 @@ class VerifyFlowSettingsTests(unittest.TestCase):
         self.assertEqual(payload, {"debug_toolbar_count": 1, "has_debug_toolbar_middleware": False})
 
 
+class BaseEnvTests(unittest.TestCase):
+    def test_database_connection_comes_from_dotenv_unless_the_shell_sets_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, ".env").write_text(
+                "DATABASE_PORT=5433\nDATABASE_USER=from-dotenv\nDATABASE_NAME=mediacms\nREDIS_LOCATION=redis://dev/1\n"
+            )
+            with (
+                mock.patch.object(verify_flow, "REPO", Path(tmp)),
+                mock.patch.dict(os.environ, {"DATABASE_USER": "from-shell"}, clear=True),
+            ):
+                env = verify_flow.base_env()
+        self.assertEqual(env["DATABASE_PORT"], "5433")
+        self.assertEqual(env["DATABASE_USER"], "from-shell")
+        # The verifier keeps its own database and Redis, away from the developer's data.
+        self.assertEqual(env["DATABASE_NAME"], verify_flow.DEFAULT_DATABASE)
+        self.assertEqual(env["REDIS_LOCATION"], verify_flow.DEFAULT_REDIS)
+
+
 class TeardownTests(unittest.TestCase):
+    def test_a_process_that_ignores_sigterm_does_not_outlive_its_leader(self):
+        for leader_ends in ("time.sleep(60)", "pass"):
+            with self.subTest(leader_ends=leader_ends), tempfile.TemporaryDirectory() as tmp:
+                pid_file = Path(tmp) / "grandchild.pid"
+                stubborn = (
+                    "import os, signal, time;"
+                    "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+                    f"open({str(pid_file)!r}, 'w').write(str(os.getpid()));"
+                    "time.sleep(60)"
+                )
+                spawner = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {stubborn!r}]); {leader_ends}"
+                with (
+                    mock.patch.object(verify_flow, "STOP_SECONDS", 1),
+                    verify_flow.child([sys.executable, "-c", spawner], dict(os.environ), Path(tmp) / "log") as proc,
+                ):
+                    deadline = time.monotonic() + 10
+                    while not pid_file.exists() or not pid_file.read_text():
+                        self.assertLess(time.monotonic(), deadline, "the grandchild never started")
+                        time.sleep(0.05)
+                    grandchild = int(pid_file.read_text())
+                    if leader_ends == "pass":
+                        proc.wait(timeout=10)
+                deadline = time.monotonic() + 5
+                while alive(grandchild):
+                    self.assertLess(time.monotonic(), deadline, "the grandchild outlived its process group")
+                    time.sleep(0.05)
+
     def test_stopping_a_child_stops_the_processes_it_started(self):
         with tempfile.TemporaryDirectory() as tmp:
             pid_file = Path(tmp) / "grandchild.pid"
