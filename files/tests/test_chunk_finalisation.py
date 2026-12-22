@@ -79,11 +79,13 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         """Patch the concat, its ffprobe check and the post-encode side effects, and return the run_command mock."""
         stack = ExitStack()
         self.addCleanup(stack.close)
-        mock = stack.enter_context(patch("files.models.helpers.run_command", side_effect=run_command))
+        mock = stack.enter_context(patch("files.models.encoding.helpers.run_command", side_effect=run_command))
         full_length = {"is_video": True, "video_duration": float(self.media.duration)}
-        stack.enter_context(patch("files.models.helpers.media_file_info", return_value=media_info or full_length))
+        stack.enter_context(
+            patch("files.models.encoding.helpers.media_file_info", return_value=media_info or full_length)
+        )
         stack.enter_context(patch.object(Media, "post_encode_actions"))
-        stack.enter_context(patch("files.models._schedule_storage_usage_refresh_for_media"))
+        stack.enter_context(patch("files.models.encoding._schedule_storage_usage_refresh_for_media"))
         return stack, mock
 
     def _recover_stalled_groups(self):
@@ -157,7 +159,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
                 raise OSError("concat failed")
             merge(instance, chunks)
 
-        with patch("files.models._merge_chunks", side_effect=fail_for_other_media):
+        with patch("files.models.encoding._merge_chunks", side_effect=fail_for_other_media):
             result = self._recover_stalled_groups()
 
         self.assertEqual(
@@ -183,8 +185,8 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
 
         chunk = Encoding.objects.filter(chunk=True).first()
         with (
-            patch("files.models.tempfile.TemporaryDirectory", AbandonedDirectory),
-            patch("files.models.helpers.run_command", side_effect=OSError("killed")),
+            patch("files.models.encoding.tempfile.TemporaryDirectory", AbandonedDirectory),
+            patch("files.models.encoding.helpers.run_command", side_effect=OSError("killed")),
             self.assertRaises(OSError),
         ):
             models.finalize_chunk_group(chunk, self.chunk_paths)
@@ -239,7 +241,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
                 raise PermissionError(path)
             return list_directory(path)
 
-        with patch("files.models.os.scandir", side_effect=refuse_temp_directory):
+        with patch("files.models.encoding.os.scandir", side_effect=refuse_temp_directory):
             result = self._recover_stalled_groups()
 
         self.assertEqual(result["changed"], 1)
@@ -250,7 +252,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
             self._age(path, timedelta(seconds=settings.CELERY_SOFT_TIME_LIMIT + 60))
         self._recover_stalled_groups()
 
-        with patch("files.models.shutil.rmtree") as rmtree:
+        with patch("files.models.encoding.shutil.rmtree") as rmtree:
             result = self._recover_stalled_groups()
 
         rmtree.assert_not_called()
@@ -356,7 +358,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         previous.media_file.save("previous.mp4", ContentFile(b"previous rendition"), save=False)
         with (
             patch.object(Media, "post_encode_actions"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             previous.save()
         return previous
@@ -524,7 +526,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
             ("audio only, with the duration in its stream", {"is_audio": True, "audio_info": {"duration": "120.0"}}),
         ]
         for name, media_info in cases:
-            with self.subTest(name), patch("files.models.helpers.media_file_info", return_value=media_info):
+            with self.subTest(name), patch("files.models.encoding.helpers.media_file_info", return_value=media_info):
                 self.assertIsNone(models._merge_rejection_reason(merged_path, {"out": ""}, self.media.duration))
 
     def test_publication_replaces_the_previous_rendition_and_keeps_other_profiles(self):
@@ -580,7 +582,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         stack, _ = self._merging()
         with (
             stack,
-            patch("files.models._retire_superseded_encodings", side_effect=OSError("worker lost")),
+            patch("files.models.encoding._retire_superseded_encodings", side_effect=OSError("worker lost")),
             self.assertRaises(OSError),
         ):
             models.finalize_chunk_group(Encoding.objects.filter(chunk=True).first(), self.chunk_paths)
@@ -619,7 +621,7 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
 
         with (
             patch.object(models.chunk_finalisation_cache, "add", side_effect=ConnectionError("cache down")),
-            patch("files.models._merge_chunks") as merge_chunks,
+            patch("files.models.encoding._merge_chunks") as merge_chunks,
             patch("files.metrics.record_domain_outcome") as record_domain_outcome,
             self.assertLogs("files.models", level="ERROR") as logs,
             self.assertRaises(ConnectionError),
@@ -706,7 +708,7 @@ class ChunkMergeWithFFmpegTests(TransactionTestCase):
         previous.media_file.save("previous.mp4", ContentFile(b"previous rendition"), save=False)
         with (
             patch.object(Media, "post_encode_actions"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             previous.save()
         return previous
@@ -714,7 +716,7 @@ class ChunkMergeWithFFmpegTests(TransactionTestCase):
     def _finalize(self, media, chunk_paths):
         with (
             patch.object(Media, "post_encode_actions"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             return models.finalize_chunk_group(Encoding.objects.filter(media=media, chunk=True).first(), chunk_paths)
 

@@ -1,4 +1,4 @@
-// Matches Playlist.title max_length in files/models.py.
+// Matches Playlist.title max_length in files/models/playlist.py.
 export const PLAYLIST_TITLE_MAX_LENGTH = 90;
 
 export function getPlaylistTokenFromLocation(locationObject = window.location) {

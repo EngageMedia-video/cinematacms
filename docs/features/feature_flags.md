@@ -30,7 +30,7 @@ CinemataCMS uses [django-waffle](https://waffle.readthedocs.io/) to manage featu
 
 Switches are checked at runtime via `waffle.switch_is_active("switch_name")`. The result is a boolean (`True`/`False`).
 
-Most switches are read in `files/context_processors.py` and exposed to templates as context variables (e.g., `CAN_LIKE_MEDIA`, `CAN_LOGIN`). The `allow_ratings` switch is also checked directly in `files/models.py` (the `Media.ratings_info` property).
+Most switches are read in `files/context_processors.py` and exposed to templates as context variables (e.g., `CAN_LIKE_MEDIA`, `CAN_LOGIN`). The `allow_ratings` switch is also checked directly in `files/models/media.py` (the `Media.ratings_info` property).
 
 ### Fallback Behavior
 

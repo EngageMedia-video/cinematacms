@@ -56,8 +56,8 @@ class StoredFilesTestCase(StoredFilesMixin, TestCase):
 class MediaDeleteCleanupTests(StoredFilesTestCase):
     def _delete(self, media):
         with (
-            patch("files.models._revoke_encoding_tasks"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.media._revoke_encoding_tasks"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
             patch.object(type(self.user), "update_user_media"),
         ):
             media.delete()
@@ -143,7 +143,7 @@ class MediaDeleteCleanupTests(StoredFilesTestCase):
         )
         self.assertEqual(len(self._files_on_disk()), 1)
 
-        with patch("files.models._schedule_storage_usage_refresh_for_media"):
+        with patch("files.models.encoding._schedule_storage_usage_refresh_for_media"):
             subtitle.delete()
 
         self.assertEqual(self._files_on_disk(), [])

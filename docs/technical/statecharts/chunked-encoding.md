@@ -1,6 +1,6 @@
 # Chunked encoding, the merge lock, worker recovery and HLS dispatch
 
-This page describes the protocol that `files/tasks/encoding.py` and `files/models.py` run for a long
+This page describes the protocol that `files/tasks/encoding.py` and `files/models/encoding.py` run for a long
 video: it is split into chunks, each chunk is encoded, the chunks are merged into one
 rendition, and the HLS package is rebuilt. Two checks verify it:
 

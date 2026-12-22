@@ -903,7 +903,7 @@ cinematacms/
 │   ├── env_schema.py       # Every environment variable, typed and validated
 │   └── celery.py          # Celery config
 ├── files/                  # Media management (9,585 LOC)
-│   ├── models.py          # Media, Encoding, Category
+│   ├── models/            # Media, Encoding, Category
 │   ├── views.py           # Upload/edit workflows
 │   ├── tasks.py           # Async processing
 │   └── helpers.py         # Utilities
@@ -957,7 +957,7 @@ frontend/
 | **Change upload behavior** | `uploader/tus_views.py`, `uploader/tus.py` | tus upload endpoints and rules |
 | **Modify media encoding** | `files/tasks/encoding.py` | Encoding task: `encode_media()` |
 | **Add new API endpoint** | `files/views/` | REST API views, one module per area |
-| **Change media models** | `files/models.py` | Media, Encoding, Subtitle models |
+| **Change media models** | `files/models/` | Media, Encoding, Subtitle models, one module per area |
 | **Modify user authentication** | `users/models.py` | Custom User model |
 | **Add frontend page** | `frontend/src/static/js/pages/` | React pages |
 | **Create UI component** | `frontend/src/static/js/components/-NEW-/` | Modern component patterns |
@@ -975,7 +975,7 @@ frontend/
 2. Backend: uploader/tus_views.py → TusCollectionView, TusUploadView
 3. Processing: files/tasks/encoding.py → encode_media()
 4. Storage: media_files/ directory
-5. Database: files/models.py → Media object created
+5. Database: files/models/media.py → Media object created
 ```
 
 **Key files:**
@@ -997,7 +997,7 @@ frontend/
 
 **Key files:**
 - `files/tasks/encoding.py:encode_media()` - Main encoding logic
-- `files/models.py:Encoding` - Encoding profile model
+- `files/models/encoding.py:Encoding` - Encoding profile model
 - `fixtures/encoding_profiles.json` - Available profiles
 
 #### User Authentication & MFA

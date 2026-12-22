@@ -172,7 +172,7 @@ when serving secure media files. The caching strategy includes:
 4. Cache invalidation:
    - Specific user/media combinations can be cleared
    - Pattern-based clearing for all users (if django-redis is available)
-   - Automatic invalidation when media permissions change (via models.py)
+   - Automatic invalidation when media permissions change (via files/models/media.py)
 
 5. Graceful degradation:
    - If cache fails, permission checks continue without caching

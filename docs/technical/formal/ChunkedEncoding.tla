@@ -2,7 +2,7 @@
 (***************************************************************************)
 (* Chunked encoding, its merge lock, worker deaths and HLS dispatch for    *)
 (* one media and one chunked profile, as files/tasks/encoding.py and       *)
-(* files/models.py implement them.                                         *)
+(* files/models/encoding.py implement them.                                *)
 (* docs/technical/statecharts/chunked-encoding.md explains the protocol,   *)
 (* the abstractions and how to run TLC.                                    *)
 (*                                                                         *)

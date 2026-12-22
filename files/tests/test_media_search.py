@@ -715,7 +715,7 @@ class ReindexMediaSearchCommandTests(TestCase):
         create_test_media(self.user)
 
         # Simulate the database rejecting the UPDATE, e.g. a dropped connection.
-        with patch("files.models.connection") as broken_connection:
+        with patch("files.models.media.connection") as broken_connection:
             broken_connection.cursor.return_value.__enter__.return_value.execute.side_effect = DatabaseError(
                 "simulated outage"
             )

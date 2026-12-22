@@ -43,7 +43,7 @@ class ReencodeKeepsListedTests(TestCase):
         self.previous.media_file.save("previous.mp4", ContentFile(b"previous rendition"), save=False)
         with (
             patch.object(Media, "post_encode_actions"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             self.previous.save()
             self.new = Encoding.objects.create(media=self.media, profile=self.profile, status="pending")
@@ -64,7 +64,7 @@ class ReencodeKeepsListedTests(TestCase):
             patch("files.tasks.encoding.FFmpegBackend", return_value=backend),
             patch("files.tasks.encoding.media_file_info", return_value=media_info),
             patch("files.tasks.create_hls"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             succeeded = encode_media.run(self.media.friendly_token, self.profile.id, self.new.id, "url")
         return succeeded, while_running

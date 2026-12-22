@@ -3,7 +3,7 @@
 
 A Media is Listed while it is public, reviewed and fully encoded. Queries that
 mean "what a visitor may see listed" go through `Media.objects.listed()` or
-`listed_q()` in files/models.py, so the three fields stay together. A query
+`listed_q()` in files/models/media.py, so the three fields stay together. A query
 that names `state="public"` or `encoding_status="success"` on its own drops the
 other two, as #1234 found in 17 places.
 
@@ -33,7 +33,9 @@ ROOT = Path(__file__).resolve().parent.parent
 LISTED_VALUES = {"state": "public", "encoding_status": "success"}
 QUERY_CALLS = frozenset({"filter", "exclude", "get", "Q", "When", "get_object_or_404", "get_list_or_404"})
 ANNOTATION = re.compile(r"#\s*listed-predicate-ok:(?P<reason>.*)")
-FIX = "use Media.objects.listed() or listed_q() from files/models.py, or mark it `# listed-predicate-ok: <reason>`"
+FIX = (
+    "use Media.objects.listed() or listed_q() from files/models/media.py, or mark it `# listed-predicate-ok: <reason>`"
+)
 
 
 def is_checked(path):

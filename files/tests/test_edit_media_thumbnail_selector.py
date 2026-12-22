@@ -40,11 +40,11 @@ class EditMediaThumbnailSelectorTests(TestCase):
         )
 
         with (
-            patch("files.models.helpers.create_temp_file", return_value="/tmp/test-thumb.jpg"),
-            patch("files.models.helpers.run_command") as run_command,
-            patch("files.models.helpers.rm_file"),
-            patch("files.models.os.path.exists", return_value=False),
-            patch("files.models.random.uniform", return_value=55) as random_time,
+            patch("files.models.media.helpers.create_temp_file", return_value="/tmp/test-thumb.jpg"),
+            patch("files.models.media.helpers.run_command") as run_command,
+            patch("files.models.media.helpers.rm_file"),
+            patch("files.models.media.os.path.exists", return_value=False),
+            patch("files.models.media.random.uniform", return_value=55) as random_time,
         ):
             media.produce_thumbnails_from_video()
 

@@ -102,7 +102,7 @@ featured_date = models.DateTimeField(
 
 #### 1. `Media.save()` turns featured on
 
-**Location:** `Media._featured_turns_on()` and `_record_featured_from_frontend()` in `files/models.py`
+**Location:** `Media._featured_turns_on()` and `_record_featured_from_frontend()` in `files/models/media.py`
 
 When a save writes `featured = True` over a stored `False` (frontend or admin):
 
@@ -114,7 +114,7 @@ A save that leaves `featured` out of `update_fields` never changes it.
 
 #### 2. `FeaturedVideo.save()`
 
-**Location:** `files/models.py`
+**Location:** `files/models/media.py`
 
 When an active FeaturedVideo is saved:
 

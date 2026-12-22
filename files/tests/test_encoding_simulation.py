@@ -463,7 +463,7 @@ class EncodingSimulationTests(TransactionTestCase):
         for media_receiver in (models.media_save, models.media_storage_usage_save):
             post_save.disconnect(media_receiver, sender=Media)
             self.addCleanup(post_save.connect, media_receiver, sender=Media)
-        self.enterContext(patch("files.models._schedule_storage_usage_refresh_for_media"))
+        self.enterContext(patch("files.models.encoding._schedule_storage_usage_refresh_for_media"))
         # Every write commits on its own, as in a worker. A test database needs no durable commits,
         # and waiting for each WAL flush would cost more than the rest of the run.
         with connection.cursor() as cursor:
@@ -497,7 +497,7 @@ class EncodingSimulationTests(TransactionTestCase):
         merge_chunks = models._merge_chunks
         for family, targets in {
             "chunk_finalisation": (
-                "files.models.chunk_finalisation_cache",
+                "files.models.encoding.chunk_finalisation_cache",
                 "files.tasks.encoding.chunk_finalisation_cache",
             ),
             "hls_coordination": ("files.tasks.hls.hls_coordination_cache",),
@@ -513,13 +513,16 @@ class EncodingSimulationTests(TransactionTestCase):
             "django.utils.timezone.now": sim.clock.now,
             "files.tasks.encoding.time": fake_time,
             "files.tasks.media_cleanup.time": fake_time,
-            "files.models.time": fake_time,
+            "files.models.media.time": fake_time,
+            "files.models.encoding.time": fake_time,
             "files.tasks.encoding.subprocess": SimpleNamespace(run=sim.mp4hls, TimeoutExpired=TimeoutError),
             "files.tasks.hls.subprocess": SimpleNamespace(run=sim.mp4hls, TimeoutExpired=TimeoutError),
             "files.tasks.transcription.subprocess": SimpleNamespace(run=sim.mp4hls, TimeoutExpired=TimeoutError),
             "files.tasks.encoding.run_command": sim.chunkize_command,
             "files.helpers.run_command": sim.concat,
-            "files.models._merge_chunks": lambda instance, chunks: sim.merge_chunks(merge_chunks, instance, chunks),
+            "files.models.encoding._merge_chunks": lambda instance, chunks: sim.merge_chunks(
+                merge_chunks, instance, chunks
+            ),
             "files.tasks.encoding.produce_ffmpeg_commands": one_pass,
             "files.tasks.encoding.FFmpegBackend": sim.encoder,
             "files.tasks.encoding.media_file_info": lambda _path: {"is_video": True},

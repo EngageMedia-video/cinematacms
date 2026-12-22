@@ -576,7 +576,7 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertEqual(stored.sprite_num_secs, result["sprite_num_secs"])
 
     def test_set_thumbnail_does_not_revert_unrelated_column(self):
-        """files/models.py set_thumbnail() -- the image branch, thumbnail + poster."""
+        """files/models/media.py set_thumbnail() -- the image branch, thumbnail + poster."""
         stale = self._stale_instance_with_concurrent_update(media_type="image")
 
         stale.set_thumbnail(force=True)
@@ -589,7 +589,7 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertTrue(stored.poster.storage.exists(stored.poster.name))
 
     def test_produce_thumbnails_from_video_does_not_revert_unrelated_column(self):
-        """files/models.py produce_thumbnails_from_video() -- thumbnail + poster."""
+        """files/models/media.py produce_thumbnails_from_video() -- thumbnail + poster."""
         stale = self._stale_instance_with_concurrent_update()
 
         # ffmpeg is not installed in CI, so stand in for it by writing the frame
@@ -610,7 +610,7 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertTrue(stored.poster.storage.exists(stored.poster.name))
 
     def test_uploaded_thumbnail_save_does_not_revert_unrelated_column(self):
-        """files/models.py Media.save() -- the uploaded_poster -> uploaded_thumbnail write."""
+        """files/models/media.py Media.save() -- the uploaded_poster -> uploaded_thumbnail write."""
         from django.core.files.uploadedfile import SimpleUploadedFile
 
         media = create_test_media(self.user, title="original")
@@ -953,8 +953,8 @@ class StaleInstanceFileFieldSaveTest(TestCase):
                 fresh.state = "public"
 
                 with (
-                    patch("files.models.delete_composite_thumbnail") as delete_composite,
-                    patch("files.models.invalidate_playlist_cache") as invalidate_playlist,
+                    patch("files.models.playlist.delete_composite_thumbnail") as delete_composite,
+                    patch("files.models.playlist.invalidate_playlist_cache") as invalidate_playlist,
                     self.captureOnCommitCallbacks(execute=True),
                 ):
                     write(fresh)

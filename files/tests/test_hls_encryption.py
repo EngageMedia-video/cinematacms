@@ -776,7 +776,7 @@ class EncryptionKeyLostUpdateTests(TestCase):
             stale.sprites.save(content=ContentFile(b"sprite-bytes"), name="sprites.jpg")
 
         def thumbnail_and_poster_save(stale):
-            # files/models.py:745-746, the set_thumbnail / produce_thumbnails pair.
+            # files/models/media.py, the set_thumbnail / produce_thumbnails pair.
             # These are ProcessedImageFields, so the bytes must decode as an image.
             stale.thumbnail.save(content=ContentFile(_jpeg_bytes()), name="thumb.jpg")
             stale.poster.save(content=ContentFile(_jpeg_bytes()), name="poster.jpg")

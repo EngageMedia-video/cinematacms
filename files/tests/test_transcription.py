@@ -97,8 +97,8 @@ class WhisperDispatchTests(TransactionTestCase):
             self.apply_async.reset_mock()
 
             with (
-                patch("files.models._revoke_encoding_tasks"),
-                patch("files.models._schedule_storage_usage_refresh_for_media"),
+                patch("files.models.media._revoke_encoding_tasks"),
+                patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
                 patch.object(type(self.user), "update_user_media"),
             ):
                 media.delete()

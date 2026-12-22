@@ -76,7 +76,7 @@ class ListedPlaylistTests(TestCase):
                 )
 
                 with (
-                    patch("files.models.delete_composite_thumbnail") as delete_composite,
+                    patch("files.models.playlist.delete_composite_thumbnail") as delete_composite,
                     self.captureOnCommitCallbacks(execute=True),
                 ):
                     leave(Media.objects.get(pk=media.pk))
@@ -101,7 +101,7 @@ class ListedPlaylistTests(TestCase):
         failed = Media.objects.get(pk=self.hidden["encoding failed"].pk)
 
         with (
-            patch("files.models.delete_composite_thumbnail") as delete_composite,
+            patch("files.models.playlist.delete_composite_thumbnail") as delete_composite,
             self.captureOnCommitCallbacks(execute=True),
         ):
             set_encoding_status(failed, "pending")

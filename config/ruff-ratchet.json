@@ -68,15 +68,38 @@
     "files/migrations/0040_backfill_media_published.py": {
       "T201": 1
     },
-    "files/models.py": {
+    "files/models/analytics.py": {
+      "DJ008": 2
+    },
+    "files/models/encoding.py": {
       "B904": 1,
-      "DJ001": 20,
-      "DJ008": 4,
-      "DJ012": 21,
-      "E722": 3,
-      "G004": 13,
+      "DJ001": 2,
+      "DJ012": 4,
+      "E722": 1,
+      "G004": 6,
+      "T201": 1
+    },
+    "files/models/media.py": {
+      "DJ001": 8,
+      "DJ008": 1,
+      "DJ012": 3,
+      "E722": 2,
+      "G004": 5,
       "S608": 1,
-      "T201": 3
+      "T201": 2
+    },
+    "files/models/page.py": {
+      "DJ001": 1,
+      "DJ012": 2
+    },
+    "files/models/playlist.py": {
+      "DJ008": 1,
+      "DJ012": 3
+    },
+    "files/models/taxonomy.py": {
+      "DJ001": 9,
+      "DJ012": 9,
+      "G004": 2
     },
     "files/query_cache.py": {
       "G004": 16

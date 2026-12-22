@@ -2,7 +2,7 @@
 Cache utilities for media permission management.
 
 This module provides utilities for managing Redis cache related to media permissions.
-It's designed to be imported by both models.py and secure_media_views.py to avoid
+It's designed to be imported by both files/models/media.py and secure_media_views.py to avoid
 circular import issues.
 
 All cache access goes through the application-owned cache adapter, which records
@@ -149,7 +149,7 @@ def set_cached_permission(cache_key: str, permission_result: bool, timeout: int 
 def clear_media_permission_cache(media_uid: str | Any, user_id: int | None = None) -> bool:
     """
     Clear permission cache for a specific media.
-    This can be called from models.py or other modules when media permissions change.
+    This can be called from files/models/media.py or other modules when media permissions change.
 
     Args:
         media_uid: The UID of the media file (can be string or UUID object)

@@ -103,7 +103,7 @@
     const screenSize = /^\d{1,5}x\d{1,5}$/;
     const languageTag = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,2}$/;
     const webVitals = ['lcp', 'inp', 'cls', 'fcp', 'ttfb'];
-    // ENCODE_RESOLUTIONS and CODECS in files/models.py.
+    // ENCODE_RESOLUTIONS and CODECS in files/models/encoding.py.
     const downloadFile = /^(original|(2160|1440|1080|720|480|360|240)-(h264|h265|vp9))$/;
     const shareNetworks = ['email', 'fb', 'tw', 'reddit', 'tumblr', 'pinterest', 'vk', 'linkedin', 'mix', 'whatsapp', 'telegram'];
     function browserFields(payload) {

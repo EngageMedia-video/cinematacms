@@ -410,7 +410,7 @@ class PublishedThroughTheSitesTests(TestCase):
         )
         with (
             patch("files.tasks.create_hls.delay"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             Encoding.objects.create(media=media, profile=profile, status="success", chunk=False)
 
