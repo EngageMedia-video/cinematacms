@@ -603,12 +603,14 @@ class CreateHlsVersionedDirectoryTests(TestCase):
 
         with (
             patch.object(tasks.hls_coordination_cache, "add", side_effect=claim_after_a_newer_rendition_commits),
+            # Saving the rendition queues create_hls, which eager Celery would run inside this run.
+            patch("files.tasks.create_hls.delay"),
             patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master) as mock_run,
         ):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
 
         command = mock_run.call_args.args[0]
-        self.assertTrue(any(part.endswith("encoded/newer.mp4") for part in command))
+        self.assertEqual(sum(part.endswith("encoded/newer.mp4") for part in command), 1)
 
     def test_removal_stays_within_uid_directory(self):
         from files import tasks
