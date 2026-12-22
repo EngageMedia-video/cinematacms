@@ -574,14 +574,14 @@ reset_app_ownership
 
 # Reload systemd unit files in case service definitions changed
 echo "Reloading systemd daemon..."
-for unit in mediacms celery_long celery_short celery_whisper celery_email celery_beat; do
+for unit in mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat; do
   install -m 0644 "deploy/$unit.service" "/etc/systemd/system/$unit.service"
 done
 systemctl daemon-reload
 
 # Restart services
 echo "Restarting services..."
-systemctl enable mediacms celery_long celery_short celery_whisper celery_email celery_beat
+systemctl enable mediacms cinematacms-ws celery_long celery_short celery_whisper celery_email celery_beat
 restart_application_services
 verify_deployment_health
 trap - EXIT

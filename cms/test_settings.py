@@ -34,6 +34,9 @@ for database_key in ("HOST", "NAME", "PASSWORD", "PORT", "USER"):
 
 ACCOUNT_EMAIL_VERIFICATION = "none"
 
+# Consumers subscribe to the channel layer on connect; tests need no Redis for that.
+CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}
+
 DJANGO_VITE = {
     "default": {
         "dev_mode": True,
