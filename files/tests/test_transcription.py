@@ -213,7 +213,8 @@ class WhisperTaskTests(TestCase):
     def test_the_task_does_not_wait_before_running(self):
         with (
             override_settings(WHISPER_CPP_COMMAND="/nonexistent/whisper-cli"),
-            patch("files.tasks.encoding.time.sleep") as sleep,
+            # files.tasks.transcription does not import time, so this catches a sleep anywhere in the task.
+            patch("time.sleep") as sleep,
         ):
             tasks.whisper_transcribe.run(self.media.friendly_token)
 
