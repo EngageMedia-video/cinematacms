@@ -577,6 +577,19 @@ class CreateHlsVersionedDirectoryTests(TestCase):
         self.media.refresh_from_db()
         self.assertTrue(os.path.exists(self.media.hls_file_path))
 
+    def test_a_follow_up_that_waited_hours_in_the_queue_still_finds_the_request(self):
+        from files import tasks
+
+        cache.add(f"create_hls_lock_{self.media.uid.hex}", "holder", timeout=tasks.HLS_LOCK_TIMEOUT)
+        with (
+            patch("files.tasks.create_hls.apply_async") as mock_apply_async,
+            patch.object(tasks.hls_coordination_cache, "set", wraps=tasks.hls_coordination_cache.set) as mock_set,
+        ):
+            self.assertTrue(tasks.create_hls(self.media.friendly_token))
+
+        queue_wait = mock_set.call_args.kwargs["timeout"] - mock_apply_async.call_args.kwargs["countdown"]
+        self.assertGreater(queue_wait, 12 * 60 * 60)
+
     def test_follow_up_check_does_nothing_once_the_holder_ran_the_follow_up(self):
         from files import tasks
 

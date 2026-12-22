@@ -180,6 +180,52 @@ class IndexTests(LockSafetyTests):
             """
         )
 
+    def test_indexes_that_a_field_class_brings_by_itself_are_flagged(self):
+        self.assert_flags(
+            """
+            migrations.AddField(model_name="media", name="slug", field=models.SlugField(max_length=100, null=True)),
+            migrations.AddField(model_name="media", name="twin", field=models.OneToOneField(db_index=False, null=True, on_delete=models.CASCADE, to="files.media")),
+            migrations.AddField(model_name="media", name="label", field=models.SlugField(db_index=False, null=True)),
+            """,
+            "files.media.slug builds an index",
+            "files.media.twin builds an index",
+        )
+
+    def test_a_change_between_a_plain_and_a_unique_index_fails(self):
+        self.assert_flags(
+            """
+            migrations.AlterField(model_name="media", name="filename", field=models.CharField(max_length=200, db_index=True, unique=True)),
+            migrations.AlterField(model_name="media", name="filename", field=models.CharField(max_length=200, unique=True)),
+            migrations.AlterField(model_name="media", name="filename", field=models.CharField(max_length=200, db_index=True)),
+            """,
+            "files.media.filename builds an index",
+            "files.media.filename builds an index",
+        )
+
+    def test_an_index_on_a_renamed_table_is_flagged_only_when_the_table_existed(self):
+        index = 'migrations.AddIndex(model_name="collection", index=models.Index(fields=["id"], name="c_idx")),'
+        rename = 'migrations.RenameModel(old_name="{}", new_name="Collection"),\n'
+        self.assert_flags(rename.format("Playlist") + index, "AddIndex on files.collection")
+        self.assert_passes(
+            'migrations.CreateModel(name="Draft", fields=[("id", models.AutoField(primary_key=True))]),\n'
+            + rename.format("Draft")
+            + index
+        )
+
+    def test_database_operations_see_the_ones_before_them(self):
+        rename = 'migrations.RenameField(model_name="media", old_name="title", new_name="headline")'
+        shrink = 'migrations.AlterField(model_name="media", name="{}", field=models.CharField(max_length=50))'
+        self.assert_flags(
+            f"migrations.SeparateDatabaseAndState(database_operations=[{rename}, {shrink.format('headline')}], "
+            f"state_operations=[{rename}, {shrink.format('headline')}]),",
+            "files.media.headline shrinks max_length from 100 to 50",
+        )
+        self.assert_flags(
+            f"migrations.SeparateDatabaseAndState(database_operations=[{rename}], state_operations=[]),\n"
+            f"{shrink.format('title')},",
+            "files.media.title shrinks max_length from 100 to 50",
+        )
+
 
 class CutoffTests(LockSafetyTests):
     def test_migrations_up_to_the_cutoff_are_not_checked(self):
@@ -223,6 +269,26 @@ class ColumnRewriteTests(LockSafetyTests):
             """,
             "files.media.title shrinks max_length from 100 to 50",
         )
+
+    def test_a_limit_on_an_unlimited_char_field_fails_and_removing_a_limit_passes(self):
+        self.write(
+            "files",
+            "0002_note.py",
+            'migrations.AddField(model_name="media", name="note", field=models.CharField(max_length=None, null=True)),',
+        )
+        self.write(
+            "files",
+            "0003_limit.py",
+            """
+            migrations.AlterField(model_name="media", name="title", field=models.CharField(max_length=None)),
+            migrations.AlterField(model_name="media", name="note", field=models.CharField(max_length=50, null=True)),
+            """,
+        )
+
+        messages = self.messages()
+
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("files.media.note shrinks max_length from unlimited to 50", messages[0])
 
     def test_changing_the_column_type_fails(self):
         self.assert_flags(

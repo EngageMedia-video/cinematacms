@@ -18,6 +18,7 @@ Usage: check_migration_lock_safety.py
 
 import ast
 import io
+import math
 import re
 import sys
 import tokenize
@@ -92,7 +93,8 @@ DEFAULT_MAX_LENGTHS = {
     "ScopedFileField": 100,
     "ScopedProcessedImageField": 100,
 }
-RELATION_FIELDS = {"ForeignKey", "OneToOneField"}
+# Fields that Django indexes unless db_index=False.
+INDEXED_BY_DEFAULT = {"ForeignKey", "SlugField"}
 # A default that is a call to one of these is a fixed value, such as the one makemigrations asks for.
 CONSTANT_CONSTRUCTORS = {"datetime", "date", "time", "timedelta", "Decimal", "UUID"}
 # A default that is one of these callables returns the same empty value for every row.
@@ -131,17 +133,24 @@ class Field:
         if column is None:
             return None
         if column == "varchar":
-            return column, self.literal("max_length", DEFAULT_MAX_LENGTHS.get(self.kind))
+            return column, self.max_length()
         if column == "numeric":
             return column, (self.literal("max_digits"), self.literal("decimal_places"))
         return column, None
 
-    def indexed(self):
-        return bool(
-            self.literal("unique")
-            or self.literal("db_index")
-            or (self.kind in RELATION_FIELDS and self.literal("db_index", True) is not False)
-        )
+    def max_length(self):
+        """The length of a varchar column, infinity when it has no limit, or None when not known."""
+        node = self.options.get("max_length")
+        unlimited = self.kind == "CharField" if node is None else isinstance(node, ast.Constant) and node.value is None
+        return math.inf if unlimited else self.literal("max_length", DEFAULT_MAX_LENGTHS.get(self.kind))
+
+    def index(self):
+        """The index that the field brings: "unique", "plain" or None."""
+        if self.kind == "OneToOneField" or self.literal("unique") or self.literal("primary_key"):
+            return "unique"
+        if self.kind in INDEXED_BY_DEFAULT:
+            return None if self.literal("db_index", True) is False else "plain"
+        return "plain" if self.literal("db_index") else None
 
 
 @dataclass(frozen=True)
@@ -241,6 +250,12 @@ class AppState:
     def begin(self):
         self.existing = set(self.models)
 
+    def copy(self):
+        state = AppState(self.app)
+        state.models = {model: dict(fields) for model, fields in self.models.items()}
+        state.existing = set(self.existing)
+        return state
+
     def field(self, model, name):
         return self.models.get(model, {}).get(name)
 
@@ -263,8 +278,13 @@ class AppState:
                     fields[pair.elts[0].value.lower()] = field(pair.elts[1])
         elif operation == "DeleteModel":
             self.models.pop(text(call, "name"), None)
+            self.existing.discard(text(call, "name"))
         elif operation == "RenameModel" and text(call, "old_name") in self.models:
-            self.models[text(call, "new_name")] = self.models.pop(text(call, "old_name"))
+            old, new = text(call, "old_name"), text(call, "new_name")
+            self.models[new] = self.models.pop(old)
+            if old in self.existing:
+                self.existing.remove(old)
+                self.existing.add(new)
         elif operation in ("AddField", "AlterField") and model:
             self.models.setdefault(model, {})[text(call, "name")] = field(argument(call, "field"))
         elif operation == "RemoveField" and model:
@@ -278,9 +298,12 @@ class AppState:
         """The (operation, reason) pairs that make a database operation lock-unsafe, given the state before it."""
         operation = name_of(call)
         if operation == "SeparateDatabaseAndState":
-            return [
-                problem for inner in calls(argument(call, "database_operations")) for problem in self.problems(inner)
-            ]
+            # Each database operation sees the ones before it. Only state_operations change the state after it.
+            state, found = self.copy(), []
+            for inner in calls(argument(call, "database_operations")):
+                found.extend(state.problems(inner))
+                state.apply(inner)
+            return found
         model = text(call, "model_name")
         if model not in self.existing:
             return []
@@ -301,7 +324,8 @@ class AppState:
         name = text(call, "name")
         old = self.field(model, name) if operation == "AlterField" else None
         reasons = []
-        if busy and new.indexed() and (operation == "AddField" or (old is not None and not old.indexed())):
+        index = new.index()
+        if busy and index and (operation == "AddField" or (old is not None and old.index() != index)):
             reasons.append(
                 f"{operation} {target}.{name} builds an index that blocks writes to one of the largest tables. "
                 "Add the field without it, then build the index with AddIndexConcurrently."
@@ -345,8 +369,8 @@ def column_change(old, new):
         return (
             None if (old_type, new_type) == ("varchar", "text") else f"changes the column from {old_type} to {new_type}"
         )
-    if old_type == "varchar" and isinstance(old_size, int) and isinstance(new_size, int) and new_size < old_size:
-        return f"shrinks max_length from {old_size} to {new_size}"
+    if old_type == "varchar" and old_size is not None and new_size is not None and new_size < old_size:
+        return f"shrinks max_length from {'unlimited' if old_size == math.inf else old_size} to {new_size}"
     if old_type == "numeric" and old_size != new_size:
         return f"changes the precision from {old_size} to {new_size}"
     return None

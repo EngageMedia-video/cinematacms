@@ -129,6 +129,8 @@ find the violation named at the top of the file, which shows the property can fa
 - Lock TTLs outlive every live holder: the merge runs inside a task whose soft time limit equals
   the merge lock's TTL, and mp4hls's subprocess timeout is shorter than the HLS lock's TTL. The
   `LiveExpiry` variant drops this assumption.
+- The HLS pending marker outlives the delayed follow-up: it lasts a day, and the follow-up starts
+  12 minutes after the request plus its wait in the queue.
 - `CrashBeforeRunning` is off in the main configuration because the gap is known (#1242).
 
 ### Running TLC locally
@@ -163,7 +165,7 @@ Each schedule plans one or two hard kills and one warm shutdown at points the co
 encode, a chunkize, a concat, an mp4hls run). A hard kill stops the task where it is and drops its
 later cache writes and enqueues. A warm shutdown makes ffmpeg exit 255. Another queued task can
 run inside an edge call, which interleaves two workers without threads. After the run, beat keeps
-going for three virtual days, and the end state must hold no slot, no leftover chunk row, exactly
+going until the group settles, for at most three virtual days, and the end state must hold no slot, no leftover chunk row, exactly
 one rendition per profile, and HLS on the published renditions.
 
 The nesting cannot resume a suspended worker, so a race between the later steps of two workers

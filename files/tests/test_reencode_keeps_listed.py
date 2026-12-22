@@ -1,10 +1,13 @@
 """Re-encoding a Listed film keeps it Listed while the new encode runs (#1146)."""
 
 import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.files.base import ContentFile
+from django.db import DatabaseError
 from django.test import TestCase, override_settings
 
 from files.models import EncodeProfile, Encoding, Media
@@ -86,3 +89,61 @@ class ReencodeKeepsListedTests(TestCase):
                     self.assertEqual(remaining, {(self.new.pk, "success")})
                 else:
                     self.assertEqual(remaining, {(self.previous.pk, "success"), (self.new.pk, "fail")})
+
+    def _reencode_with_failing_final_save(self, before_error):
+        """Run the new encode with a final save that calls before_error(save) and then raises."""
+        save = Encoding.save
+
+        def failing_save(encoding, **kwargs):
+            if "media_file" not in (kwargs.get("update_fields") or ()):
+                return save(encoding, **kwargs)
+            before_error(lambda: save(encoding, **kwargs))
+            raise DatabaseError("connection lost")
+
+        with (
+            patch.object(Encoding, "save", autospec=True, side_effect=failing_save),
+            patch("files.tasks.observe_media_pipeline") as observe,
+        ):
+            try:
+                result = self._reencode({"is_video": True})[0]
+            except DatabaseError as error:
+                result = error
+        return result, [call.args[2] for call in observe.call_args_list]
+
+    def _stored_files(self):
+        root = Path(settings.MEDIA_ROOT)
+        return {path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    def test_an_encode_whose_final_save_fails_is_reported_as_failed(self):
+        self._arrange("failed_save_owner")
+
+        result, outcomes = self._reencode_with_failing_final_save(lambda save: None)
+
+        self.assertIsInstance(result, DatabaseError)
+        self.assertEqual(outcomes, ["fail"])
+        self.assertEqual(self._stored_files(), {b"original", b"previous rendition"})
+        self.assertTrue(self.media.encodings.filter(pk=self.previous.pk).exists())
+
+    def test_an_encode_deleted_before_its_final_save_leaves_no_file(self):
+        self._arrange("deleted_row_owner")
+
+        result, outcomes = self._reencode_with_failing_final_save(
+            lambda save: self.media.encodings.filter(pk=self.new.pk).delete()
+        )
+
+        self.assertIs(result, False)
+        self.assertEqual(outcomes, ["fail"])
+        self.assertEqual(self._stored_files(), {b"original", b"previous rendition"})
+
+    def test_an_error_after_the_final_save_keeps_the_new_rendition(self):
+        self._arrange("late_error_owner")
+
+        result, outcomes = self._reencode_with_failing_final_save(lambda save: save())
+
+        self.assertIs(result, True)
+        self.assertEqual(outcomes, ["success"])
+        self.assertEqual(
+            [(encoding.pk, encoding.status) for encoding in self.media.encodings.filter(profile=self.profile)],
+            [(self.new.pk, "success")],
+        )
+        self.assertIn(b"new rendition", self._stored_files())

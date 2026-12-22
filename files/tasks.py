@@ -95,14 +95,16 @@ MP4HLS_SUBPROCESS_TIMEOUT = 600
 # Keep the per-media create_hls lock longer than the subprocess timeout so a
 # valid near-timeout run can still save and clean up while holding its token.
 HLS_LOCK_TIMEOUT = MP4HLS_SUBPROCESS_TIMEOUT + 120
-HLS_PENDING_RETRY_TIMEOUT = HLS_LOCK_TIMEOUT * 2
+# Outlives the delayed follow-up's countdown plus a long wait in the long_tasks queue. A follow-up that
+# starts after the marker expired would skip the rebuild.
+HLS_PENDING_RETRY_TIMEOUT = 24 * 60 * 60
 # A subprocess timeout is often deterministic (input too large for the ceiling).
 # Retry it a bounded number of times with a delay instead of the immediate
 # overlap retry used for lock contention, so a bad input cannot loop a worker
 # for MP4HLS_SUBPROCESS_TIMEOUT seconds indefinitely.
 HLS_TIMEOUT_MAX_RETRIES = 2
 HLS_TIMEOUT_RETRY_DELAY = 60
-HLS_TIMEOUT_RETRY_KEY_TIMEOUT = HLS_PENDING_RETRY_TIMEOUT
+HLS_TIMEOUT_RETRY_KEY_TIMEOUT = HLS_LOCK_TIMEOUT * 2
 
 VALID_USER_ACTIONS = [action for action, name in USER_MEDIA_ACTIONS]
 
@@ -635,12 +637,19 @@ def encode_media(
         try:
             encoding.save(update_fields=update_fields)
         except (Encoding.DoesNotExist, django.db.DatabaseError) as e:
-            logger.warning(
-                f"Failed to save final encoding state for encoding {encoding.id}: {e}. Media may have been deleted."
-            )
-        else:
-            if success and not chunk:
-                _retire_superseded_encodings(encoding)
+            stored = Encoding.objects.filter(pk=encoding_id)  # pyright: ignore[reportAttributeAccessIssue]
+            stored_status = stored.values_list("status", flat=True).first()
+            if stored_status != encoding.status:
+                record_encoding_failure(f"could not save the final encoding state: {e}")
+                if success:
+                    # No row names this file, so nothing else removes it.
+                    encoding.media_file.delete(save=False)  # pyright: ignore[reportAttributeAccessIssue]
+                if stored_status is None:
+                    return False  # deleted with its media
+                raise  # on_failure marks the encoding failed
+            logger.warning(f"Encoding {encoding_id} is saved, but a step that runs after the save failed: {e}")
+        if success and not chunk:
+            _retire_superseded_encodings(encoding)
 
         record_encoding_outcome(success)
         return success
