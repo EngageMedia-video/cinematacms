@@ -2,9 +2,8 @@ import { render, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import UserContext from '../../../static/js/contexts/UserContext';
+import useUiLayoutStore from '../../shared/stores/uiLayoutStore.js';
 import { TopbarMobileBar } from './TopbarMobileBar';
-
-const layout = vi.hoisted(() => ({ sidebarOpen: false }));
 
 vi.mock('../../../static/js/contexts/UserContext', async () => {
 	const ReactModule = await import('react');
@@ -16,15 +15,18 @@ vi.mock('../../../static/js/contexts/LinksContext', async () => {
 	return { default: ReactModule.createContext({ user: { addMedia: '/upload' } }) };
 });
 
-vi.mock('../../../static/js/stores/LayoutStore.js', () => ({
-	default: { get: () => layout.sidebarOpen, on: vi.fn(), removeListener: vi.fn() },
+vi.mock('../../shared/stores/legacyUiLayoutBridge.js', () => ({
+	readLegacyUiLayout: () => ({ sidebarVisible: false, themeMode: 'light', logoDesktop: null, logoMobile: null }),
+	subscribeLegacyUiLayout: () => () => {},
+	toggleLegacySidebar: vi.fn(),
+	toggleLegacyThemeMode: vi.fn(),
 }));
 
 const uploader = { is: { anonymous: false }, can: { addMedia: true } };
 const visitor = { is: { anonymous: true }, can: { login: true } };
 
 function renderAt(path, user, { sidebarOpen = false } = {}) {
-	layout.sidebarOpen = sidebarOpen;
+	useUiLayoutStore.setState({ sidebarVisible: sidebarOpen });
 	window.history.pushState({}, '', path);
 	const { container } = render(
 		<UserContext.Provider value={user}>
@@ -35,7 +37,7 @@ function renderAt(path, user, { sidebarOpen = false } = {}) {
 }
 
 afterEach(() => {
-	layout.sidebarOpen = false;
+	useUiLayoutStore.setState({ sidebarVisible: false });
 	window.history.pushState({}, '', '/');
 });
 

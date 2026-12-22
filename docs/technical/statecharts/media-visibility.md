@@ -5,7 +5,7 @@ rule, change the test's model and this chart together.
 
 There is no stored `listable` column. A Media is **Listed** while all three listing columns hold their Listed
 values: `state = public`, `is_reviewed = true` and `encoding_status = success` (`LISTED_CONDITION` in
-`files/models.py`). Only `files/media_operations.py` writes those columns (ADR 0002). The visibility window never
+`files/models/media.py`). Only `files/media_operations.py` writes those columns (ADR 0002). The visibility window never
 changes Listed by itself. The scheduler (`apply_visibility_schedules`) changes `state`, and Listed follows from that.
 
 ## Listed and Published

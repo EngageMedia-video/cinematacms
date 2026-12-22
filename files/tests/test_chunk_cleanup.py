@@ -50,7 +50,7 @@ class ChunkCleanupTests(TestCase):
 
         with (
             patch.object(Media, "post_encode_actions"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             with self.captureOnCommitCallbacks(execute=True):
                 encoding.status = "fail"
@@ -64,7 +64,7 @@ class ChunkCleanupTests(TestCase):
         encoding = self._chunk_encoding(chunk_path)
         encoding_id = encoding.pk
 
-        with patch("files.models._schedule_storage_usage_refresh_for_media"):
+        with patch("files.models.encoding._schedule_storage_usage_refresh_for_media"):
             encoding.delete()
 
         from files.tasks import encode_media
@@ -86,7 +86,7 @@ class ChunkCleanupTests(TestCase):
 
         with (
             patch.object(Media, "post_encode_actions"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             with self.captureOnCommitCallbacks(execute=True):
                 encoding.status = "fail"
@@ -112,7 +112,7 @@ class ChunkCleanupTests(TestCase):
 
         with (
             patch.object(Media, "post_encode_actions"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             with self.captureOnCommitCallbacks(execute=True):
                 chunk_encoding.status = "fail"
@@ -137,13 +137,13 @@ class ChunkCleanupTests(TestCase):
             return {"out": ""}
 
         with (
-            patch("files.models.helpers.run_command", side_effect=concatenate),
+            patch("files.models.encoding.helpers.run_command", side_effect=concatenate),
             patch(
-                "files.models.helpers.media_file_info",
+                "files.models.encoding.helpers.media_file_info",
                 return_value={"is_video": True, "video_duration": float(self.media.duration)},
             ),
             patch.object(Media, "post_encode_actions"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             with self.captureOnCommitCallbacks(execute=True):
                 encoding.save(update_fields=["status"])
@@ -182,7 +182,7 @@ class ChunkCleanupTests(TestCase):
 
         with (
             patch.object(Media, "post_encode_actions"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             with self.captureOnCommitCallbacks(execute=False) as callbacks:
                 failed.status = "fail"
@@ -223,7 +223,7 @@ class ChunkCleanupTests(TestCase):
                 }
             )
         )
-        with patch("files.tasks.run_command", return_value={"out": "", "error": ""}) as subprocess:
+        with patch("files.tasks.encoding.run_command", return_value={"out": "", "error": ""}) as subprocess:
             self.assertFalse(chunkize_media.run(self.media.friendly_token, []))
         command = subprocess.call_args.args[0]
         maps = [command[i + 1] for i, arg in enumerate(command) if arg == "-map"]
@@ -253,10 +253,10 @@ class ChunkCleanupTests(TestCase):
             return True
 
         with (
-            patch("files.tasks.produce_friendly_token", return_value="token"),
-            patch("files.tasks.run_command", side_effect=run_command),
+            patch("files.tasks.encoding.produce_friendly_token", return_value="token"),
+            patch("files.tasks.encoding.run_command", side_effect=run_command),
             patch.object(Media, "_dispatch_encoding", side_effect=observe_dispatch),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             from files.tasks import chunkize_media
 
@@ -277,9 +277,9 @@ class ChunkCleanupTests(TestCase):
             return {"out": f"checksum {command[1]}"}
 
         with (
-            patch("files.tasks.produce_friendly_token", return_value="token"),
-            patch("files.tasks.run_command", side_effect=run_command),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.tasks.encoding.produce_friendly_token", return_value="token"),
+            patch("files.tasks.encoding.run_command", side_effect=run_command),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
         ):
             from files.tasks import chunkize_media
 
@@ -300,8 +300,8 @@ class ChunkCleanupTests(TestCase):
             return {"out": ""}
 
         with (
-            patch("files.tasks.produce_friendly_token", return_value="token"),
-            patch("files.tasks.run_command", side_effect=run_command),
+            patch("files.tasks.encoding.produce_friendly_token", return_value="token"),
+            patch("files.tasks.encoding.run_command", side_effect=run_command),
         ):
             from files.tasks import chunkize_media
 
@@ -339,8 +339,8 @@ class ChunkCleanupTests(TestCase):
             return original_save(instance, *args, **kwargs)
 
         with (
-            patch("files.tasks.produce_friendly_token", return_value="token"),
-            patch("files.tasks.run_command", side_effect=run_command),
+            patch("files.tasks.encoding.produce_friendly_token", return_value="token"),
+            patch("files.tasks.encoding.run_command", side_effect=run_command),
             patch.object(Encoding, "save", new=fail_chunk_insert),
             patch.object(Media, "_dispatch_encoding") as dispatch,
         ):
@@ -385,8 +385,8 @@ class ChunkCleanupTests(TestCase):
         self._chunk_encoding(chunk_path, status="running")
 
         with (
-            patch("files.models._revoke_encoding_tasks"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.media._revoke_encoding_tasks"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
             patch.object(type(self.user), "update_user_media"),
         ):
             with self.captureOnCommitCallbacks(execute=True):
@@ -402,8 +402,8 @@ class ChunkCleanupTests(TestCase):
 
         with (
             patch.object(Media, "post_encode_actions"),
-            patch("files.models._revoke_encoding_tasks"),
-            patch("files.models._schedule_storage_usage_refresh_for_media"),
+            patch("files.models.media._revoke_encoding_tasks"),
+            patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
             patch.object(type(self.user), "update_user_media"),
         ):
             with self.captureOnCommitCallbacks(execute=False) as callbacks:
@@ -436,7 +436,7 @@ class ChunkCleanupTests(TestCase):
             chunks_info=json.dumps({chunk_path: "checksum"}),
             md5sum="checksum",
         )
-        with patch("files.models._schedule_storage_usage_refresh_for_media"):
+        with patch("files.models.encoding._schedule_storage_usage_refresh_for_media"):
             with self.captureOnCommitCallbacks(execute=False) as callbacks:
                 finished.delete()
         cleanup_callbacks = [callback for callback in callbacks if hasattr(callback, "chunk_cleanup_savepoint_ids")]
@@ -445,7 +445,7 @@ class ChunkCleanupTests(TestCase):
         cleanup_callback()
         self.assertTrue(os.path.exists(chunk_path))
 
-        with patch("files.models._schedule_storage_usage_refresh_for_media"):
+        with patch("files.models.encoding._schedule_storage_usage_refresh_for_media"):
             with self.captureOnCommitCallbacks(execute=False):
                 active.delete()
         cleanup_callback()
@@ -507,7 +507,7 @@ class ChunkCleanupTests(TestCase):
 
         with (
             patch("files.metrics.record_domain_outcome") as outcome,
-            patch("files.models.helpers.rm_file", return_value=False),
+            patch("files.models.encoding.helpers.rm_file", return_value=False),
         ):
             with self.captureOnCommitCallbacks(execute=True):
                 schedule_chunk_file_cleanup([chunk_path])
@@ -527,7 +527,7 @@ class ChunkCleanupTests(TestCase):
             md5sum="checksum",
         )
 
-        with patch("files.models._schedule_storage_usage_refresh_for_media"):
+        with patch("files.models.encoding._schedule_storage_usage_refresh_for_media"):
             with self.captureOnCommitCallbacks(execute=True):
                 encoding.delete()
 

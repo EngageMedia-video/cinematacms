@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.check_ruff_ratchet import CONFIG, compare, current_counts, pruned
+from scripts.check_ruff_ratchet import CONFIG, compare, count_errors, current_counts, pruned
 
 
 class RuffRatchetTests(unittest.TestCase):
@@ -24,6 +24,19 @@ class RuffRatchetTests(unittest.TestCase):
         self.assertEqual(
             compare({"a.py": {"E722": 2}}, {("a.py", "E722"): 1}),
             ["a.py: E722 is below its baseline of 2; run with --prune"],
+        )
+
+    def test_a_count_that_is_not_a_positive_integer_fails(self):
+        # compare() never reads a negative count of a clean file, which would only lower the baseline's total.
+        baseline = {"a.py": {"E722": -1, "T201": 0, "G004": True, "S110": 1.0}, "b.py": {"B904": 2}}
+        self.assertEqual(
+            count_errors(baseline),
+            [
+                "a.py: E722 has the count -1; a baseline count is a positive integer",
+                "a.py: G004 has the count True; a baseline count is a positive integer",
+                "a.py: S110 has the count 1.0; a baseline count is a positive integer",
+                "a.py: T201 has the count 0; a baseline count is a positive integer",
+            ],
         )
 
     def test_prune_lowers_counts_and_drops_fixed_entries(self):

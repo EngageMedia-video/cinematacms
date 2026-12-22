@@ -11,6 +11,9 @@ import shlex
 import uuid
 from pathlib import Path
 
+# cms/env_schema.py declares each variable this script writes, with its type and the default the application uses.
+# This script runs alone under the host's python3, so it keeps its own lists; tests/test_env_schema.py holds them
+# equal to the schema.
 DIRECT_SETTINGS = (
     "SECRET_KEY",
     "PORTAL_NAME",
@@ -91,10 +94,44 @@ NULLABLE_SETTINGS = {
     "CSRF_COOKIE_SAMESITE",
     "CSRF_COOKIE_SECURE",
     "CSRF_TRUSTED_ORIGINS",
+    "MAINTENANCE_MODE",
     "SESSION_COOKIE_DOMAIN",
     "SESSION_COOKIE_SAMESITE",
     "SESSION_COOKIE_SECURE",
 }
+# The renderer before cms/env_schema.py wrote None for a legacy local_settings.py value of None, as it still does
+# for a variable outside NULLABLE_SETTINGS. The parsers then read None in these booleans and numbers as the
+# default; the schema rejects it, so migrate_earlier_values leaves them unset, which reads as the same default.
+NONE_READS_AS_DEFAULT = frozenset(
+    {
+        "DEBUG",
+        "LOCAL_INSTALL",
+        "SITE_ID",
+        "CORS_ALLOW_ALL_ORIGINS",
+        "SESSION_COOKIE_AGE",
+        "SECURE_CONTENT_TYPE_NOSNIFF",
+        "SECURE_HSTS_INCLUDE_SUBDOMAINS",
+        "SECURE_HSTS_PRELOAD",
+        "SECURE_HSTS_SECONDS",
+        "SECURE_SSL_REDIRECT",
+        "EMAIL_PORT",
+        "EMAIL_USE_TLS",
+        "USE_X_ACCEL_REDIRECT",
+        "UPLOAD_MAX_SIZE",
+        "UPLOAD_MAX_FILES_NUMBER",
+        "MAINTENANCE_MODE_IGNORE_SUPERUSER",
+        "MAINTENANCE_MODE_IGNORE_STAFF",
+        "MAINTENANCE_MODE_IGNORE_ADMIN_SITE",
+        "MAINTENANCE_MODE_RETRY_AFTER",
+        "SENTRY_SAMPLE_RATE",
+        "ERROR_TRACKING_DIAGNOSTICS_ENABLED",
+        "ERROR_TRACKING_DIAGNOSTICS_RATE_LIMIT",
+        "ERROR_TRACKING_DIAGNOSTICS_RATE_WINDOW_SECONDS",
+        "OBSERVABILITY_REFERENCE_RATE_LIMIT",
+        "OBSERVABILITY_REFERENCE_RATE_WINDOW_SECONDS",
+        "OBSERVABILITY_REFERENCE_MAX_BODY_BYTES",
+    }
+)
 IGNORED_LEGACY_SETTINGS = {
     "BASE_DIR",  # Derived from the checked-out application path.
     "SECURE_BROWSER_XSS_FILTER",  # Removed from supported Django settings.
@@ -211,6 +248,19 @@ def migrate_local_settings(path):
     return migrated
 
 
+def migrate_earlier_values(values):
+    """Rewrite what an earlier renderer wrote and cms/env_schema.py rejects, so it reads as the earlier code read it."""
+    # The application takes the release from its checkout. A value kept in this file would name older code.
+    values.pop("SENTRY_RELEASE", None)
+    # MAINTENANCE_MODE was not nullable yet, so a legacy None became None. While it was set, `manage.py
+    # maintenance_mode on` refused to run, so the state file that unset hands control to is off.
+    if values.get("MAINTENANCE_MODE") == "None":
+        values["MAINTENANCE_MODE"] = "__none__"
+    for key in NONE_READS_AS_DEFAULT:
+        if values.get(key) == "None":
+            del values[key]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
@@ -227,8 +277,7 @@ def main():
     if args.legacy_local_settings:
         for key, value in migrate_local_settings(args.legacy_local_settings).items():
             values.setdefault(key, value)
-    # The application takes the release from its checkout. A value kept in this file would name older code.
-    values.pop("SENTRY_RELEASE", None)
+    migrate_earlier_values(values)
 
     for key in DIRECT_SETTINGS:
         if key in os.environ:

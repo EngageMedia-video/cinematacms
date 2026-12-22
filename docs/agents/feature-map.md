@@ -6,13 +6,13 @@ path, view or `verify_flow.py` target below stops existing.
 
 | Flow | URL | View | Template | Vite entry | Feature directory | verify_flow.py |
 |---|---|---|---|---|---|---|
-| home | `/` | `files/views.py::index` | `templates/cms/index_revamp.html` | `frontend/src/entries/index-revamp.js` | `frontend/src/features/home` | none |
-| video-viewer | `/view?m=<token>` | `files/views.py::view_media` | `templates/cms/media_revamp.html` | `frontend/src/entries/media-revamp.js` | `frontend/src/features/video-viewer` | `video-viewer` |
-| search | `/search?q=<terms>` | `files/views.py::search` | `templates/cms/search.html` | `frontend/src/entries/search.js` | `frontend/src/features/search` | `search` |
-| upload | `/upload` | `files/views.py::upload_media` | `templates/cms/add-media_revamp.html` | `frontend/src/entries/add-media.js` | `frontend/src/features/add-media` | `upload-and-play` |
-| playlist | `/playlist/<token>` | `files/views.py::view_playlist` | `templates/cms/playlist.html` | `frontend/src/entries/playlist.js` | `frontend/src/features/playlist` | none |
+| home | `/` | `files/views/pages.py::index` | `templates/cms/index_revamp.html` | `frontend/src/entries/index-revamp.js` | `frontend/src/features/home` | none |
+| video-viewer | `/view?m=<token>` | `files/views/media.py::view_media` | `templates/cms/media_revamp.html` | `frontend/src/entries/media-revamp.js` | `frontend/src/features/video-viewer` | `video-viewer` |
+| search | `/search?q=<terms>` | `files/views/media.py::search` | `templates/cms/search.html` | `frontend/src/entries/search.js` | `frontend/src/features/search` | `search` |
+| upload | `/upload` | `files/views/media.py::upload_media` | `templates/cms/add-media_revamp.html` | `frontend/src/entries/add-media.js` | `frontend/src/features/add-media` | `upload-and-play` |
+| playlist | `/playlist/<token>` | `files/views/playlists.py::view_playlist` | `templates/cms/playlist.html` | `frontend/src/entries/playlist.js` | `frontend/src/features/playlist` | none |
 | profile | `/user/<username>` | `users/views.py::view_user` | `templates/cms/user_revamp.html` | `frontend/src/entries/profile-revamp.js` | `frontend/src/features/profile` | none |
-| manage-media | `/manage/media` | `files/views.py::manage_media` | `templates/cms/manage_media.html` | `frontend/src/entries/manage-media.js` | none | none |
+| manage-media | `/manage/media` | `files/views/management.py::manage_media` | `templates/cms/manage_media.html` | `frontend/src/entries/manage-media.js` | none | none |
 
 - Routes live in `files/urls.py`, except profile, which lives in
   `users/urls.py`. `cms/urls.py` includes both.

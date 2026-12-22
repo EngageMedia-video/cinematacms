@@ -127,7 +127,7 @@ class MediaReportActionsTests(TestCase):
         self._report()
 
         # A racing request passes the duplicate check before the first Report commits.
-        with patch("files.tasks.pre_save_action", return_value=True):
+        with patch("files.tasks.maintenance.pre_save_action", return_value=True):
             response = self._report("Again")
 
         self.assertEqual(response.status_code, 200)
@@ -446,7 +446,7 @@ class MediaReportNotificationTests(TestCase):
 
         with (
             patch("files.tasks.report_notification_cache.add", side_effect=ConnectionError("cache down")),
-            patch("files.tasks.capture_unexpected_exception"),
+            patch("files.tasks.maintenance.capture_unexpected_exception"),
         ):
             response = self._report()
 
@@ -463,7 +463,10 @@ class MediaReportNotificationTests(TestCase):
                 reporter, friendly_token=self.media.friendly_token, action="report", extra_info="Spam"
             )
 
-        with patch("files.tasks.emit", side_effect=RuntimeError("outbox down")), self.assertRaises(RuntimeError):
+        with (
+            patch("files.tasks.maintenance.emit", side_effect=RuntimeError("outbox down")),
+            self.assertRaises(RuntimeError),
+        ):
             report()
         self.assertFalse(MediaAction.objects.filter(media=self.media, action="report").exists())
         self.media.refresh_from_db()
@@ -476,14 +479,14 @@ class MediaReportNotificationTests(TestCase):
         from files import tasks
 
         counts_when_recorded = []
-        record = tasks.emit
+        record = tasks.maintenance.emit
 
         def record_and_read_the_count(*args, **kwargs):
             counts_when_recorded.append(Media.objects.get(pk=self.media.pk).reported_times)
             return record(*args, **kwargs)
 
         self.client.force_login(self.viewer)
-        with patch("files.tasks.emit", side_effect=record_and_read_the_count):
+        with patch("files.tasks.maintenance.emit", side_effect=record_and_read_the_count):
             self._report()
 
         self.assertEqual(counts_when_recorded, [1])

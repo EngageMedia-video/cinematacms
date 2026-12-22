@@ -9,8 +9,11 @@ vi.mock('../../../static/js/contexts/UserContext', async () => {
 	return { default: ReactModule.createContext(null) };
 });
 
-vi.mock('../../../static/js/stores/LayoutStore.js', () => ({
-	default: { get: () => false, on: vi.fn(), removeListener: vi.fn() },
+vi.mock('../../shared/stores/legacyUiLayoutBridge.js', () => ({
+	readLegacyUiLayout: () => ({ sidebarVisible: false, themeMode: 'light', logoDesktop: null, logoMobile: null }),
+	subscribeLegacyUiLayout: () => () => {},
+	toggleLegacySidebar: vi.fn(),
+	toggleLegacyThemeMode: vi.fn(),
 }));
 
 vi.mock('./TopbarSidebarToggle', () => ({ TopbarSidebarToggle: () => null }));

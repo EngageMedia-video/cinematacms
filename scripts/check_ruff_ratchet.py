@@ -30,6 +30,16 @@ def current_counts(rules, root=ROOT):
     return counts
 
 
+def count_errors(baseline):
+    """A count below one, or one that is not an int (json reads true as a bool), would hide violations."""
+    return [
+        f"{path}: {code} has the count {count!r}; a baseline count is a positive integer"
+        for path, codes in sorted(baseline.items())
+        for code, count in sorted(codes.items())
+        if type(count) is not int or count < 1
+    ]
+
+
 def compare(baseline, counts):
     errors = []
     for (path, code), count in sorted(counts.items()):
@@ -55,6 +65,11 @@ def pruned(baseline, counts):
 
 def main(argv):
     config = json.loads(CONFIG.read_text())
+    errors = count_errors(config["baseline"])
+    if errors:
+        for error in errors:
+            print(error)
+        return 1
     counts = current_counts(config["rules"])
     if "--prune" in argv:
         config["baseline"] = pruned(config["baseline"], counts)

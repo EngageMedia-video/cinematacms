@@ -40,10 +40,10 @@ class UploadMediaCsrfCookieTests(TestCase):
         )
 
         with (
-            patch("files.views.waffle.switch_is_active", return_value=True),
-            patch("files.views.can_upload_media", return_value=True),
-            patch("files.views.get_allowed_video_extensions", return_value=["mp4"]),
-            patch("files.views.render", return_value=HttpResponse("ok")),  # pyright: ignore[reportArgumentType]
+            patch("files.views.media.waffle.switch_is_active", return_value=True),
+            patch("files.views.media.can_upload_media", return_value=True),
+            patch("files.views.media.get_allowed_video_extensions", return_value=["mp4"]),
+            patch("files.views.media.render", return_value=HttpResponse("ok")),  # pyright: ignore[reportArgumentType]
         ):
             response = upload_media(request)
 

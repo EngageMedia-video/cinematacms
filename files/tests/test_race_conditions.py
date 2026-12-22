@@ -576,7 +576,7 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertEqual(stored.sprite_num_secs, result["sprite_num_secs"])
 
     def test_set_thumbnail_does_not_revert_unrelated_column(self):
-        """files/models.py set_thumbnail() -- the image branch, thumbnail + poster."""
+        """files/models/media.py set_thumbnail() -- the image branch, thumbnail + poster."""
         stale = self._stale_instance_with_concurrent_update(media_type="image")
 
         stale.set_thumbnail(force=True)
@@ -589,7 +589,7 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertTrue(stored.poster.storage.exists(stored.poster.name))
 
     def test_produce_thumbnails_from_video_does_not_revert_unrelated_column(self):
-        """files/models.py produce_thumbnails_from_video() -- thumbnail + poster."""
+        """files/models/media.py produce_thumbnails_from_video() -- thumbnail + poster."""
         stale = self._stale_instance_with_concurrent_update()
 
         # ffmpeg is not installed in CI, so stand in for it by writing the frame
@@ -610,7 +610,7 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertTrue(stored.poster.storage.exists(stored.poster.name))
 
     def test_uploaded_thumbnail_save_does_not_revert_unrelated_column(self):
-        """files/models.py Media.save() -- the uploaded_poster -> uploaded_thumbnail write."""
+        """files/models/media.py Media.save() -- the uploaded_poster -> uploaded_thumbnail write."""
         from django.core.files.uploadedfile import SimpleUploadedFile
 
         media = create_test_media(self.user, title="original")
@@ -893,7 +893,7 @@ class StaleInstanceFileFieldSaveTest(TestCase):
     def test_scoped_save_indexes_search_from_the_stored_row(self):
         """A scoped save must not index the stale instance's text.
 
-        The media_save receiver rebuilds the search vector with its own UPDATE,
+        Media.save() rebuilds the search vector with its own UPDATE,
         outside update_fields. Built from a stale instance, it made the row
         findable by a title it no longer had while the title column itself was
         correct.
@@ -953,8 +953,8 @@ class StaleInstanceFileFieldSaveTest(TestCase):
                 fresh.state = "public"
 
                 with (
-                    patch("files.models.delete_composite_thumbnail") as delete_composite,
-                    patch("files.models.invalidate_playlist_cache") as invalidate_playlist,
+                    patch("files.models.playlist.delete_composite_thumbnail") as delete_composite,
+                    patch("files.models.playlist.invalidate_playlist_cache") as invalidate_playlist,
                     self.captureOnCommitCallbacks(execute=True),
                 ):
                     write(fresh)
@@ -965,9 +965,9 @@ class StaleInstanceFileFieldSaveTest(TestCase):
                 self.assertEqual(invalidate_playlist.called, expected)
 
     def test_featured_follows_the_featured_a_save_persists(self):
-        """The featured receivers act only when a save writes featured.
+        """The featured hooks act only when a save writes featured.
 
-        track_featured_change compares the stored row with the instance. A
+        Media.save() compares the stored featured with the instance's. A
         stale instance still holding featured=True made a scoped file write look
         like "just featured", so it re-featured a media an admin had unfeatured
         in the meantime.

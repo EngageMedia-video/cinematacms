@@ -5,9 +5,9 @@ import { StorageUsage } from '../storage';
 import { SidebarThemeSwitcher } from '../theme/SidebarThemeSwitcher';
 
 import PageStore from '../../../../static/js/pages/_PageStore.js';
-import LayoutStore from '../../../../static/js/stores/LayoutStore.js';
 import { Icon } from '../../../shared/components/Icon/Icon.jsx';
 import { Link } from '../../../shared/components/Link/Link.jsx';
+import useUiLayoutStore from '../../../shared/stores/uiLayoutStore.js';
 import { cn } from '../../../shared/utils/classNames.js';
 
 function SidebarRippleDecoration({ className }) {
@@ -54,10 +54,12 @@ function SidebarSocialLink({ link, icon, label, target = '_blank', rel = 'norefe
 
 export function Sidebar({ id = 'app-sidebar' }) {
 	const [isMobileViewport, setIsMobileViewport] = useState(window.innerWidth < 768);
-	const [isVisible, setIsVisible] = useState(LayoutStore.get('visible-sidebar'));
-	const [isRendered, setIsRendered] = useState(
-		LayoutStore.get('visible-sidebar') || 492 > PageStore.get('window-inner-width')
-	);
+	const isVisible = useUiLayoutStore((state) => state.sidebarVisible);
+	// Content stays mounted once the sidebar has shown, so it can slide out again.
+	const [isRendered, setIsRendered] = useState(isVisible || 492 > PageStore.get('window-inner-width'));
+	if (isVisible && !isRendered) {
+		setIsRendered(true);
+	}
 
 	const sidebarContents = PageStore.get('config-contents').sidebar;
 	const footerNew = sidebarContents.footerNew || {};
@@ -109,21 +111,14 @@ export function Sidebar({ id = 'app-sidebar' }) {
 		</div>
 	) : null;
 
-	function onVisibilityChange() {
-		setIsRendered(true);
-		setIsVisible(LayoutStore.get('visible-sidebar'));
-	}
-
 	useEffect(() => {
 		function onResize() {
 			setIsMobileViewport(window.innerWidth < 768);
 		}
 
-		LayoutStore.on('sidebar-visibility-change', onVisibilityChange);
 		window.addEventListener('resize', onResize);
 
 		return () => {
-			LayoutStore.removeListener('sidebar-visibility-change', onVisibilityChange);
 			window.removeEventListener('resize', onResize);
 		};
 	}, []);

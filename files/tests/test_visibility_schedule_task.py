@@ -119,7 +119,7 @@ class VisibilityScheduleTaskTest(TestCase):
     def test_lock_returns_without_running_inner_task(self):
         with (
             patch("files.tasks.scheduled_task_lock_cache.add", return_value=False),
-            patch("files.tasks._apply_visibility_schedules_inner") as inner,
+            patch("files.tasks.maintenance._apply_visibility_schedules_inner") as inner,
         ):
             apply_visibility_schedules()
 
@@ -152,7 +152,7 @@ class VisibilityScheduleTaskTest(TestCase):
                 raise ValueError("bad row")
             return real_expected(self, now)
 
-        with patch("files.tasks.Media.expected_visibility_state", autospec=True, side_effect=fake_expected):
+        with patch("files.tasks.maintenance.Media.expected_visibility_state", autospec=True, side_effect=fake_expected):
             apply_visibility_schedules()
 
         first.refresh_from_db()

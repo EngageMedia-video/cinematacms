@@ -181,7 +181,7 @@ class CheckRunningStatesTests(TestCase):
         newer_media = create_test_media(self.user, video_height=1080)
         newer = self._encoding(silent_for=STALE, media=newer_media)
 
-        with patch.object(tasks, "STALE_ENCODING_MEDIA_PER_RUN", 1):
+        with patch.object(tasks.encoding, "STALE_ENCODING_MEDIA_PER_RUN", 1):
             result = tasks.check_running_states()
 
         self.assertFalse(Encoding.objects.filter(pk=newer.pk).exists())
@@ -192,7 +192,7 @@ class CheckRunningStatesTests(TestCase):
         self._encoding(silent_for=STALE, media=newer_media)
         oldest = self._encoding(silent_for=STALE + timedelta(hours=1))
 
-        with patch.object(tasks, "STALE_ENCODING_MEDIA_PER_RUN", 1):
+        with patch.object(tasks.encoding, "STALE_ENCODING_MEDIA_PER_RUN", 1):
             result = tasks.check_running_states()
 
         self.assertFalse(Encoding.objects.filter(pk=oldest.pk).exists())

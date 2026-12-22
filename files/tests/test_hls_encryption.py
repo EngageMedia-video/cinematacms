@@ -230,7 +230,10 @@ class CreateHlsEncryptionFlagsTests(TestCase):
 
         from files import tasks
 
-        with patch("files.tasks.subprocess.run") as mock_run, patch("files.tasks.os.path.exists") as mock_exists:
+        with (
+            patch("files.tasks.hls.subprocess.run") as mock_run,
+            patch("files.tasks.hls.os.path.exists") as mock_exists,
+        ):
             # mp4hls binary check returns True; HLS output dir returns False
             # so we skip the cp -rT branch.
             def exists_side_effect(path):
@@ -338,7 +341,7 @@ class CreateHlsVersionedDirectoryTests(TestCase):
     def test_first_generation_writes_versioned_directory(self):
         from files import tasks
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
 
         self.media.refresh_from_db()
@@ -351,12 +354,12 @@ class CreateHlsVersionedDirectoryTests(TestCase):
     def test_regeneration_removes_previous_version_directory(self):
         from files import tasks
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
         self.media.refresh_from_db()
         first_dir = os.path.dirname(self.media.hls_file_path)
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
         self.media.refresh_from_db()
         second_dir = os.path.dirname(self.media.hls_file_path)
@@ -378,7 +381,7 @@ class CreateHlsVersionedDirectoryTests(TestCase):
             f.write(b"legacy")
         Media.objects.filter(pk=self.media.pk).update(hls_file=legacy_master)
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
 
         self.assertFalse(os.path.exists(legacy_master))
@@ -388,12 +391,12 @@ class CreateHlsVersionedDirectoryTests(TestCase):
     def test_mp4hls_failure_leaves_previous_hls_file_untouched(self):
         from files import tasks
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
         self.media.refresh_from_db()
         good_hls_file = self.media.hls_file
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_producing_nothing):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_producing_nothing):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
 
         self.media.refresh_from_db()
@@ -403,12 +406,12 @@ class CreateHlsVersionedDirectoryTests(TestCase):
     def test_mp4hls_nonzero_with_master_discards_partial_output(self):
         from files import tasks
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
         self.media.refresh_from_db()
         good_hls_file = self.media.hls_file
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_failing_after_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_failing_after_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
 
         self.media.refresh_from_db()
@@ -430,13 +433,13 @@ class CreateHlsVersionedDirectoryTests(TestCase):
     def test_mp4hls_timeout_discards_partial_output_and_schedules_delayed_retry(self):
         from files import tasks
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
         self.media.refresh_from_db()
         good_hls_file = self.media.hls_file
 
         with (
-            patch("files.tasks.subprocess.run", side_effect=self._fake_timeout),
+            patch("files.tasks.hls.subprocess.run", side_effect=self._fake_timeout),
             patch("files.tasks.create_hls.apply_async") as mock_apply_async,
         ):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
@@ -456,7 +459,7 @@ class CreateHlsVersionedDirectoryTests(TestCase):
 
         # Every run times out. The retry must stop after HLS_TIMEOUT_MAX_RETRIES
         # so a deterministically-too-large input cannot loop a worker forever.
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_timeout):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_timeout):
             for _ in range(tasks.HLS_TIMEOUT_MAX_RETRIES + 3):
                 with patch("files.tasks.create_hls.apply_async") as mock_apply_async:
                     self.assertTrue(tasks.create_hls(self.media.friendly_token))
@@ -474,20 +477,20 @@ class CreateHlsVersionedDirectoryTests(TestCase):
 
         timeout_retry_key = f"create_hls_timeout_retries_{self.media.uid.hex}"
         with (
-            patch("files.tasks.subprocess.run", side_effect=self._fake_timeout),
+            patch("files.tasks.hls.subprocess.run", side_effect=self._fake_timeout),
             patch("files.tasks.create_hls.apply_async"),
         ):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
         self.assertEqual(cache.get(timeout_retry_key), 1)
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
         self.assertIsNone(cache.get(timeout_retry_key))
 
     def test_expired_lock_discards_stale_output_and_schedules_retry(self):
         from files import tasks
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
         self.media.refresh_from_db()
         good_hls_file = self.media.hls_file
@@ -498,7 +501,7 @@ class CreateHlsVersionedDirectoryTests(TestCase):
             return self._fake_run_writing_master(command, capture_output, timeout=timeout)
 
         with (
-            patch("files.tasks.subprocess.run", side_effect=fake_run_after_lock_expired),
+            patch("files.tasks.hls.subprocess.run", side_effect=fake_run_after_lock_expired),
             patch("files.tasks.create_hls.apply_async") as mock_apply_async,
         ):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
@@ -512,7 +515,7 @@ class CreateHlsVersionedDirectoryTests(TestCase):
     def test_concurrent_run_marks_pending_when_lock_held(self):
         from files import tasks
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
         self.media.refresh_from_db()
         hls_file_before = self.media.hls_file
@@ -523,7 +526,7 @@ class CreateHlsVersionedDirectoryTests(TestCase):
         cache.add(lock_key, "1", timeout=tasks.HLS_LOCK_TIMEOUT)
         try:
             with (
-                patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master) as mock_run,
+                patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master) as mock_run,
                 patch("files.tasks.create_hls.apply_async") as mock_apply_async,
             ):
                 self.assertTrue(tasks.create_hls(self.media.friendly_token))
@@ -547,7 +550,7 @@ class CreateHlsVersionedDirectoryTests(TestCase):
         cache.set(pending_key, "1", timeout=tasks.HLS_PENDING_RETRY_TIMEOUT)
 
         with (
-            patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master),
+            patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master),
             patch("files.tasks.create_hls.apply_async") as mock_apply_async,
         ):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
@@ -567,7 +570,7 @@ class CreateHlsVersionedDirectoryTests(TestCase):
         cache.delete(lock_key)  # released without dispatching, or expired
 
         with (
-            patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master) as mock_run,
+            patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master) as mock_run,
             patch("files.tasks.create_hls.apply_async") as mock_follow_up_async,
         ):
             self.assertTrue(tasks.create_hls(*follow_up.kwargs["args"], **follow_up.kwargs["kwargs"]))
@@ -593,7 +596,7 @@ class CreateHlsVersionedDirectoryTests(TestCase):
     def test_follow_up_check_does_nothing_once_the_holder_ran_the_follow_up(self):
         from files import tasks
 
-        with patch("files.tasks.subprocess.run") as mock_run:
+        with patch("files.tasks.hls.subprocess.run") as mock_run:
             self.assertTrue(tasks.create_hls(self.media.friendly_token, follow_up=True))
 
         mock_run.assert_not_called()
@@ -618,7 +621,7 @@ class CreateHlsVersionedDirectoryTests(TestCase):
             patch.object(tasks.hls_coordination_cache, "add", side_effect=claim_after_a_newer_rendition_commits),
             # Saving the rendition queues create_hls, which eager Celery would run inside this run.
             patch("files.tasks.create_hls.delay"),
-            patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master) as mock_run,
+            patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master) as mock_run,
         ):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
 
@@ -634,7 +637,7 @@ class CreateHlsVersionedDirectoryTests(TestCase):
         with open(sentinel, "wb") as f:
             f.write(b"other media, do not touch")
 
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
 
         self.assertTrue(os.path.exists(sentinel))
@@ -694,7 +697,7 @@ class HlsInfoVersionParameterTests(TestCase):
         from files import tasks
 
         cache.clear()
-        with patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master):
+        with patch("files.tasks.hls.subprocess.run", side_effect=self._fake_run_writing_master):
             self.assertTrue(tasks.create_hls(self.media.friendly_token))
         # Re-fetch: hls_info and hls_version are cached_property.
         fresh = Media.objects.get(pk=self.media.pk)
@@ -786,7 +789,7 @@ class EncryptionKeyLostUpdateTests(TestCase):
             stale.sprites.save(content=ContentFile(b"sprite-bytes"), name="sprites.jpg")
 
         def thumbnail_and_poster_save(stale):
-            # files/models.py:745-746, the set_thumbnail / produce_thumbnails pair.
+            # files/models/media.py, the set_thumbnail / produce_thumbnails pair.
             # These are ProcessedImageFields, so the bytes must decode as an image.
             stale.thumbnail.save(content=ContentFile(_jpeg_bytes()), name="thumb.jpg")
             stale.poster.save(content=ContentFile(_jpeg_bytes()), name="poster.jpg")

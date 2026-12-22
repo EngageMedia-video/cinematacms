@@ -166,8 +166,8 @@ class PlaylistViewerVisibilityTests(TestCase):
                 media.state = after
 
                 with (
-                    patch("files.models.delete_composite_thumbnail") as delete_composite,
-                    patch("files.models.invalidate_playlist_cache") as invalidate_playlist,
+                    patch("files.models.playlist.delete_composite_thumbnail") as delete_composite,
+                    patch("files.models.playlist.invalidate_playlist_cache") as invalidate_playlist,
                 ):
                     with self.captureOnCommitCallbacks(execute=True):
                         media.save(update_fields=["state"])
@@ -187,7 +187,7 @@ class PlaylistViewerVisibilityTests(TestCase):
 
         self.client.force_login(self.owner)
         with (
-            patch("files.models.delete_composite_thumbnail") as delete_composite,
+            patch("files.models.playlist.delete_composite_thumbnail") as delete_composite,
             self.captureOnCommitCallbacks(execute=True),
         ):
             response = self.client.post(

@@ -9,7 +9,7 @@ starts, so every setting derived from them points at the local run.
 
 import os
 
-from .runtime_config import env_bool
+from .env_schema import parse_bool
 from .test_settings import *  # noqa: F403
 from .test_settings import BASE_DIR, INSTALLED_APPS, MIDDLEWARE
 
@@ -21,7 +21,7 @@ if "debug_toolbar" not in INSTALLED_APPS:
     INSTALLED_APPS = [*INSTALLED_APPS, "debug_toolbar"]
 MIDDLEWARE = [m for m in MIDDLEWARE if m != "debug_toolbar.middleware.DebugToolbarMiddleware"]
 SILENCED_SYSTEM_CHECKS = ["debug_toolbar.W001"]
-CELERY_TASK_ALWAYS_EAGER = env_bool("VERIFY_FLOW_CELERY_EAGER", True)
+CELERY_TASK_ALWAYS_EAGER = parse_bool(os.getenv("VERIFY_FLOW_CELERY_EAGER") or "true")
 # No nginx answers X-Accel-Redirect here, so files/secure_media_views.py sends the bytes itself.
 USE_X_ACCEL_REDIRECT = False
 

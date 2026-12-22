@@ -1,4 +1,4 @@
-// Stored originals are named "<media uid hex>.<uploaded name>" (files/models.py original_media_file_path).
+// Stored originals are named "<media uid hex>.<uploaded name>" (files/models/media.py original_media_file_path).
 const STORAGE_UID_PREFIX = /^[0-9a-f]{32}\./;
 
 function urlFileExtension(url) {

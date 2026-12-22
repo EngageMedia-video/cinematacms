@@ -1,9 +1,10 @@
 --------------------------- MODULE ChunkedEncoding ---------------------------
 (***************************************************************************)
 (* Chunked encoding, its merge lock, worker deaths and HLS dispatch for    *)
-(* one media and one chunked profile, as files/tasks.py and files/models.py *)
-(* implement them. docs/technical/statecharts/chunked-encoding.md explains *)
-(* the protocol, the abstractions and how to run TLC.                      *)
+(* one media and one chunked profile, as files/tasks/encoding.py and       *)
+(* files/models/encoding.py implement them.                                *)
+(* docs/technical/statecharts/chunked-encoding.md explains the protocol,   *)
+(* the abstractions and how to run TLC.                                    *)
 (*                                                                         *)
 (* Actors are tuples <<kind, group, chunk>> so TLC compares like with like: *)
 (*   <<"task", g, i>>  the encode_media task of chunk i of group g, which   *)
@@ -50,7 +51,7 @@ RowOf(a) == <<a[2], a[3]>>
 \*   f_acq      chunk_finalisation_cache.add(lock_key, token, timeout=CELERY_SOFT_TIME_LIMIT)
 \*   f_check    _published_encoding_of_group, then _encoded_chunks_when_complete
 \*   f_merge    the concat in _merge_chunks
-\*   f_publish  encoding.save() of the merged row; its post_save sends create_hls
+\*   f_publish  encoding.save() of the merged row, which sends create_hls
 \*   f_retire   _retire_superseded_encodings
 \*   f_relget   finally: cache.get(lock_key) == token ...
 \*   f_reldel   ... cache.delete(lock_key)
@@ -168,7 +169,7 @@ TaskRunning(r) ==
     /\ UNCHANGED <<fg, failing, lock, merged, pubs, torn, pubTorn, gen, chunkize, lostEncode, crashes, sigterms>>
     /\ UNCHANGED hlsVars
 
-\* ffmpeg finishes, the chunk is saved as success, and its post_save merges a complete group.
+\* ffmpeg finishes, the chunk is saved as success, and that save merges a complete group.
 TaskEncoded(r) ==
     /\ pc[Task(r)] = "encoding"
     /\ row[r] = "running"

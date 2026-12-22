@@ -42,6 +42,12 @@ Reason: <!-- Required when not applicable. -->
 - [ ] Breaking change (fix or feature that would cause existing functionality to change)
 - [ ] Documentation update
 
+## Failure to check (bug fixes and reverts)
+<!--- Optional. Answer for a bug fix or a revert; delete for anything else. See docs/technical/agent-safe-lane.md#after-a-miss. -->
+1. Which check missed this?
+2. Can it become a static rule or test?
+3. If not, what prose line gets replaced rather than appended?
+
 ## Checklist:
 <!--- Go over all the following points, and put an `x` in all the boxes that apply. -->
 <!--- If you're unsure about any of these, don't hesitate to ask. We're here to help! -->

@@ -163,7 +163,7 @@ Once approved, content is:
 | `MEDIA_IS_REVIEWED` | Defined in `cms/settings.py`, line 180                                  |
 | Upload Defaults     | Logic handled in `uploader/`                                            |
 | Roles/Permissions   | Defined in `users/models.py`                                            |
-| Review Queue UI     | Backend handled via `files/views.py`                                   |
+| Review Queue UI     | Backend handled via `files/views/management.py`                        |
 | Report Integration  | Ensure UI “Report” → connects to moderator queue backend logic          |
 
 ---

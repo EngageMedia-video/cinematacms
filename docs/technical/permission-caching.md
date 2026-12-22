@@ -20,7 +20,7 @@ The permission caching system improves performance by caching user permission ch
 ```text
 files/
 ├── cache_utils.py              # Central cache utilities
-├── models.py                   # Uses cache_utils for auto-invalidation
+├── models/media.py             # Uses cache_utils for auto-invalidation
 ├── secure_media_views.py       # Uses cache_utils for permission caching
 └── management/commands/
     └── clear_permission_cache.py  # Uses cache_utils for manual management
@@ -149,7 +149,7 @@ invalidate_all_permission_cache()
 
 ### Overview
 
-The `files/cache_utils.py` module provides centralized cache management functionality that can be safely imported by both `models.py` and `secure_media_views.py` without circular import issues.
+The `files/cache_utils.py` module provides centralized cache management functionality that can be safely imported by both `models/media.py` and `secure_media_views.py` without circular import issues.
 
 ### Key Functions
 
@@ -301,7 +301,7 @@ logging.getLogger('files.secure_media_views').setLevel(logging.DEBUG)
 2. **Stale permissions**
    - Use management command to clear cache
    - Check if automatic invalidation is working
-   - Verify signal handlers are connected
+   - Verify `Media.save()` sees the state or password change (a `QuerySet.update()` skips it)
 
 3. **Performance not improved**
    - Monitor cache hit/miss ratios

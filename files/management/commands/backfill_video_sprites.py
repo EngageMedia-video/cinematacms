@@ -112,6 +112,7 @@ class Command(BaseCommand):
         # hasn't reached that step yet or failed encoding (no usable source) —
         # backfilling it would either duplicate pending work or fail anyway.
         if not options["include_unencoded"]:
+            # listed-predicate-ok: sprites are backfilled for every encoded video, Listed or not.
             queryset = queryset.filter(encoding_status="success")
 
         # Belt-and-suspenders time floor on top of the encoding_status guard.

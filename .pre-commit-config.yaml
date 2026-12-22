@@ -145,6 +145,18 @@ repos:
         language: python
         pass_filenames: false
         types: [python]
+      - id: media-listed-predicates
+        name: Listed queries use Media.objects.listed() or listed_q()
+        entry: python scripts/check_media_listed_predicates.py
+        language: python
+        pass_filenames: false
+        types: [python]
+      - id: media-original-state
+        name: Media's stored values go through Media._original() and mark_as_stored()
+        entry: python scripts/check_media_original_state.py
+        language: python
+        pass_filenames: false
+        types: [python]
 
   # ── Python requirements ────────────────────────────────
   # Servers install requirements.txt, so it must be the export of uv.lock.

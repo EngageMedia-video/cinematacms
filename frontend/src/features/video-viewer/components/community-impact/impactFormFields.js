@@ -30,7 +30,7 @@ export const IMPACT_FORM_CATEGORIES = [
 	},
 ];
 
-// Mirrors CommunityImpact.MEDIUM_CHOICES in files/models.py.
+// Mirrors CommunityImpact.MEDIUM_CHOICES in files/models/comment.py.
 export const IMPACT_MEDIUM_OPTIONS = [
 	{ value: 'film', label: 'Film' },
 	{ value: 'artwork', label: 'Artwork' },

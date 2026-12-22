@@ -83,9 +83,9 @@ Two events are recorded after their change commits, each in a transaction of
 its own:
 
 - `media.uploaded`: the Media insert cannot share a transaction with the event,
-  because `media_init` runs in `post_save` and queues encoding tasks that must
-  find the committed row. If recording the event fails, the upload still
-  succeeds, so a retry never stores a second Media.
+  because `media_init` runs inside the first `Media.save()` and queues
+  encoding tasks that must find the committed row. If recording the event
+  fails, the upload still succeeds, so a retry never stores a second Media.
 - `user.registered`: allauth saves the account and only then sends
   `user_signed_up`, outside any transaction this code controls.
 

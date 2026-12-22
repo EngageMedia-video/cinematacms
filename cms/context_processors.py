@@ -1,5 +1,3 @@
-import os
-
 from django.conf import settings
 
 
@@ -23,5 +21,6 @@ def ui_settings(request):
         "MAINTENANCE_MODE_EXTENSION_TIME": maintenance_extension_time,  # Seconds beyond initial estimate
         "MAINTENANCE_MODE_ELAPSED_TIME": maintenance_elapsed_time,  # Total seconds since start
         "DEFAULT_FROM_EMAIL": getattr(settings, "DEFAULT_FROM_EMAIL", "support@example.com"),
-        "VITE_DEV_MODE": os.getenv("VITE_DEV_MODE", "").lower() in ("1", "true", "yes"),
+        # cms/settings.py reads VITE_DEV_MODE through cms/env_schema.py; templates follow what django-vite does.
+        "VITE_DEV_MODE": settings.DJANGO_VITE["default"]["dev_mode"],
     }

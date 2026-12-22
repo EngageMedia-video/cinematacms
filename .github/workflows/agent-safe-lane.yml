@@ -1,0 +1,70 @@
+name: Agent-safe lane
+
+# Holds pull requests labelled agent-safe to docs/technical/agent-safe-lane.md.
+# It runs on pull_request_target, so the workflow and the checker both come
+# from the base branch and a pull request cannot change the guard that judges
+# it. The job checks out the base commit only, fetches the head as git objects
+# that it never checks out or runs, and holds a read-only token. GitHub reports
+# the job as a check run on the head commit, as it does for the analytics
+# declaration workflow.
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: agent-safe-lane-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  lane:
+    name: Agent-safe lane
+    if: contains(github.event.pull_request.labels.*.name, 'agent-safe')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout the base commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The repository is public, so the fetch needs no token. The checker reads
+      # the head with git diff and git cat-file only.
+      - name: Fetch the head as git objects
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git fetch --no-tags --no-recurse-submodules origin "$HEAD_SHA"
+
+      # gh pr list orders by creation, not by merge, so it lists every merged
+      # agent-safe pull request and the checker takes the last ten by merge time.
+      - name: Error budget of the last 10 merged agent-safe pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr list --repo "$GITHUB_REPOSITORY" --label agent-safe --state merged --limit 1000 \
+            --json number,mergedAt,labels > "$RUNNER_TEMP/agent-safe-outcomes.json"
+          if [ "$(jq length "$RUNNER_TEMP/agent-safe-outcomes.json")" -ge 1000 ]; then
+            echo "gh pr list reached its limit of 1000, so the last ten merges may be missing" >&2
+            exit 2
+          fi
+          python3 scripts/check_agent_safe_lane.py --error-budget "$RUNNER_TEMP/agent-safe-outcomes.json"
+
+      - name: Scope, baselines and suppressions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -- --base-ref "$BASE_SHA" --head-ref "$HEAD_SHA"
+          if [ "$PR_AUTHOR" = "dependabot[bot]" ]; then
+            # With = the title stays one value even when it starts with a dash.
+            set -- "$@" --dependabot-title="$PR_TITLE"
+          fi
+          python3 scripts/check_agent_safe_lane.py "$@"

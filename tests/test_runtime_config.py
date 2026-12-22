@@ -1,20 +1,10 @@
-import os
 import runpy
 import shlex
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
-from cms.runtime_config import (
-    env_bool,
-    env_csv,
-    env_float,
-    env_int,
-    env_optional_bool,
-    env_optional_csv,
-    env_optional_str,
-)
+from cms.env_schema import load_env
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -44,20 +34,11 @@ class RuntimeConfigTests(unittest.TestCase):
         self.assertEqual(migrated["SESSION_COOKIE_SAMESITE"], "Strict")
         self.assertEqual(migrated["SESSION_COOKIE_SECURE"], "true")
 
-        with patch.dict(
-            os.environ,
-            {
-                "CSRF_COOKIE_DOMAIN": migrated["CSRF_COOKIE_DOMAIN"],
-                "CSRF_COOKIE_SAMESITE": migrated["CSRF_COOKIE_SAMESITE"],
-                "CSRF_COOKIE_SECURE": migrated["CSRF_COOKIE_SECURE"],
-                "CSRF_TRUSTED_ORIGINS": migrated["CSRF_TRUSTED_ORIGINS"],
-            },
-            clear=False,
-        ):
-            self.assertIsNone(env_optional_str("CSRF_COOKIE_DOMAIN"))
-            self.assertIsNone(env_optional_str("CSRF_COOKIE_SAMESITE", "Lax"))
-            self.assertIsNone(env_optional_bool("CSRF_COOKIE_SECURE", False))
-            self.assertIsNone(env_optional_csv("CSRF_TRUSTED_ORIGINS", []))
+        env = load_env({key: shlex.split(value)[0] for key, value in migrated.items()})
+        for name in ("CSRF_COOKIE_DOMAIN", "CSRF_COOKIE_SAMESITE", "CSRF_COOKIE_SECURE", "CSRF_TRUSTED_ORIGINS"):
+            self.assertIsNone(env[name], name)
+        self.assertEqual(env["SESSION_COOKIE_SAMESITE"], "Strict")
+        self.assertIs(env["SESSION_COOKIE_SECURE"], True)
 
     def test_a_legacy_session_age_carries_over(self):
         migrate = runpy.run_path(ROOT / "deploy/render-app-env.py")["migrate_local_settings"]
@@ -81,18 +62,19 @@ class RuntimeConfigTests(unittest.TestCase):
             migrated = migrate(legacy)
 
         self.assertEqual(migrated["SESSION_COOKIE_NAME"], "stage_sessionid")
-        with patch.dict(
-            os.environ,
-            {
-                "SECURE_REDIRECT_EXEMPT": shlex.split(migrated["SECURE_REDIRECT_EXEMPT"])[0],
-                "MAINTENANCE_MODE_IGNORE_URLS": shlex.split(migrated["MAINTENANCE_MODE_IGNORE_URLS"])[0],
-            },
-            clear=False,
-        ):
-            self.assertEqual(
-                env_csv("SECURE_REDIRECT_EXEMPT", []), ["^metrics$", "^internal/observability/references$"]
-            )
-            self.assertEqual(env_csv("MAINTENANCE_MODE_IGNORE_URLS", []), ["^/static/.*$", "^/metrics$"])
+        env = load_env({key: shlex.split(value)[0] for key, value in migrated.items()})
+        self.assertEqual(env["SECURE_REDIRECT_EXEMPT"], ["^metrics$", "^internal/observability/references$"])
+        self.assertEqual(env["MAINTENANCE_MODE_IGNORE_URLS"], ["^/static/.*$", "^/metrics$"])
+
+    def test_a_legacy_maintenance_mode_of_none_leaves_the_state_file_in_charge(self):
+        migrate = runpy.run_path(ROOT / "deploy/render-app-env.py")["migrate_local_settings"]
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = Path(directory) / "local_settings.py"
+            legacy.write_text("MAINTENANCE_MODE = None\n")
+            migrated = migrate(legacy)
+
+        self.assertEqual(migrated["MAINTENANCE_MODE"], "__none__")
+        self.assertIsNone(load_env(migrated)["MAINTENANCE_MODE"])
 
     def test_legacy_list_item_with_a_comma_stops_the_render(self):
         migrate = runpy.run_path(ROOT / "deploy/render-app-env.py")["migrate_local_settings"]
@@ -113,29 +95,3 @@ class RuntimeConfigTests(unittest.TestCase):
             settings.index("cms.observability_middleware.ObservabilityActorMiddleware"),
             settings.index("cms.observability_middleware.ObservabilityMetricsMiddleware"),
         )
-
-    def test_environment_values_use_one_typed_parser(self):
-        with patch.dict(
-            os.environ,
-            {"BOOL_VALUE": "yes", "CSV_VALUE": "alpha, beta", "FLOAT_VALUE": "0.25"},
-            clear=False,
-        ):
-            self.assertTrue(env_bool("BOOL_VALUE", False))
-            self.assertEqual(env_csv("CSV_VALUE", []), ["alpha", "beta"])
-            self.assertEqual(env_float("FLOAT_VALUE", 1.0), 0.25)
-            self.assertEqual(env_int("INT_VALUE", 3), 3)
-
-    def test_invalid_float_uses_the_declared_default(self):
-        with patch.dict(os.environ, {"FLOAT_VALUE": "0,25"}, clear=False):
-            self.assertEqual(env_float("FLOAT_VALUE", 1.0), 1.0)
-
-    def test_invalid_boolean_uses_the_declared_default(self):
-        with patch.dict(os.environ, {"EMAIL_USE_TLS": "tru"}, clear=False):
-            self.assertTrue(env_bool("EMAIL_USE_TLS", True))
-            self.assertFalse(env_bool("EMAIL_USE_TLS", False))
-
-    def test_optional_boolean_distinguishes_unset_from_false(self):
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertIsNone(env_optional_bool("OPTIONAL_VALUE"))
-        with patch.dict(os.environ, {"OPTIONAL_VALUE": "false"}, clear=True):
-            self.assertFalse(env_optional_bool("OPTIONAL_VALUE"))

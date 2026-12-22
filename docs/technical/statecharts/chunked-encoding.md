@@ -1,6 +1,6 @@
 # Chunked encoding, the merge lock, worker recovery and HLS dispatch
 
-This page describes the protocol that `files/tasks.py` and `files/models.py` run for a long
+This page describes the protocol that `files/tasks/encoding.py` and `files/models/encoding.py` run for a long
 video: it is split into chunks, each chunk is encoded, the chunks are merged into one
 rendition, and the HLS package is rebuilt. Two checks verify it:
 
@@ -44,7 +44,7 @@ stateDiagram-v2
     check --> merge: every chunk is 'success' and none is active
     merge --> publish: concat produces the rendition
     merge --> release: warm shutdown stops ffmpeg (exit 255), a retryable concat_failed
-    publish --> retire: merged Encoding saved, and its post_save sends create_hls
+    publish --> retire: merged Encoding saved, and its save() sends create_hls
     retire --> release: rows with a smaller pk are deleted
     release --> [*]: the finally block deletes the lock if it still holds our token
     merge --> killed: hard kill

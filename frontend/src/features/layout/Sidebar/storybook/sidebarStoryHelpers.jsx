@@ -14,16 +14,15 @@ function getStoryColorMode(mode) {
 
 async function syncSidebarStoryThemeStore(mode) {
 	try {
-		const [{ default: ThemeStore }, ThemeActions] = await Promise.all([
-			import('../../../../static/js/stores/ThemeStore.js'),
-			import('../../../../static/js/actions/ThemeActions.js'),
-		]);
+		// Loaded after ensureSidebarStoryMediaCMS, since the legacy theme store reads window.MediaCMS.
+		const { default: useUiLayoutStore } = await import('../../../shared/stores/uiLayoutStore.js');
+		const { themeMode, toggleThemeMode } = useUiLayoutStore.getState();
 
-		if (ThemeStore.get('mode') !== mode) {
-			ThemeActions.toggleMode();
+		if (themeMode !== mode) {
+			toggleThemeMode();
 		}
 	} catch {
-		// ThemeStore is only needed by lazy-loaded sidebar components.
+		// The theme store is only needed by lazy-loaded sidebar components.
 	}
 }
 

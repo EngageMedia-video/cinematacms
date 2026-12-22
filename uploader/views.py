@@ -40,7 +40,7 @@ class UploadTargetMixin:
             try:
                 self.target_media = Media.objects.get(friendly_token=friendly_token)
             except Media.DoesNotExist:
-                raise PermissionDenied("Media not found")
+                raise PermissionDenied("Media not found") from None
 
             # Check if user has permission to update this media
             from files.methods import is_mediacms_editor, is_mediacms_manager
@@ -72,7 +72,7 @@ def log_upload_event(request, event_name, upload_ref=None):
 def record_upload(request, media, upload_ref=None):
     """Record ``media.uploaded`` for a Media the caller just uploaded, so Staff and the owner hear about it.
 
-    The Media insert commits first, because media_init runs in post_save and queues encoding tasks that must
+    The Media insert commits first, because media_init runs inside its save() and queues encoding tasks that must
     find the row. A failure here therefore costs the upload's notices, never the upload: failing would report
     a failed upload whose Media exists, and a retry would store a second one.
     """
@@ -102,7 +102,7 @@ def create_media_from_upload(request, assembly, *, is_draft, upload_ref=None):
         # Every upload stays private until its details are saved: the details
         # form or bulk submit sets the chosen state, and an upload whose form
         # is never saved waits for orphan cleanup unseen. Inserting it private
-        # also covers media_init, which runs in post_save right after the insert.
+        # also covers media_init, which save() runs right after the insert.
         new.save(force_insert=True, initial_state="private")
     record_upload(request, new, upload_ref)
     rm_file(media_file)

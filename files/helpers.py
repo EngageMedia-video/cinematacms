@@ -1198,16 +1198,16 @@ def generate_composite_thumbnail(playlist):
     canvas_width = 1280
     canvas_height = 720
 
-    # Walk the full playlist in order and collect all public media thumbnails
-    # that actually exist on disk. Items whose media is missing an image or
-    # is non-public are skipped.
+    # Walk the full playlist in order and collect the thumbnails of Listed
+    # media that actually exist on disk. Items whose media is missing an image
+    # or is not Listed are skipped.
     #
-    # Only include public media. The composite is served as the Open Graph
+    # Only include Listed media. The composite is served as the Open Graph
     # image for the public playlist URL (see `PUBLIC_MEDIA_PATHS` in
     # files/secure_media_views.py) and is fetched by unauthenticated social
-    # media crawlers, so it must not leak posters from private, unlisted, or
-    # restricted videos. This matches the anonymous-viewer filter used by
-    # PlaylistDetail.get() in files/views.py (`media__state="public"`).
+    # media crawlers, so it must not leak posters from private, unlisted,
+    # restricted, unreviewed or unencoded videos. This matches what an
+    # anonymous viewer sees in `Playlist.visible_playlist_media`.
     #
     # Prefer posters (width=1280/720) over thumbnails (width=344) so composite
     # tiles render at full quality instead of being upscaled from the small
@@ -1215,13 +1215,12 @@ def generate_composite_thumbnail(playlist):
     #
     # We collect up to 12 paths (the maximum grid needs 3×4 = 12 tiles),
     # then pick the grid layout from the number of usable thumbnails we
-    # actually found — NOT from playlist.media_count, which includes
-    # non-public items and would over-estimate the grid for mixed-visibility
-    # playlists.
+    # actually found — NOT from playlist.media_count, which also counts items
+    # without a usable image and would over-estimate the grid.
     max_tiles = 12  # 3×4 is the largest grid
-    public_playlist_media = playlist.playlistmedia_set.filter(media__state="public").select_related("media")
+    listed_playlist_media = playlist.visible_playlist_media(None).select_related("media")
     thumb_paths = []
-    for pm in public_playlist_media.iterator():
+    for pm in listed_playlist_media.iterator():
         media = pm.media
         field = media.uploaded_poster or media.poster or media.uploaded_thumbnail or media.thumbnail
         if field and field.name:
@@ -1231,7 +1230,7 @@ def generate_composite_thumbnail(playlist):
                 if len(thumb_paths) >= max_tiles:
                     break
 
-    # Pick the grid layout from how many usable public thumbnails we found.
+    # Pick the grid layout from how many usable Listed thumbnails we found.
     layout = _composite_grid_layout(len(thumb_paths))
     if layout is None:
         return None

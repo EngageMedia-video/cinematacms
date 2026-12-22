@@ -22,7 +22,7 @@ from django.utils import timezone
 
 from events.service import emit
 
-from .models import LISTED_CONDITION, Media
+from .models import LISTED_CONDITION, Media, invalidate_playlists_containing
 from .query_cache import invalidate_media_cache, invalidate_media_list_cache
 
 LISTING_FIELDS = tuple(LISTED_CONDITION)
@@ -160,6 +160,11 @@ def _change(media, field, value, actor, *, reason=""):
         friendly_token = media.friendly_token
         transaction.on_commit(lambda: _invalidate_caches(friendly_token), using=media._state.db)
         listed = _is_listed({**stored, field: value})
+        if field != "state" and listed != _is_listed(stored):
+            # Playlists show and tile only Listed media. Media.save() invalidates
+            # them for a state change.
+            changed = {media.pk}
+            transaction.on_commit(lambda: invalidate_playlists_containing(changed, changed), using=media._state.db)
         edit = _current_edit.get()
         if edit is not None:
             key = (media._state.db, media.pk)

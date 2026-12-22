@@ -900,10 +900,10 @@ make test-ci
 cinematacms/
 ├── cms/                    # Django project settings
 │   ├── settings.py         # Main configuration
-│   ├── runtime_config.py   # Typed environment parsing
+│   ├── env_schema.py       # Every environment variable, typed and validated
 │   └── celery.py          # Celery config
 ├── files/                  # Media management (9,585 LOC)
-│   ├── models.py          # Media, Encoding, Category
+│   ├── models/            # Media, Encoding, Category
 │   ├── views.py           # Upload/edit workflows
 │   ├── tasks.py           # Async processing
 │   └── helpers.py         # Utilities
@@ -955,9 +955,9 @@ frontend/
 | Task | File/Directory | Line Reference |
 |------|----------------|----------------|
 | **Change upload behavior** | `uploader/tus_views.py`, `uploader/tus.py` | tus upload endpoints and rules |
-| **Modify media encoding** | `files/tasks.py` | Encoding task: `encode_media()` |
-| **Add new API endpoint** | `files/views.py` | REST API views |
-| **Change media models** | `files/models.py` | Media, Encoding, Subtitle models |
+| **Modify media encoding** | `files/tasks/encoding.py` | Encoding task: `encode_media()` |
+| **Add new API endpoint** | `files/views/` | REST API views, one module per area |
+| **Change media models** | `files/models/` | Media, Encoding, Subtitle models, one module per area |
 | **Modify user authentication** | `users/models.py` | Custom User model |
 | **Add frontend page** | `frontend/src/static/js/pages/` | React pages |
 | **Create UI component** | `frontend/src/static/js/components/-NEW-/` | Modern component patterns |
@@ -973,21 +973,21 @@ frontend/
 ```text
 1. Frontend: templates/cms/add-media (Django template)
 2. Backend: uploader/tus_views.py → TusCollectionView, TusUploadView
-3. Processing: files/tasks.py → encode_media()
+3. Processing: files/tasks/encoding.py → encode_media()
 4. Storage: media_files/ directory
-5. Database: files/models.py → Media object created
+5. Database: files/models/media.py → Media object created
 ```
 
 **Key files:**
 - `uploader/tus_views.py` - tus upload endpoints
-- `files/tasks.py:encode_media()` - Async encoding
+- `files/tasks/encoding.py:encode_media()` - Async encoding
 - `files/helpers.py:get_file_type()` - File validation
 
 #### Video Encoding Pipeline
 
 ```text
 1. Upload complete → Signal triggers
-2. files/tasks.py → encode_media() task queued
+2. files/tasks/encoding.py → encode_media() task queued
 3. Celery long_tasks worker picks up task
 4. FFmpeg processes video (multiple resolutions)
 5. Thumbnails generated
@@ -996,8 +996,8 @@ frontend/
 ```
 
 **Key files:**
-- `files/tasks.py:encode_media()` - Main encoding logic
-- `files/models.py:Encoding` - Encoding profile model
+- `files/tasks/encoding.py:encode_media()` - Main encoding logic
+- `files/models/encoding.py:Encoding` - Encoding profile model
 - `fixtures/encoding_profiles.json` - Available profiles
 
 #### User Authentication & MFA
@@ -1034,12 +1034,14 @@ templates/cms/<page>.html → Django renders → Served directly
 #### Adding a New Celery Task
 
 ```python
-# In files/tasks.py (or any app/tasks.py)
+# In a module of files/tasks/ (or any app/tasks.py). Re-export the task from
+# files/tasks/__init__.py, and add its name to files/tests/test_task_names.py.
 
 from celery import shared_task
-from .models import Media
+from ..models import Media
 
-@shared_task(queue='short_tasks')  # or 'long_tasks', 'whisper_tasks'
+# name= keeps the registered name fixed if the function moves to another module.
+@shared_task(name='my_new_task', queue='short_tasks')  # or 'long_tasks', 'whisper_tasks'
 def my_new_task(media_id):
     """
     Task description.
@@ -1059,7 +1061,7 @@ my_new_task.apply_async(args=[media_id], queue='short_tasks')
 #### Adding a New API Endpoint
 
 ```python
-# In files/views.py
+# In the matching module of files/views/, re-exported from files/views/__init__.py
 
 from rest_framework.decorators import api_view
 from rest_framework.response import Response

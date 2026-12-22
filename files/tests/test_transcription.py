@@ -97,8 +97,8 @@ class WhisperDispatchTests(TransactionTestCase):
             self.apply_async.reset_mock()
 
             with (
-                patch("files.models._revoke_encoding_tasks"),
-                patch("files.models._schedule_storage_usage_refresh_for_media"),
+                patch("files.models.media._revoke_encoding_tasks"),
+                patch("files.models.encoding._schedule_storage_usage_refresh_for_media"),
                 patch.object(type(self.user), "update_user_media"),
             ):
                 media.delete()
@@ -213,7 +213,8 @@ class WhisperTaskTests(TestCase):
     def test_the_task_does_not_wait_before_running(self):
         with (
             override_settings(WHISPER_CPP_COMMAND="/nonexistent/whisper-cli"),
-            patch("files.tasks.time.sleep") as sleep,
+            # files.tasks.transcription does not import time, so this catches a sleep anywhere in the task.
+            patch("time.sleep") as sleep,
         ):
             tasks.whisper_transcribe.run(self.media.friendly_token)
 
@@ -263,7 +264,7 @@ class WhisperSubtitleEventTests(TestCase):
         Language.objects.get_or_create(code="automatic", defaults={"title": "Automatic"})
 
     def transcribe(self):
-        with patch("files.tasks.subprocess.run", side_effect=_fake_ffmpeg_and_whisper):
+        with patch("files.tasks.transcription.subprocess.run", side_effect=_fake_ffmpeg_and_whisper):
             return tasks.whisper_transcribe.run(self.media.friendly_token)
 
     def test_a_stored_subtitle_records_one_event(self):
@@ -274,7 +275,7 @@ class WhisperSubtitleEventTests(TestCase):
         self.assertEqual(event.payload, {"subtitle_id": subtitle.pk, "media_id": self.media.pk, "translated": False})
 
     def test_a_subtitle_whose_event_cannot_be_recorded_is_not_stored(self):
-        with patch("files.tasks.emit", side_effect=RuntimeError("outbox down")):
+        with patch("files.tasks.transcription.emit", side_effect=RuntimeError("outbox down")):
             self.assertIs(self.transcribe(), False)
 
         self.assertFalse(Subtitle.objects.filter(media=self.media).exists())

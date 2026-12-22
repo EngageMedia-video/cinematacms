@@ -286,7 +286,7 @@ class CommunityImpactEndpointTests(TestCase):
     def test_authenticated_user_can_create_community_impact(self):
         self.client.login(username="impactuser", password="testpass123")
 
-        with patch("files.views.invalidate_media_cache") as invalidate_media_cache:
+        with patch("files.views.comments.invalidate_media_cache") as invalidate_media_cache:
             response = self.client.post(
                 self.url,
                 data={
