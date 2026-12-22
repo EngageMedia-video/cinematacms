@@ -1427,6 +1427,7 @@ class CeleryAndMediaMetricTests(SimpleTestCase):
             uid=SimpleNamespace(hex="a" * 32),
             is_encrypted=False,
             encodings=Mock(filter=Mock(return_value=[SimpleNamespace(media_file=SimpleNamespace(path="/in.mp4"))])),
+            refresh_from_db=Mock(),
         )
         with tempfile.TemporaryDirectory() as directory:
             with (
