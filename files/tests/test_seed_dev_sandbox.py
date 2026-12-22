@@ -58,7 +58,7 @@ VALID_PROBE = {
 
 def row_counts():
     return {
-        model.__name__: model.objects.count()
+        model.__name__: model.objects.count()  # pyright: ignore[reportAttributeAccessIssue]
         for model in (
             User,
             EmailAddress,
@@ -131,37 +131,37 @@ class SeedTwiceTests(SandboxTestCase):
         self.assertNotIn(FIXTURE.as_posix(), files)
         self.assertFalse(sandbox_media().filter(metadata_saved_at__isnull=True).exists())
 
-        playlist = Playlist.objects.get(user__username="sandbox_creator")
+        playlist = Playlist.objects.get(user__username="sandbox_creator")  # pyright: ignore[reportAttributeAccessIssue]
         self.assertCountEqual(playlist.media.values_list("state", flat=True), ["public", "unlisted"])
 
     def test_seeded_film_and_playlist_can_be_browsed(self):
         self.seed("--skip-fixture")
 
-        self.assertEqual(self.client.get("/api/v1/media/sbxPublic").status_code, 200)
-        self.assertEqual(self.client.get("/api/v1/playlists/sbxPlayls").status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/media/sbxPublic").status_code, 200)  # pyright: ignore[reportAttributeAccessIssue]
+        self.assertEqual(self.client.get("/api/v1/playlists/sbxPlayls").status_code, 200)  # pyright: ignore[reportAttributeAccessIssue]
 
     def test_loads_the_base_data_a_fresh_database_needs(self):
         self.seed("--skip-fixture")
 
-        self.assertTrue(EncodeProfile.objects.filter(name="h264-1080", active=True).exists())
-        self.assertTrue(Category.objects.filter(slug="documentary").exists())
-        self.assertTrue(Language.objects.filter(code="en").exists())
-        self.assertTrue(Topic.objects.exists())
-        self.assertTrue(License.objects.exists())
+        self.assertTrue(EncodeProfile.objects.filter(name="h264-1080", active=True).exists())  # pyright: ignore[reportAttributeAccessIssue]
+        self.assertTrue(Category.objects.filter(slug="documentary").exists())  # pyright: ignore[reportAttributeAccessIssue]
+        self.assertTrue(Language.objects.filter(code="en").exists())  # pyright: ignore[reportAttributeAccessIssue]
+        self.assertTrue(Topic.objects.exists())  # pyright: ignore[reportAttributeAccessIssue]
+        self.assertTrue(License.objects.exists())  # pyright: ignore[reportAttributeAccessIssue]
         self.assertTrue(Switch.objects.filter(name="upload_media_allowed").exists())
 
     def test_keeps_edits_to_existing_base_data(self):
-        EncodeProfile.objects.create(name="custom", extension="mp4", resolution=720, codec="h264", active=True)
+        EncodeProfile.objects.create(name="custom", extension="mp4", resolution=720, codec="h264", active=True)  # pyright: ignore[reportAttributeAccessIssue]
 
         self.seed("--skip-fixture")
 
-        self.assertEqual(list(EncodeProfile.objects.values_list("name", flat=True)), ["custom"])
+        self.assertEqual(list(EncodeProfile.objects.values_list("name", flat=True)), ["custom"])  # pyright: ignore[reportAttributeAccessIssue]
 
 
 class DebugGuardTests(SandboxTestCase):
     @override_settings(DEBUG=False)
     def test_refuses_to_run_without_debug(self):
-        with self.assertRaisesMessage(CommandError, "DEBUG"):
+        with self.assertRaisesMessage(CommandError, "DEBUG"):  # pyright: ignore[reportOptionalContextManager]
             self.seed("--skip-fixture")
 
         self.assert_no_sandbox_rows()
@@ -199,7 +199,7 @@ class ResetTests(SandboxTestCase):
         creator = User.objects.get(username="sandbox_creator")
         extra = create_test_media(creator)
         sandbox_media().filter(friendly_token="sbxPublic").update(title="Renamed")
-        PlaylistMedia.objects.filter(playlist__user=creator).delete()
+        PlaylistMedia.objects.filter(playlist__user=creator).delete()  # pyright: ignore[reportAttributeAccessIssue]
         viewer = User.objects.get(username="sandbox_viewer")
         viewer.set_password("changed-password")
         viewer.save()
@@ -210,7 +210,7 @@ class ResetTests(SandboxTestCase):
         self.assertFalse(Media.objects.filter(pk=extra.pk).exists())
         self.assertFalse(Media.objects.filter(title="Renamed").exists())
         self.assertCountEqual(sandbox_media().values_list("state", "is_reviewed", "encoding_status"), EXPECTED_LISTING)
-        self.assertEqual(PlaylistMedia.objects.filter(playlist__user__username="sandbox_creator").count(), 2)
+        self.assertEqual(PlaylistMedia.objects.filter(playlist__user__username="sandbox_creator").count(), 2)  # pyright: ignore[reportAttributeAccessIssue]
         self.assertTrue(self.client.login(username="sandbox_viewer", password="sandbox-viewer-pass"))
         self.assertTrue(Media.objects.filter(pk=bystander.pk).exists())
 
@@ -288,7 +288,7 @@ class SyntheticVideoTests(SandboxTestCase):
 
         with (
             mock.patch(f"{COMMAND_MODULE}.subprocess.run", side_effect=run),
-            self.assertRaisesMessage(CommandError, "did not finish within"),
+            self.assertRaisesMessage(CommandError, "did not finish within"),  # pyright: ignore[reportOptionalContextManager]
         ):
             self.seed("--reset")
 
@@ -298,7 +298,7 @@ class SyntheticVideoTests(SandboxTestCase):
     def test_fails_and_keeps_no_file_when_ffprobe_finds_no_aac_audio(self):
         self.fake_ffmpeg({**VALID_PROBE, "streams": VALID_PROBE["streams"][:1]})
 
-        with self.assertRaisesMessage(CommandError, "aac"):
+        with self.assertRaisesMessage(CommandError, "aac"):  # pyright: ignore[reportOptionalContextManager]
             self.seed()
 
         self.assertEqual(list((self.media_root / "sandbox").iterdir()), [])
@@ -307,7 +307,7 @@ class SyntheticVideoTests(SandboxTestCase):
     def test_fails_loudly_when_ffmpeg_is_missing(self):
         with (
             mock.patch(f"{COMMAND_MODULE}.shutil.which", return_value=None),
-            self.assertRaisesMessage(CommandError, "--skip-fixture"),
+            self.assertRaisesMessage(CommandError, "--skip-fixture"),  # pyright: ignore[reportOptionalContextManager]
         ):
             self.seed()
 
@@ -318,7 +318,7 @@ class SyntheticVideoTests(SandboxTestCase):
 
         with (
             mock.patch(f"{COMMAND_MODULE}.shutil.which", return_value=None),
-            self.assertRaisesMessage(CommandError, "--skip-fixture"),
+            self.assertRaisesMessage(CommandError, "--skip-fixture"),  # pyright: ignore[reportOptionalContextManager]
         ):
             self.seed("--reset")
 
