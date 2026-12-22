@@ -391,6 +391,39 @@ class BaseEnvTests(unittest.TestCase):
         self.assertEqual(env["DATABASE_NAME"], verify_flow.DEFAULT_DATABASE)
         self.assertEqual(env["REDIS_LOCATION"], verify_flow.DEFAULT_REDIS)
 
+    def test_django_uses_the_verifiers_services_whatever_dotenv_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dotenv = Path(tmp, ".env")
+            dotenv.write_text(
+                "DATABASE_NAME=mediacms\nDATABASE_PORT=5432\n"
+                "TEST_DATABASE_NAME=mediacms\nTEST_DATABASE_PORT=5433\n"
+                "REDIS_LOCATION=redis://dev/1\nCELERY_BROKER_URL=redis://dev/2\nCELERY_RESULT_BACKEND=redis://dev/2\n"
+            )
+            with (
+                mock.patch.object(verify_flow, "REPO", Path(tmp)),
+                mock.patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True),
+            ):
+                env = verify_flow.base_env()
+            # The settings load .env from the checkout; read the one above instead.
+            script = (
+                "import dotenv, json; load = dotenv.load_dotenv; "
+                f"dotenv.load_dotenv = lambda *args, **kwargs: load({str(dotenv)!r}, override=False); "
+                "from django.conf import settings; default = settings.DATABASES['default']; "
+                "print(json.dumps([default['NAME'], default['PORT'], settings.REDIS_LOCATION, "
+                "settings.CELERY_BROKER_URL, settings.CELERY_RESULT_BACKEND]))"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=Path(verify_flow.__file__).parents[1],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        redis = "redis://127.0.0.1:6379/9"
+        self.assertEqual(json.loads(result.stdout.splitlines()[-1]), ["cinemata_verify", "5432", redis, redis, redis])
+
 
 class TeardownTests(unittest.TestCase):
     def test_a_process_that_ignores_sigterm_does_not_outlive_its_leader(self):

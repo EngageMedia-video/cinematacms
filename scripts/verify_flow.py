@@ -247,7 +247,7 @@ def manage(env, *args):
 
 
 def base_env():
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TEST_DATABASE_")}
+    env = os.environ.copy()
     # cms.settings refuses to import without one; cms.test_settings then replaces it.
     env.setdefault("SECRET_KEY", "verify-flow-not-a-secret")
     # Django loads .env itself, but ensure_database connects before Django starts.
@@ -256,8 +256,17 @@ def base_env():
         if (value := dotenv.get(name)) is not None:
             env.setdefault(name, value)
     env.setdefault("DATABASE_NAME", DEFAULT_DATABASE)
+    env.setdefault("DATABASE_HOST", "127.0.0.1")
+    env.setdefault("DATABASE_PORT", "5432")
+    env.setdefault("DATABASE_USER", "mediacms")
+    env.setdefault("DATABASE_PASSWORD", "mediacms")
+    # cms.test_settings lets TEST_DATABASE_* win, and .env may point them at the
+    # development database. Set here, they keep Django on the verifier's database.
+    for key in ("NAME", "HOST", "PORT", "USER", "PASSWORD"):
+        env[f"TEST_DATABASE_{key}"] = env[f"DATABASE_{key}"]
     env.setdefault("REDIS_LOCATION", DEFAULT_REDIS)
     env.setdefault("CELERY_BROKER_URL", env["REDIS_LOCATION"])
+    env.setdefault("CELERY_RESULT_BACKEND", env["CELERY_BROKER_URL"])
     env.pop("DJANGO_ALLOW_ASYNC_UNSAFE", None)
     env["DJANGO_SETTINGS_MODULE"] = SETTINGS_MODULE
     env["PYTHONUNBUFFERED"] = "1"
@@ -269,10 +278,10 @@ def ensure_database(env):
     from psycopg2 import sql
 
     params = {
-        "host": env.get("DATABASE_HOST", "127.0.0.1"),
-        "port": env.get("DATABASE_PORT", "5432"),
-        "user": env.get("DATABASE_USER", "mediacms"),
-        "password": env.get("DATABASE_PASSWORD", "mediacms"),
+        "host": env["DATABASE_HOST"],
+        "port": env["DATABASE_PORT"],
+        "user": env["DATABASE_USER"],
+        "password": env["DATABASE_PASSWORD"],
     }
     try:
         conn = psycopg2.connect(dbname="postgres", connect_timeout=5, **params)
