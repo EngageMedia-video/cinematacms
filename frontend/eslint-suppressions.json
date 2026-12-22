@@ -1,4 +1,37 @@
 {
+	"packages/media-player/src/MediaPlayer.js": {
+		"no-restricted-syntax": {
+			"count": 4
+		},
+		"no-unused-vars": {
+			"count": 3
+		}
+	},
+	"packages/vjs-plugin/__tests__/plugin.test.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"packages/vjs-plugin/src/MediaCmsVjsPlugin.js": {
+		"no-unused-vars": {
+			"count": 24
+		}
+	},
+	"packages/vjs-plugin/src/inc/functions-helpers.js": {
+		"no-unused-vars": {
+			"count": 8
+		}
+	},
+	"packages/vjs-plugin/src/inc/videoPreviewThumb.js": {
+		"no-unused-vars": {
+			"count": 5
+		}
+	},
+	"src/features/add-media/AddMediaPage.jsx": {
+		"no-restricted-imports": {
+			"count": 5
+		}
+	},
 	"src/features/add-media/bulk-upload/BulkUploadActionsContext.js": {
 		"no-restricted-syntax": {
 			"count": 1
@@ -68,12 +101,20 @@
 			"count": 1
 		}
 	},
+	"src/features/auth/logoutModal.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
 	"src/features/creator-analytics/CreatorAnalyticsPage.jsx": {
 		"no-restricted-syntax": {
 			"count": 2
 		}
 	},
 	"src/features/edit-media/EditMediaPage.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		},
 		"no-restricted-syntax": {
 			"count": 1
 		}
@@ -96,7 +137,15 @@
 			"count": 3
 		}
 	},
+	"src/features/home/components/Carousel.test.jsx": {
+		"no-unused-vars": {
+			"count": 2
+		}
+	},
 	"src/features/home/components/HeroVideoPlayer.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		},
 		"no-restricted-syntax": {
 			"count": 3
 		}
@@ -117,32 +166,78 @@
 		}
 	},
 	"src/features/layout/Sidebar/navigation/SidebarNavigationMenu.jsx": {
+		"no-restricted-imports": {
+			"count": 4
+		},
 		"no-restricted-syntax": {
 			"count": 12
+		},
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/features/layout/Sidebar/preview/Sidebar.stories.jsx": {
+		"no-restricted-imports": {
+			"count": 1
 		}
 	},
 	"src/features/layout/Sidebar/shell/Sidebar.jsx": {
+		"no-restricted-imports": {
+			"count": 3
+		},
 		"no-restricted-syntax": {
 			"count": 1
 		}
 	},
+	"src/features/layout/Sidebar/storage/StorageUsage.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
 	"src/features/layout/Sidebar/theme/SidebarThemeSwitcher.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		},
 		"no-restricted-syntax": {
 			"count": 1
 		}
 	},
 	"src/features/layout/Sidebar/theme/hooks/useThemeSwitcher.js": {
+		"no-restricted-imports": {
+			"count": 3
+		},
 		"no-restricted-syntax": {
 			"count": 1
 		}
 	},
+	"src/features/layout/components/AppLayout.jsx": {
+		"no-restricted-imports": {
+			"count": 2
+		}
+	},
 	"src/features/layout/components/TopMessageHost.jsx": {
+		"no-restricted-imports": {
+			"count": 3
+		},
 		"no-restricted-syntax": {
 			"count": 15
 		}
 	},
+	"src/features/layout/topbar/LegacyTopbarMount.jsx": {
+		"no-restricted-imports": {
+			"count": 2
+		}
+	},
 	"src/features/layout/topbar/Topbar.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		},
 		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/layout/topbar/Topbar.test.jsx": {
+		"no-restricted-imports": {
 			"count": 1
 		}
 	},
@@ -152,28 +247,68 @@
 		}
 	},
 	"src/features/layout/topbar/TopbarLogo.jsx": {
+		"no-restricted-imports": {
+			"count": 2
+		},
 		"no-restricted-syntax": {
 			"count": 2
 		}
 	},
 	"src/features/layout/topbar/TopbarMobileBar.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		},
 		"no-restricted-syntax": {
 			"count": 2
 		}
 	},
+	"src/features/layout/topbar/TopbarMobileBar.test.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
 	"src/features/layout/topbar/TopbarNotificationButton.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		},
 		"no-restricted-syntax": {
 			"count": 1
 		}
 	},
+	"src/features/layout/topbar/TopbarSidebarToggle.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
 	"src/features/layout/topbar/TopbarUploadButton.jsx": {
+		"no-restricted-imports": {
+			"count": 2
+		},
 		"no-restricted-syntax": {
 			"count": 2
 		}
 	},
 	"src/features/layout/topbar/TopbarUserMenu.jsx": {
+		"no-restricted-imports": {
+			"count": 4
+		},
 		"no-restricted-syntax": {
 			"count": 3
+		}
+	},
+	"src/features/layout/topbar/useSidebarVisible.js": {
+		"no-restricted-imports": {
+			"count": 2
+		}
+	},
+	"src/features/layout/topbar/useThemeLogo.js": {
+		"no-restricted-imports": {
+			"count": 2
+		}
+	},
+	"src/features/layout/utils/wireAlertDismiss.js": {
+		"no-restricted-imports": {
+			"count": 1
 		}
 	},
 	"src/features/manage-film-impact/ManageFilmImpactPage.jsx": {
@@ -187,6 +322,9 @@
 		}
 	},
 	"src/features/modern-demo/ModernDemoPage.js": {
+		"no-restricted-imports": {
+			"count": 3
+		},
 		"no-restricted-syntax": {
 			"count": 2
 		}
@@ -201,8 +339,23 @@
 			"count": 2
 		}
 	},
+	"src/features/notifications/hooks/useMarkAllAsRead.js": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
+	"src/features/notifications/hooks/useMarkAsRead.js": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
 	"src/features/playlist/components/FilmList.jsx": {
 		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/playlist/components/PlaylistPage.jsx": {
+		"no-restricted-imports": {
 			"count": 1
 		}
 	},
@@ -211,8 +364,18 @@
 			"count": 3
 		}
 	},
+	"src/features/profile/components/ProfilePage.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
 	"src/features/profile/components/sections/AboutSection.jsx": {
 		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/profile/components/sections/NotesSection.test.jsx": {
+		"no-unused-vars": {
 			"count": 1
 		}
 	},
@@ -235,12 +398,20 @@
 		"no-restricted-syntax": {
 			"count": 1
 		},
+		"no-unused-vars": {
+			"count": 1
+		},
 		"react-hooks/use-memo": {
 			"count": 1
 		}
 	},
 	"src/features/search/components/SelectedFilters.jsx": {
 		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/search/searchState.js": {
+		"no-unused-vars": {
 			"count": 1
 		}
 	},
@@ -258,6 +429,14 @@
 	"src/features/shared/components/CheckboxGroup/CheckboxGroup.jsx": {
 		"no-restricted-syntax": {
 			"count": 2
+		},
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/ConfirmationDialog/ConfirmationDialogContent.test.jsx": {
+		"no-unused-vars": {
+			"count": 1
 		}
 	},
 	"src/features/shared/components/DateChooserField/DateChooserField.jsx": {
@@ -279,6 +458,9 @@
 	"src/features/shared/components/Dropdown/Dropdown.jsx": {
 		"no-restricted-syntax": {
 			"count": 1
+		},
+		"no-unused-vars": {
+			"count": 1
 		}
 	},
 	"src/features/shared/components/EditorField/EditorField.jsx": {
@@ -297,6 +479,14 @@
 	"src/features/shared/components/MovieItem/MovieItem.jsx": {
 		"no-restricted-syntax": {
 			"count": 3
+		},
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/features/shared/components/PasswordDialog/PasswordDialog.jsx": {
+		"no-restricted-imports": {
+			"count": 1
 		}
 	},
 	"src/features/shared/components/Popup/Popup.jsx": {
@@ -362,6 +552,11 @@
 			"count": 1
 		}
 	},
+	"src/features/shared/components/UploadMedia/fields/FinalFields.jsx": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
 	"src/features/shared/components/UploadMedia/fields/OtherFields.jsx": {
 		"no-restricted-syntax": {
 			"count": 10
@@ -377,9 +572,17 @@
 			"count": 1
 		}
 	},
+	"src/features/shared/components/UploadMedia/hooks/useSpritePolling.js": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
 	"src/features/shared/components/UploadMediaItem/UploadMediaItem.jsx": {
 		"no-restricted-syntax": {
 			"count": 2
+		},
+		"no-unused-vars": {
+			"count": 1
 		}
 	},
 	"src/features/shared/components/UserRoleBadge/UserRoleBadge.jsx": {
@@ -395,8 +598,18 @@
 			"count": 1
 		}
 	},
+	"src/features/shared/utils/api.js": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
 	"src/features/shared/utils/formatRelativeTime.js": {
 		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/features/user-settings/hooks/useUpdateNotificationPreferences.js": {
+		"no-restricted-imports": {
 			"count": 1
 		}
 	},
@@ -405,16 +618,42 @@
 			"count": 1
 		}
 	},
+	"src/features/video-viewer/comments/hooks/useDeleteComment.js": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/comments/hooks/useSubmitComment.js": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
 	"src/features/video-viewer/components/actions/MediaActions.jsx": {
+		"no-restricted-imports": {
+			"count": 4
+		},
 		"no-restricted-syntax": {
 			"count": 3
 		}
 	},
 	"src/features/video-viewer/components/actions/MediaLikeIcon.jsx": {
+		"no-restricted-imports": {
+			"count": 8
+		},
 		"no-restricted-syntax": {
 			"count": 7
 		},
 		"react-hooks/exhaustive-deps": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/actions/MediaReportButton.jsx": {
+		"no-restricted-imports": {
+			"count": 3
+		}
+	},
+	"src/features/video-viewer/components/actions/MediaSaveButton.jsx": {
+		"no-restricted-imports": {
 			"count": 1
 		}
 	},
@@ -423,19 +662,48 @@
 			"count": 1
 		}
 	},
+	"src/features/video-viewer/components/actions/OtherMediaDownloadLink.jsx": {
+		"no-restricted-imports": {
+			"count": 2
+		}
+	},
 	"src/features/video-viewer/components/actions/VideoMediaDownloadLink.jsx": {
+		"no-restricted-imports": {
+			"count": 3
+		},
 		"no-restricted-syntax": {
 			"count": 1
 		}
 	},
+	"src/features/video-viewer/components/actions/media-save/PlaylistCreationForm.jsx": {
+		"no-restricted-imports": {
+			"count": 3
+		}
+	},
+	"src/features/video-viewer/components/actions/media-save/PlaylistsSelection.jsx": {
+		"no-restricted-imports": {
+			"count": 3
+		}
+	},
 	"src/features/video-viewer/components/actions/media-share/MediaShareEmbed.jsx": {
+		"no-restricted-imports": {
+			"count": 5
+		},
 		"no-restricted-syntax": {
 			"count": 3
 		}
 	},
 	"src/features/video-viewer/components/actions/media-share/MediaShareOptions.jsx": {
+		"no-restricted-imports": {
+			"count": 4
+		},
 		"no-restricted-syntax": {
 			"count": 2
+		}
+	},
+	"src/features/video-viewer/components/actions/media-share/MediaShareOptions.test.jsx": {
+		"no-restricted-imports": {
+			"count": 1
 		}
 	},
 	"src/features/video-viewer/components/actions/media-share/NavigationContentApp.jsx": {
@@ -459,7 +727,15 @@
 			"count": 2
 		}
 	},
+	"src/features/video-viewer/components/info/ViewerInfo.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
 	"src/features/video-viewer/components/info/ViewerInfoContent.jsx": {
+		"no-restricted-imports": {
+			"count": 8
+		},
 		"no-restricted-syntax": {
 			"count": 3
 		},
@@ -467,14 +743,78 @@
 			"count": 1
 		}
 	},
+	"src/features/video-viewer/components/info/ViewerInfoContent.test.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/info/ViewerInfoTitleBanner.jsx": {
+		"no-restricted-imports": {
+			"count": 4
+		}
+	},
+	"src/features/video-viewer/components/info/ViewerInfoTitleBanner.test.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/info/ViewerInfoVideoTitleBanner.jsx": {
+		"no-restricted-imports": {
+			"count": 3
+		}
+	},
+	"src/features/video-viewer/components/page/VideoViewerPage.jsx": {
+		"no-restricted-imports": {
+			"count": 9
+		}
+	},
+	"src/features/video-viewer/components/page/VideoViewerPage.test.jsx": {
+		"no-restricted-imports": {
+			"count": 2
+		}
+	},
 	"src/features/video-viewer/components/sidebar/AutoPlay.jsx": {
+		"no-restricted-imports": {
+			"count": 3
+		},
 		"no-restricted-syntax": {
 			"count": 2
 		}
 	},
 	"src/features/video-viewer/components/sidebar/RelatedMedia.jsx": {
+		"no-restricted-imports": {
+			"count": 2
+		},
 		"no-restricted-syntax": {
 			"count": 2
+		}
+	},
+	"src/features/video-viewer/components/sidebar/ViewerSidebar.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/sidebar/ViewerSidebar.test.jsx": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/sidebar/playlist-view/actions.js": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/sidebar/playlist-view/index.jsx": {
+		"no-restricted-imports": {
+			"count": 6
+		},
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/components/sidebar/playlist-view/store.js": {
+		"no-restricted-imports": {
+			"count": 3
 		}
 	},
 	"src/features/video-viewer/private-journal/PrivateJournalSection.jsx": {
@@ -490,8 +830,98 @@
 			"count": 1
 		}
 	},
+	"src/features/video-viewer/private-journal/hooks/api.js": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
+	"src/features/video-viewer/private-journal/hooks/useDeletePrivateJournalNote.js": {
+		"no-restricted-imports": {
+			"count": 1
+		}
+	},
 	"src/features/video-viewer/utils/mediaCardMetadata.js": {
 		"no-restricted-syntax": {
+			"count": 1
+		}
+	},
+	"src/static/js/_helpers.test.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/classes/BrowserCache.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/classes/PlayerRecommendedMedia.js": {
+		"no-unused-vars": {
+			"count": 3
+		}
+	},
+	"src/static/js/classes/UpNextLoaderView.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/classes_instances/components-renderer.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/contexts/LayoutContext.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/functions/addPageMetadata.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/functions/deleteRequest.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/functions/getRequest.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/functions/postRequest.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/functions/publishedOnDate.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/functions/putRequest.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/functions/quickSort.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/mediacms/api.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/stores/LayoutStore.js": {
+		"no-unused-vars": {
+			"count": 1
+		}
+	},
+	"src/static/js/stores/ThemeStore.js": {
+		"no-unused-vars": {
 			"count": 1
 		}
 	}

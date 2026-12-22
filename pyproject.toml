@@ -17,6 +17,7 @@ dependencies = [
     "django-redis==7.0.0",
     "django==6.1.4",
     "djangorestframework==3.18.3",
+    "drf-spectacular==0.30.0",
     "psycopg2-binary==2.9.13",
     "filetype==1.2.0",
     "m3u8==6.0.0",
@@ -142,6 +143,30 @@ known-first-party = ["cms", "files", "users", "uploader", "actions", "email_deli
 quote-style = "double"
 indent-style = "space"
 line-ending = "lf"
+
+# ── basedpyright (type checker) ────────────────────────────
+# .basedpyright/baseline.json holds the errors the code had when the checker
+# was adopted, so only new errors fail. Fixed errors drop out of the baseline
+# when basedpyright runs; commit that change. Standard mode, not basic: basic
+# hides only 57 of the 2781 errors, while the Django noise, mostly
+# reportAttributeAccessIssue on managers and model fields without django-stubs,
+# is the same in both.
+[tool.basedpyright]
+include = ["files", "users", "cms", "uploader", "actions", "events", "email_delivery", "scripts"]
+exclude = [
+    "**/migrations/**",
+    "frontend",
+    "static_collected",
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*",
+    # Runs with `uv run --with playwright`, so its import resolves only where
+    # playwright happens to be installed.
+    "scripts/snapshot_design_templates.py",
+]
+typeCheckingMode = "standard"
+pythonVersion = "3.14"
+pythonPlatform = "Linux"
 
 [tool.uv.sources]
 django-tinymce = { git = "https://github.com/jazzband/django-tinymce.git", rev = "6b413f4e9bdedb9268c8ef25886fdfc994780097" }

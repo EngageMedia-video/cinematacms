@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 
 // Global styles.scss is loaded as a render-blocking <link> in root.html, so it
 // is not imported here (that caused a flash of unstyled content on slow links).

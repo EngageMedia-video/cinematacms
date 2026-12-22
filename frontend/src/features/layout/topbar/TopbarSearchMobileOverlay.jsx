@@ -1,5 +1,3 @@
-import React from 'react';
-
 import { GlobalSearchMobileOverlay } from '../../global-search';
 import useTopbarStore from './useTopbarStore';
 

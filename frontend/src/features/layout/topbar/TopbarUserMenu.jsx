@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 
 import LinksContext from '../../../static/js/contexts/LinksContext';
 import UserContext from '../../../static/js/contexts/UserContext';

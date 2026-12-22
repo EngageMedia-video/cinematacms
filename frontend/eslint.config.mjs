@@ -258,6 +258,13 @@ const legacyTailwindImport = {
 	message: 'A legacy component must not import tailwind.css. Build the component under features/ instead.',
 };
 
+// A leading underscore marks a binding as deliberately unused.
+const unusedVarsOptions = {
+	argsIgnorePattern: '^_',
+	caughtErrorsIgnorePattern: '^_',
+	varsIgnorePattern: '^_',
+};
+
 // templates/config/index.html defines MediaCMS; templates/root.html loads the video.js UMD build.
 const pageGlobals = {
 	MediaCMS: 'readonly',
@@ -266,7 +273,7 @@ const pageGlobals = {
 
 export default [
 	{
-		ignores: ['build/**', 'node_modules/**', 'packages/**', 'config/**', 'scripts/**'],
+		ignores: ['build/**', 'node_modules/**', 'packages/*/dist/**', 'config/**', 'scripts/**'],
 	},
 
 	{
@@ -322,10 +329,16 @@ export default [
 							group: ['**/stores/*'],
 							message: 'Modern track must use Zustand stores (useFooStore.js), not legacy Flux stores.',
 						},
+						{
+							regex: '(^|/)static/js(/|$)',
+							message:
+								'Modern track must not import from legacy src/static/js/. Move the code into src/features/shared/ and import it from there. See CODING_STANDARDS.md.',
+						},
 					],
 				},
 			],
 			'no-restricted-syntax': ['error', ...rawColorSelectors, ...featureSelectorsExceptRawColor],
+			'no-unused-vars': ['error', unusedVarsOptions],
 			'prefer-regex-literals': 'error',
 		},
 	},
@@ -378,15 +391,51 @@ export default [
 			],
 			'no-restricted-syntax': ['error', legacyTailwindImport, ...rawHtmlSelectors, ...analyticsSelectors],
 			'no-undef': 'error',
-			'no-unused-vars': [
-				'warn',
-				{
-					argsIgnorePattern: '^_',
-					caughtErrorsIgnorePattern: '^_',
-					varsIgnorePattern: '^_',
-				},
-			],
+			'no-unused-vars': ['warn', unusedVarsOptions],
 			'no-debugger': 'warn',
+		},
+	},
+
+	// The rest of the legacy track, the page entry points, and the workspace packages.
+	// Violations that predate these rules are listed in eslint-suppressions.json; new ones fail.
+	{
+		files: ['src/static/js/**/*.{js,jsx}', 'src/entries/**/*.{js,jsx}', 'packages/**/*.{js,jsx,mjs}'],
+		ignores: ['src/static/js/pages/**', 'src/static/js/components/**'],
+		languageOptions: {
+			globals: {
+				...globals.browser,
+				...globals.node,
+				...globals.vitest,
+				...pageGlobals,
+			},
+		},
+		rules: {
+			'no-restricted-syntax': ['error', ...rawHtmlSelectors, ...analyticsSelectors],
+			'no-undef': 'error',
+			'no-unused-vars': ['error', unusedVarsOptions],
+		},
+	},
+
+	// Tests call the tracker directly to check it.
+	{
+		files: ['src/static/js/**/*.test.js', 'src/entries/**/*.test.js'],
+		ignores: ['src/static/js/pages/**', 'src/static/js/components/**'],
+		rules: {
+			'no-restricted-syntax': ['error', ...rawHtmlSelectors],
+		},
+	},
+
+	// static/js/cinemata-analytics.js is a Django static script outside frontend/, so
+	// lint:static runs ESLint from the repository root, where this pattern matches it.
+	{
+		files: ['static/js/cinemata-analytics.js'],
+		languageOptions: {
+			sourceType: 'script',
+			globals: globals.browser,
+		},
+		rules: {
+			'no-undef': 'error',
+			'no-unused-vars': ['error', unusedVarsOptions],
 		},
 	},
 ];

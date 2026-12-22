@@ -17,6 +17,7 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
+from drf_spectacular.utils import extend_schema
 from rest_framework import permissions, status
 from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied
@@ -32,6 +33,7 @@ from rest_framework.views import APIView
 
 from cms.creator_analytics import RANGES, AnalyticsUnavailable, cms_media_totals, creator_analytics
 from cms.custom_pagination import SmallPreviewPagination
+from cms.openapi import paginated
 from cms.permissions import IsUserOrManager
 from cms.playback_analytics import playback_figures
 from cms.ui_variant import resolve_template
@@ -876,6 +878,7 @@ class UserList(APIView):
     permission_classes = (permissions.IsAuthenticatedOrReadOnly,)
     parser_classes = (JSONParser, MultiPartParser, FormParser, FileUploadParser)
 
+    @extend_schema(responses=paginated(UserSerializer))
     def get(self, request, format=None):
         # SmallPreviewPagination: default page_size remains 50; ?page_size=
         # up to 10 is honoured for preview callers (e.g. global-search).
@@ -966,6 +969,7 @@ class MentionSuggestionList(APIView):
 
     MAX_RESULTS = 10
 
+    @extend_schema(responses=MentionSuggestionSerializer(many=True))
     def get(self, request, format=None):
         users = User.objects.filter(is_active=True, allow_mentions=True).exclude(pk=request.user.pk)
 
@@ -1009,6 +1013,7 @@ class UserDetail(APIView):
         except User.DoesNotExist:
             return Response({"detail": "user does not exist"}, status=status.HTTP_400_BAD_REQUEST)
 
+    @extend_schema(responses=UserDetailSerializer)
     def get(self, request, username, format=None):
         # Get user details
         user = self.get_user(username)
@@ -1018,6 +1023,7 @@ class UserDetail(APIView):
         serializer = UserDetailSerializer(user, context={"request": request})
         return Response(serializer.data)
 
+    @extend_schema(request=UserDetailSerializer, responses={201: UserDetailSerializer})
     def post(self, request, uid, format=None):
         # USER
         user = self.get_user(uid)
@@ -1035,6 +1041,7 @@ class UserDetail(APIView):
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @extend_schema(responses=UserDetailSerializer)
     def put(self, request, uid, format=None):
         # ADMIN
         user = self.get_user(uid)
@@ -1173,6 +1180,7 @@ class UserPrivateJournalList(APIView):
 
     permission_classes = (permissions.IsAuthenticated,)
 
+    @extend_schema(responses=paginated(ProfilePrivateJournalNoteSerializer))
     def get(self, request, username):
         if request.user.username != username:
             return Response(

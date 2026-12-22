@@ -1,4 +1,4 @@
-import React, { useContext } from 'react';
+import { useContext } from 'react';
 
 import ThemeContext from '../../../../static/js/contexts/ThemeContext';
 import { SegmentButton } from '../../../shared/components/SegmentButton/SegmentButton';

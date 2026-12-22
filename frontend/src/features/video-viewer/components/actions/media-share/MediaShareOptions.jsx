@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useRef } from 'react';
+import { useContext, useEffect, useMemo, useRef } from 'react';
 import PropTypes from 'prop-types';
 
 import ShareOptionsContext from '../../../../../static/js/contexts/ShareOptionsContext';

@@ -1,5 +1,3 @@
-import React from 'react';
-
 import { Icon } from '../../shared/components/Icon';
 import { Link } from '../../shared/components/Link/Link';
 import { cn } from '../../shared/utils/classNames';
