@@ -320,6 +320,15 @@ CACHES = {
     }
 }
 
+# The WebSocket process (cms/asgi.py) shares messages between its connections
+# through the Redis that already holds the cache.
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {"hosts": [REDIS_LOCATION]},
+    }
+}
+
 SESSION_ENGINE = "django.contrib.sessions.backends.cache"
 SESSION_CACHE_ALIAS = "default"
 USE_I18N = True

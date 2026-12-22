@@ -56,6 +56,7 @@ server {
 
     include /etc/nginx/snippets/cinematacms-metrics.conf;
     include /etc/nginx/snippets/cinematacms-rate-limits.conf;
+    include /etc/nginx/snippets/cinematacms-websocket.conf;
 
     location / {
 
@@ -124,6 +125,7 @@ server {
 
     include /etc/nginx/snippets/cinematacms-metrics.conf;
     include /etc/nginx/snippets/cinematacms-rate-limits.conf;
+    include /etc/nginx/snippets/cinematacms-websocket.conf;
 
     location / {
 
