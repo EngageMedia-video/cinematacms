@@ -24,7 +24,7 @@ from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from files.models import Category, Language, Media
+from files.models import Category, EncodeProfile, Encoding, Language, Media
 from users.models import User
 
 
@@ -528,7 +528,9 @@ class CreateHlsVersionedDirectoryTests(TestCase):
             ):
                 self.assertTrue(tasks.create_hls(self.media.friendly_token))
             mock_run.assert_not_called()
-            mock_apply_async.assert_not_called()
+            mock_apply_async.assert_called_once_with(
+                args=[self.media.friendly_token], kwargs={"follow_up": True}, countdown=tasks.HLS_LOCK_TIMEOUT
+            )
             self.assertEqual(cache.get(pending_key), "1")
         finally:
             cache.delete(lock_key)
@@ -552,6 +554,76 @@ class CreateHlsVersionedDirectoryTests(TestCase):
 
         mock_apply_async.assert_called_once_with(args=[self.media.friendly_token])
         self.assertIsNone(cache.get(pending_key))
+
+    def test_request_the_holder_never_saw_is_served_by_the_follow_up_check(self):
+        # The holder released after its last look at the pending flag, or died holding the lock.
+        from files import tasks
+
+        lock_key = f"create_hls_lock_{self.media.uid.hex}"
+        cache.add(lock_key, "holder", timeout=tasks.HLS_LOCK_TIMEOUT)
+        with patch("files.tasks.create_hls.apply_async") as mock_apply_async:
+            self.assertTrue(tasks.create_hls(self.media.friendly_token))
+        follow_up = mock_apply_async.call_args
+        cache.delete(lock_key)  # released without dispatching, or expired
+
+        with (
+            patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master) as mock_run,
+            patch("files.tasks.create_hls.apply_async") as mock_follow_up_async,
+        ):
+            self.assertTrue(tasks.create_hls(*follow_up.kwargs["args"], **follow_up.kwargs["kwargs"]))
+
+        mock_run.assert_called_once()
+        mock_follow_up_async.assert_not_called()
+        self.media.refresh_from_db()
+        self.assertTrue(os.path.exists(self.media.hls_file_path))
+
+    def test_a_follow_up_that_waited_hours_in_the_queue_still_finds_the_request(self):
+        from files import tasks
+
+        cache.add(f"create_hls_lock_{self.media.uid.hex}", "holder", timeout=tasks.HLS_LOCK_TIMEOUT)
+        with (
+            patch("files.tasks.create_hls.apply_async") as mock_apply_async,
+            patch.object(tasks.hls_coordination_cache, "set", wraps=tasks.hls_coordination_cache.set) as mock_set,
+        ):
+            self.assertTrue(tasks.create_hls(self.media.friendly_token))
+
+        queue_wait = mock_set.call_args.kwargs["timeout"] - mock_apply_async.call_args.kwargs["countdown"]
+        self.assertGreater(queue_wait, 12 * 60 * 60)
+
+    def test_follow_up_check_does_nothing_once_the_holder_ran_the_follow_up(self):
+        from files import tasks
+
+        with patch("files.tasks.subprocess.run") as mock_run:
+            self.assertTrue(tasks.create_hls(self.media.friendly_token, follow_up=True))
+
+        mock_run.assert_not_called()
+        self.media.refresh_from_db()
+        self.assertFalse(self.media.hls_file)
+
+    def test_rendition_published_while_a_run_waits_for_the_lock_is_included(self):
+        from files import tasks
+
+        newer_profile = EncodeProfile.objects.create(  # pyright: ignore[reportAttributeAccessIssue]
+            name="h264_1080", extension="mp4", codec="h264", resolution=1080
+        )
+        claim = tasks.hls_coordination_cache.add
+
+        def claim_after_a_newer_rendition_commits(*args, **kwargs):
+            Encoding.objects.create(  # pyright: ignore[reportAttributeAccessIssue]
+                media=self.media, profile=newer_profile, status="success", media_file="encoded/newer.mp4"
+            )
+            return claim(*args, **kwargs)
+
+        with (
+            patch.object(tasks.hls_coordination_cache, "add", side_effect=claim_after_a_newer_rendition_commits),
+            # Saving the rendition queues create_hls, which eager Celery would run inside this run.
+            patch("files.tasks.create_hls.delay"),
+            patch("files.tasks.subprocess.run", side_effect=self._fake_run_writing_master) as mock_run,
+        ):
+            self.assertTrue(tasks.create_hls(self.media.friendly_token))
+
+        command = mock_run.call_args.args[0]
+        self.assertEqual(sum(part.endswith("encoded/newer.mp4") for part in command), 1)
 
     def test_removal_stays_within_uid_directory(self):
         from files import tasks

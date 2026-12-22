@@ -7,6 +7,7 @@ import tempfile
 import threading
 from contextlib import ExitStack
 from datetime import timedelta
+from typing import Any
 from unittest import skipUnless
 from unittest.mock import patch
 
@@ -17,7 +18,7 @@ from django.db.models.signals import post_save
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
-from files import helpers, models
+from files import helpers, models, tasks
 from files.models import EncodeProfile, Encoding, Media, encoding_file_save
 from files.tasks import EncodingTask, recover_stalled_chunk_groups
 from files.tests.helpers import create_test_media, create_test_user
@@ -454,6 +455,60 @@ class ChunkFinalisationRaceTests(TransactionTestCase):
         self.assertEqual(len(concat_calls(run_command)), 2)
         self.assertEqual(Encoding.objects.filter(media=self.media, chunk=True, status="success").count(), CHUNK_COUNT)
         self.assertFalse(Encoding.objects.filter(media=self.media, profile=self.profile, chunk=False).exists())
+
+    def test_a_merge_stopped_by_worker_shutdown_is_left_for_recovery(self):
+        # A warm shutdown sends SIGTERM to every ffmpeg in the worker's session, the merge's concat too,
+        # while the last chunk's encode task is still merging. ffmpeg then exits 255.
+        rows: Any = Encoding.objects  # pyright: ignore[reportAttributeAccessIssue]
+        last_chunk = rows.filter(chunk=True).order_by("pk").last()
+        last_chunk.media_file.delete(save=False)
+        rows.filter(pk=last_chunk.pk).update(status="pending", media_file="")
+
+        def concat_stopped_by_sigterm(command):
+            return {"error": "Exiting normally, received signal 15."}
+
+        stack, run_command = self._merging(run_command=concat_stopped_by_sigterm)
+        with stack:
+            self._run_encode_task_as_the_worker_does(last_chunk)
+
+        self.assertEqual(len(concat_calls(run_command)), 1)
+        last_chunk.refresh_from_db()
+        self.assertIn("concat_failed", last_chunk.logs)
+        self.assertEqual(last_chunk.filename, os.path.basename(last_chunk.media_file.name))
+        self.assertTrue(last_chunk.size)
+        self.assertEqual(rows.filter(media=self.media, chunk=True, status="success").count(), CHUNK_COUNT)
+        self.assertFalse(rows.filter(media=self.media, profile=self.profile, chunk=False).exists())
+        self.assertEqual(len(models.chunk_groups_awaiting_merge()), 1)
+
+        self._recover_stalled_groups()
+
+        self._assert_one_merged_rendition()
+
+    def _run_encode_task_as_the_worker_does(self, chunk):
+        """Run encode_media for a chunk with ffmpeg stubbed, calling on_failure on an exception as Celery does."""
+
+        class FinishedEncoder:
+            def encode(self, command):
+                with open(command[-1], "wb") as output_file:
+                    output_file.write(b"encoded chunk")
+                yield "encoded"
+
+        def one_pass(*args, output_filename, **kwargs):
+            return [[settings.FFMPEG_COMMAND, output_filename]]
+
+        task_args = (self.media.friendly_token, self.profile.id, chunk.id, "https://example.test/encoding")
+        task_kwargs = {"force": True, "chunk": True, "chunk_file_path": chunk.chunk_file_path}
+        with (
+            patch("files.tasks.produce_ffmpeg_commands", side_effect=one_pass),
+            patch("files.tasks.FFmpegBackend", FinishedEncoder),
+            patch("files.tasks.media_file_info", return_value={"is_video": True}),
+            patch("files.tasks.kill_ffmpeg_process"),
+        ):
+            encode_media: Any = tasks.encode_media
+            try:
+                encode_media(*task_args, **task_kwargs)
+            except Exception as error:
+                encode_media.on_failure(error, "task-id", task_args, task_kwargs, None)
 
     def test_a_merge_that_is_the_full_rendition_is_accepted(self):
         merged_path = os.path.join(self.tmpdir.name, "merged.mp4")

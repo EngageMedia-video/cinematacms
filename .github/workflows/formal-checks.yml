@@ -1,0 +1,97 @@
+# Model-checks docs/technical/formal/ChunkedEncoding.tla with TLC. Java runs only here, never in ci.yml.
+# docs/technical/statecharts/chunked-encoding.md explains the model and how to run it locally.
+name: Formal checks
+
+on:
+  pull_request:
+    paths:
+      - "docs/technical/formal/**"
+      - ".github/workflows/formal-checks.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docs/technical/formal/**"
+      - ".github/workflows/formal-checks.yml"
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TLA_TOOLS_VERSION: "1.8.0"
+  TLA_TOOLS_SHA256: "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
+
+jobs:
+  tlc:
+    name: TLC ${{ matrix.config }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The protocol as the code implements it: no invariant or property may fail.
+          - config: ChunkedEncoding.cfg
+            passes: true
+            expect: "Model checking completed. No error has been found."
+          # Each variant removes one fix or allows one fault, and TLC must find the violation it
+          # causes. A variant that passes means the model no longer checks what it claims to.
+          - config: variants/NoRetryableMergeFix.cfg
+            passes: false
+            expect: "Temporal property RenditionPublished was violated"
+          - config: variants/NoHlsFollowUp.cfg
+            passes: false
+            expect: "Temporal property HlsCatchesUp was violated"
+          - config: variants/NoHlsFreshRead.cfg
+            passes: false
+            expect: "Action property HlsNeverRegresses is violated"
+          - config: variants/CrashBeforeRunning.cfg
+            passes: false
+            expect: "Temporal properties SlotsReleased and RenditionPublished were violated"
+          - config: variants/LiveExpiry.cfg
+            passes: false
+            expect: "Invariant NoConcurrentMerge is violated"
+    defaults:
+      run:
+        working-directory: docs/technical/formal
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Download tla2tools.jar and verify its checksum
+        run: |
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/tla2tools.jar" \
+            "https://github.com/tlaplus/tlaplus/releases/download/v${TLA_TOOLS_VERSION}/tla2tools.jar"
+          echo "${TLA_TOOLS_SHA256}  $RUNNER_TEMP/tla2tools.jar" | sha256sum --check --strict
+
+      - name: Run TLC
+        env:
+          CONFIG: ${{ matrix.config }}
+          PASSES: ${{ matrix.passes }}
+          EXPECT: ${{ matrix.expect }}
+        run: |
+          set +e
+          java -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -workers auto \
+            -metadir "$RUNNER_TEMP/tlc-states" -config "$CONFIG" ChunkedEncoding.tla | tee "$RUNNER_TEMP/tlc.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$PASSES" = "true" ] && [ "$status" -ne 0 ]; then
+            echo "::error::TLC exited with $status on $CONFIG"
+            exit 1
+          fi
+          if ! grep --quiet --fixed-strings "$EXPECT" "$RUNNER_TEMP/tlc.log"; then
+            echo "::error::TLC did not report \"$EXPECT\" on $CONFIG (exit $status)"
+            exit 1
+          fi

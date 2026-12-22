@@ -95,14 +95,16 @@ MP4HLS_SUBPROCESS_TIMEOUT = 600
 # Keep the per-media create_hls lock longer than the subprocess timeout so a
 # valid near-timeout run can still save and clean up while holding its token.
 HLS_LOCK_TIMEOUT = MP4HLS_SUBPROCESS_TIMEOUT + 120
-HLS_PENDING_RETRY_TIMEOUT = HLS_LOCK_TIMEOUT * 2
+# Outlives the delayed follow-up's countdown plus a long wait in the long_tasks queue. A follow-up that
+# starts after the marker expired would skip the rebuild.
+HLS_PENDING_RETRY_TIMEOUT = 24 * 60 * 60
 # A subprocess timeout is often deterministic (input too large for the ceiling).
 # Retry it a bounded number of times with a delay instead of the immediate
 # overlap retry used for lock contention, so a bad input cannot loop a worker
 # for MP4HLS_SUBPROCESS_TIMEOUT seconds indefinitely.
 HLS_TIMEOUT_MAX_RETRIES = 2
 HLS_TIMEOUT_RETRY_DELAY = 60
-HLS_TIMEOUT_RETRY_KEY_TIMEOUT = HLS_PENDING_RETRY_TIMEOUT
+HLS_TIMEOUT_RETRY_KEY_TIMEOUT = HLS_LOCK_TIMEOUT * 2
 
 VALID_USER_ACTIONS = [action for action, name in USER_MEDIA_ACTIONS]
 
@@ -615,6 +617,7 @@ def encode_media(
 
         success = False
         encoding.status = "fail"
+        update_fields = ["status", "logs", "progress", "total_run_time", "update_date"]
         if os.path.exists(tf) and os.path.getsize(tf) != 0:
             ret = media_file_info(tf)
             if ret.get("is_video") or ret.get("is_audio"):
@@ -624,18 +627,29 @@ def encode_media(
                 with open(tf, "rb") as f:
                     myfile = File(f)
                     output_name = f"{get_file_name(original_media_path)}.{profile.extension}"
-                    encoding.media_file.save(content=myfile, name=output_name)
-                encoding.total_run_time = (encoding.update_date - encoding.add_date).seconds
+                    encoding.media_file.save(content=myfile, name=output_name, save=False)
+                encoding.total_run_time = max(  # pyright: ignore[reportAttributeAccessIssue]
+                    0,
+                    int((timezone.now() - encoding.add_date).total_seconds()),  # pyright: ignore[reportOperatorIssue]
+                )
+                update_fields.extend(["media_file", "filename", "size"])
 
         try:
-            encoding.save(update_fields=["status", "logs", "progress", "total_run_time"])
+            encoding.save(update_fields=update_fields)
         except (Encoding.DoesNotExist, django.db.DatabaseError) as e:
-            logger.warning(
-                f"Failed to save final encoding state for encoding {encoding.id}: {e}. Media may have been deleted."
-            )
-        else:
-            if success and not chunk:
-                _retire_superseded_encodings(encoding)
+            stored = Encoding.objects.filter(pk=encoding.pk)  # pyright: ignore[reportAttributeAccessIssue]
+            stored_status = stored.values_list("status", flat=True).first()
+            if stored_status != encoding.status:
+                record_encoding_failure(f"could not save the final encoding state: {e}")
+                if success:
+                    # No row names this file, so nothing else removes it.
+                    encoding.media_file.delete(save=False)  # pyright: ignore[reportAttributeAccessIssue]
+                if stored_status is None:
+                    return False  # deleted with its media
+                raise  # on_failure marks the encoding failed
+            logger.warning(f"Encoding {encoding.pk} is saved, but a step that runs after the save failed: {e}")
+        if success and not chunk:
+            _retire_superseded_encodings(encoding)
 
         record_encoding_outcome(success)
         return success
@@ -880,7 +894,7 @@ def produce_sprite_from_video(friendly_token):
 
 
 @task(name="create_hls", queue="long_tasks")
-def create_hls(friendly_token):
+def create_hls(friendly_token, follow_up=False):
     if not hasattr(settings, "MP4HLS_COMMAND"):
         logger.error("Bento4 mp4hls command is missing from configuration")
         record_domain_outcome("hls", "failed", "configuration_error")
@@ -913,21 +927,43 @@ def create_hls(friendly_token):
     lock_key = f"create_hls_lock_{p}"
     pending_key = f"create_hls_pending_{p}"
     timeout_retry_key = f"create_hls_timeout_retries_{p}"
+    if follow_up and not hls_coordination_cache.get(pending_key):
+        return True  # a lock holder ran the follow-up when it released the lock
     lock_token = produce_friendly_token()
     if not hls_coordination_cache.add(lock_key, lock_token, timeout=HLS_LOCK_TIMEOUT):
         hls_coordination_cache.set(pending_key, "1", timeout=HLS_PENDING_RETRY_TIMEOUT)
+        # The holder runs the follow-up when it releases the lock, but misses this request when it
+        # lands after the holder's last look at the pending flag, or when the holder dies. This
+        # check runs once the holder's lock has released or expired, and catches both.
+        create_hls.apply_async(  # pyright: ignore[reportCallIssue]
+            args=[friendly_token], kwargs={"follow_up": True}, countdown=HLS_LOCK_TIMEOUT
+        )
         logger.info("create_hls already running for media %s, queued follow-up run", friendly_token)
         record_domain_outcome("hls", "retried", "lock_held")
         return True
 
     try:
+        # When running as a delayed follow-up, clear the pending marker before reading state
+        # so this run satisfies prior requests without scheduling a duplicate pass, while
+        # requests arriving after this point still set pending_key and trigger one follow-up.
+        if follow_up:
+            hls_coordination_cache.delete(pending_key)
+        try:
+            media.refresh_from_db()
+        except Media.DoesNotExist:  # pyright: ignore[reportAttributeAccessIssue]
+            logger.info("media %s deleted before create_hls started", friendly_token)
+            record_domain_outcome("hls", "failed", "media_not_found")
+            return False
+
         version = produce_friendly_token()
         output_dir = os.path.join(uid_dir, version)
         # mp4hls creates output_dir itself with os.mkdir and exits 1 if it
         # already exists (unless --force), so only the parent may be created here.
         os.makedirs(uid_dir, exist_ok=True)
 
-        files = [f.media_file.path for f in encodings if f.media_file]
+        # Query again under the lock, so a run whose first query predates an overlapping run's
+        # commit cannot publish the older set of renditions after it.
+        files = [f.media_file.path for f in encodings.all() if f.media_file]
         encryption_flags = []
         new_encryption_key = None
         if media.is_encrypted:
@@ -2042,7 +2078,7 @@ def _apply_visibility_schedules_inner():
                 # between the queryset evaluation and this point isn't overwritten.
                 try:
                     media = Media.objects.select_for_update().get(pk=media.pk)
-                except Media.DoesNotExist:
+                except Media.DoesNotExist:  # pyright: ignore[reportAttributeAccessIssue]
                     continue
 
                 expected = media.expected_visibility_state(now)
