@@ -14,6 +14,5 @@ from channels.security.websocket import AllowedHostsOriginValidator  # noqa: E40
 
 from cms.routing import websocket_urlpatterns  # noqa: E402
 
-application = ProtocolTypeRouter(
-    {"websocket": AllowedHostsOriginValidator(AuthMiddlewareStack(URLRouter(websocket_urlpatterns)))}
-)
+websocket_router = URLRouter(websocket_urlpatterns)  # pyright: ignore[reportArgumentType]
+application = ProtocolTypeRouter({"websocket": AllowedHostsOriginValidator(AuthMiddlewareStack(websocket_router))})
