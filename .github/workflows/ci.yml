@@ -135,13 +135,22 @@ jobs:
       # Servers install requirements.txt, the export of uv.lock. pip resolves it
       # on the production Python so the git-pinned django-tinymce is audited too.
       # pip-audit fails on any known advisory, whatever its severity.
-      # CVE-2026-137940 (Pillow ImageMath divide crash) has no fixed release, and
-      # nothing here calls ImageMath. Drop the exception when Pillow ships a fix.
+      # An accepted advisory has no fixed release, and carries the last day it is
+      # ignored. After that day the audit fails until it is fixed or accepted again.
+      # CVE-2026-137940: Pillow ImageMath divide crash; nothing here calls ImageMath.
       - name: Audit Python dependencies
-        run: >-
-          uvx --managed-python --python 3.14 --from 'pip-audit>=2.10,<3'
-          pip-audit --requirement requirements.txt --strict --desc on --progress-spinner off
-          --ignore-vuln CVE-2026-137940
+        run: |
+          ignored=()
+          while read -r advisory last_day; do
+            if [[ ! "$(date -u +%F)" > "$last_day" ]]; then
+              ignored+=(--ignore-vuln "$advisory")
+            fi
+          done <<'ACCEPTED'
+          CVE-2026-137940 2027-02-01
+          ACCEPTED
+          uvx --managed-python --python 3.14 --from 'pip-audit>=2.10,<3' \
+            pip-audit --requirement requirements.txt --strict --desc on --progress-spinner off \
+            "${ignored[@]}"
 
       - name: Setup pnpm
         if: ${{ !cancelled() }}
