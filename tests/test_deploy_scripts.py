@@ -6413,7 +6413,16 @@ if "--write-out" in arguments:
 
 class DeploymentHealthCheckTests(unittest.TestCase):
     HOST = "web1"
-    UNITS = ("mediacms", "nginx", "celery_long", "celery_short", "celery_whisper", "celery_email", "celery_beat")
+    UNITS = (
+        "mediacms",
+        "cinematacms-ws",
+        "nginx",
+        "celery_long",
+        "celery_short",
+        "celery_whisper",
+        "celery_email",
+        "celery_beat",
+    )
     WORKERS = tuple(f"{worker}@web1" for worker in ("short", "long", "whisper", "email"))
     ASSET = "assets/base-abc123.js"
     OK = '{"status": "ok"}'
@@ -6542,6 +6551,17 @@ class DeploymentHealthCheckTests(unittest.TestCase):
         (static_probe,) = [command for command in commands if f"/static/{self.ASSET}" in command]
         self.assertIn("--resolve dev.cinemata.org:443:127.0.0.1", static_probe)
         self.assertTrue(static_probe.endswith(f"https://dev.cinemata.org/static/{self.ASSET}"), static_probe)
+
+    def test_the_health_probes_name_the_site_so_allowed_hosts_may_leave_out_loopback(self):
+        _, commands = self.verify(frontend_host="https://films.example.org:8443/")
+        probes = [command for command in commands if "/health/" in command]
+        self.assertEqual(len(probes), 2)
+        for command in probes:
+            self.assertIn("--header Host: films.example.org --write-out", command)
+
+        for frontend_host in ("", "http://127.0.0.1"):
+            _, commands = self.verify(frontend_host=frontend_host)
+            self.assertFalse([command for command in commands if "Host:" in command], frontend_host)
 
     def test_the_probes_ask_gunicorn_as_https_so_an_ssl_redirect_does_not_answer(self):
         _, commands = self.verify()

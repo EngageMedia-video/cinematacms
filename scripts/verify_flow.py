@@ -583,7 +583,12 @@ def browse(flow, origin, out_dir, inject):
     session = None
     shots = []
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        try:
+            browser = pw.chromium.launch()
+        except Exception as error:
+            raise SetupError(
+                f"cannot start Chromium. Run: uv run --extra e2e playwright install chromium\n{error}"
+            ) from error
         try:
             width, height = VIEWPORTS["desktop"]
             context = browser.new_context(base_url=origin, viewport={"width": width, "height": height})
