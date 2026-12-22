@@ -44,6 +44,8 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from dotenv import dotenv_values
+
 REPO = Path(__file__).resolve().parent.parent
 MANIFEST = REPO / "frontend" / "build" / "production" / "static" / ".vite" / "manifest.json"
 ARTIFACTS = REPO / "artifacts" / "verify"
@@ -191,18 +193,25 @@ def child(argv, env, log_path):
 
 
 def stop_group(proc):
-    if proc.poll() is not None:
-        return
-    for sig, wait in ((signal.SIGTERM, STOP_SECONDS), (signal.SIGKILL, STOP_SECONDS)):
-        try:
-            os.killpg(proc.pid, sig)
-        except ProcessLookupError:
+    """Stop every process in the group, also when its leader has already exited."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        if not signal_group(proc, sig):
             return
-        try:
-            proc.wait(timeout=wait)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+        deadline = time.monotonic() + STOP_SECONDS
+        while time.monotonic() < deadline:
+            if not signal_group(proc, 0):
+                return
+            time.sleep(0.05)
+
+
+def signal_group(proc, sig):
+    """Signal the group; return False when no process is left in it."""
+    proc.poll()  # reaps the leader, which otherwise stays in the group as a zombie
+    try:
+        os.killpg(proc.pid, sig)
+    except ProcessLookupError, PermissionError:  # macOS answers EPERM for a group of zombies
+        return False
+    return True
 
 
 def free_port():
@@ -241,6 +250,11 @@ def base_env():
     env = {k: v for k, v in os.environ.items() if not k.startswith("TEST_DATABASE_")}
     # cms.settings refuses to import without one; cms.test_settings then replaces it.
     env.setdefault("SECRET_KEY", "verify-flow-not-a-secret")
+    # Django loads .env itself, but ensure_database connects before Django starts.
+    dotenv = dotenv_values(REPO / ".env")
+    for name in ("DATABASE_HOST", "DATABASE_PORT", "DATABASE_USER", "DATABASE_PASSWORD"):
+        if (value := dotenv.get(name)) is not None:
+            env.setdefault(name, value)
     env.setdefault("DATABASE_NAME", DEFAULT_DATABASE)
     env.setdefault("REDIS_LOCATION", DEFAULT_REDIS)
     env.setdefault("CELERY_BROKER_URL", env["REDIS_LOCATION"])
