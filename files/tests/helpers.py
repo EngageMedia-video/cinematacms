@@ -2,14 +2,24 @@
 
 import json
 import uuid
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.db import connection
+from django.test import Client
 
 from files.models import Media
 
 User = get_user_model()
+
+
+def new_browser() -> Any:
+    """A client with no cookies, standing in for another browser.
+
+    Typed Any because the checker infers a request, not a response, from Client.get().
+    """
+    return Client()
 
 
 def create_test_user(**kwargs):
@@ -104,3 +114,12 @@ def extract_json_script_payload(content, script_id):
     if body is None:
         return None
     return json.loads(body)
+
+
+def issue_client_token(client, media):
+    """Issue a restricted-media token bound to the test client's session, as the password form would."""
+    from files.token_utils import generate_token
+
+    session = client.session
+    session.save()
+    return generate_token(media, session.session_key)

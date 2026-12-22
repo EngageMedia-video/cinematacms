@@ -3,13 +3,24 @@ Integration tests for the full restricted media flow.
 Tests span multiple units: token issuance → API → file serving → invalidation.
 """
 
+from importlib import import_module
+
+from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.test import Client, RequestFactory, TestCase
 
 from files.secure_media_views import check_media_access_permission
-from files.tests.helpers import create_test_media, create_test_user
-from files.token_utils import generate_token, validate_token
+from files.tests.helpers import create_test_media, create_test_user, new_browser
+from files.token_utils import generate_embed_token, generate_token, validate_token
+
+SESSION = "integration-session"
+
+
+def _saved_session():
+    session = import_module(settings.SESSION_ENGINE).SessionStore()
+    session.save()
+    return session
 
 
 class FullPasswordToTokenFlowTest(TestCase):
@@ -65,11 +76,13 @@ class TokenScopingTest(TestCase):
         self.media_b.save()
 
     def test_token_for_media_a_cannot_access_media_b(self):
-        token_a = generate_token(self.media_a.uid.hex)
-        self.assertTrue(validate_token(token_a, self.media_a.uid.hex))
-        self.assertFalse(validate_token(token_a, self.media_b.uid.hex))
-
         client = Client()
+        session = client.session
+        session.save()
+        token_a = generate_token(self.media_a, session.session_key)
+        self.assertTrue(validate_token(token_a, self.media_a, session.session_key))
+        self.assertFalse(validate_token(token_a, self.media_b, session.session_key))
+
         resp = client.get(f"/api/v1/media/{self.media_b.friendly_token}?token={token_a}")
         self.assertEqual(resp.status_code, 401)
 
@@ -85,44 +98,45 @@ class PasswordChangeInvalidationTest(TestCase):
         self.media_uid = self.media.uid.hex
 
     def test_password_change_invalidates_tokens(self):
-        token = generate_token(self.media_uid)
-        self.assertTrue(validate_token(token, self.media_uid))
+        token = generate_token(self.media, SESSION)
+        self.assertTrue(validate_token(token, self.media, SESSION))
 
         # Change password
         self.media.set_password("changed")
         self.media.save()
 
         # Old token should be invalid
-        self.assertFalse(validate_token(token, self.media_uid))
+        self.assertFalse(validate_token(token, self.media, SESSION))
 
     def test_new_token_works_after_password_change(self):
-        old_token = generate_token(self.media_uid)
+        old_token = generate_token(self.media, SESSION)
 
         self.media.set_password("newpass")
         self.media.save()
 
         # Old token invalid
-        self.assertFalse(validate_token(old_token, self.media_uid))
+        self.assertFalse(validate_token(old_token, self.media, SESSION))
 
         # New token works
-        new_token = generate_token(self.media_uid)
-        self.assertTrue(validate_token(new_token, self.media_uid))
+        new_token = generate_token(self.media, SESSION)
+        self.assertTrue(validate_token(new_token, self.media, SESSION))
 
     def test_password_change_clears_cached_token_permission(self):
         if not hasattr(cache, "delete_pattern"):
             self.skipTest("Cache backend does not support pattern deletion")
 
-        token = generate_token(self.media_uid)
+        session = _saved_session()
+        token = generate_token(self.media, session.session_key)
         request = RequestFactory().get(f"/media?token={token}")
         request.user = AnonymousUser()
-        request.session = {}
+        request.session = session
 
         self.assertTrue(check_media_access_permission(request, self.media))
 
         self.media.set_password("changed")
         self.media.save()
 
-        self.assertFalse(validate_token(token, self.media_uid))
+        self.assertFalse(validate_token(token, self.media, session.session_key))
         self.assertFalse(check_media_access_permission(request, self.media))
 
 
@@ -137,19 +151,19 @@ class ConcurrentAccessTest(TestCase):
         self.media_uid = self.media.uid.hex
 
     def test_multiple_tokens_for_same_media(self):
-        token1 = generate_token(self.media_uid)
-        token2 = generate_token(self.media_uid)
+        token1 = generate_token(self.media, "viewer-one")
+        token2 = generate_token(self.media, "viewer-two")
 
         self.assertNotEqual(token1, token2)
-        self.assertTrue(validate_token(token1, self.media_uid))
-        self.assertTrue(validate_token(token2, self.media_uid))
+        self.assertTrue(validate_token(token1, self.media, "viewer-one"))
+        self.assertTrue(validate_token(token2, self.media, "viewer-two"))
 
 
 class EmbedFlowTest(TestCase):
     """Test the embed authentication flow."""
 
     def setUp(self):
-        self.client = Client()
+        self.client = new_browser()
         self.user = create_test_user()
         self.media = create_test_media(self.user, state="restricted")
         self.media.set_password("embedpass")
@@ -157,13 +171,14 @@ class EmbedFlowTest(TestCase):
         self.media_uid = self.media.uid.hex
 
     def test_embed_with_token_then_api(self):
-        """Embed URL with token → embed renders → API succeeds."""
-        token = generate_token(self.media_uid)
+        """Embed URL with an embed token → embed renders → API succeeds with the embed's own token."""
+        url_token = generate_embed_token(self.media)
 
-        # Embed page renders
-        resp = self.client.get(f"/embed?m={self.media.friendly_token}&token={token}")
+        # Embed page renders with a token of its own
+        resp = self.client.get(f"/embed?m={self.media.friendly_token}&token={url_token}")
         self.assertEqual(resp.status_code, 200)
+        embed_token = resp.context["media_access_token"]
+        self.assertNotEqual(embed_token, url_token)
 
-        # API call with same token
-        api_resp = self.client.get(f"/api/v1/media/{self.media.friendly_token}?token={token}")
+        api_resp = self.client.get(f"/api/v1/media/{self.media.friendly_token}?token={embed_token}")
         self.assertEqual(api_resp.status_code, 200)

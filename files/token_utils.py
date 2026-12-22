@@ -10,6 +10,7 @@ observation per logical operation while keeping keys and values out of
 metrics, logs, and spans.
 """
 
+import hashlib
 import hmac
 import json
 import logging
@@ -31,7 +32,7 @@ TOKEN_KEY_PREFIX = getattr(settings, "MEDIA_TOKEN_KEY_PREFIX", "cinemata_media_t
 
 
 def _get_token_ttl():
-    return getattr(settings, "RESTRICTED_MEDIA_TOKEN_TTL", 14400)  # 4 hours
+    return getattr(settings, "RESTRICTED_MEDIA_TOKEN_TTL", 3600)
 
 
 def _get_brute_force_max_attempts():
@@ -42,10 +43,21 @@ def _get_brute_force_window():
     return getattr(settings, "PASSWORD_BRUTE_FORCE_WINDOW", 900)  # 15 minutes
 
 
+def _get_media_max_attempts():
+    return getattr(settings, "PASSWORD_BRUTE_FORCE_MEDIA_MAX_ATTEMPTS", 50)
+
+
+def _get_media_window():
+    return getattr(settings, "PASSWORD_BRUTE_FORCE_MEDIA_WINDOW", 3600)
+
+
 # Redis key templates
 ACCESS_KEY_TEMPLATE = f"{TOKEN_KEY_PREFIX}:access:{{token}}"
 MEDIA_SET_KEY_TEMPLATE = f"{TOKEN_KEY_PREFIX}:media:{{media_id}}"
 RATE_LIMIT_KEY_TEMPLATE = f"{TOKEN_KEY_PREFIX}:pw_attempts:{{ip}}:{{friendly_token}}"
+MEDIA_RATE_LIMIT_KEY_TEMPLATE = f"{TOKEN_KEY_PREFIX}:pw_attempts_media:{{friendly_token}}"
+
+SESSION_TOKEN_KEY_PREFIX = "media_token_"
 
 # Regex for URI="..." attributes in M3U8 tags
 _URI_ATTR_RE = re.compile(r'(URI=")([^"]+)(")')
@@ -54,16 +66,75 @@ _URI_ATTR_RE = re.compile(r'(URI=")([^"]+)(")')
 # --- Token lifecycle ---
 
 
-def generate_token(media_id: str) -> str:
-    """Generate a token and store it in Redis with dual-key structure.
+def session_token_key(media) -> str:
+    """Name of the session entry that holds the media's access token."""
+    return f"{SESSION_TOKEN_KEY_PREFIX}{media.friendly_token}"
 
-    Returns the token string.
+
+def ensure_session_key(request) -> str:
+    """Return the request's session key, creating the session if it has none yet."""
+    if not request.session.session_key:
+        request.session.save()
+    return request.session.session_key
+
+
+def _digest(value: str) -> str:
+    return hmac.new(settings.SECRET_KEY.encode("utf-8"), value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _password_version(media) -> str:
+    # The stored hash changes with every new password.
+    return _digest(f"password:{media.password or ''}")[:32]
+
+
+def _load_payload(data_raw):
+    if data_raw is None:
+        return None
+    try:
+        data = json.loads(data_raw)
+    except json.JSONDecodeError, TypeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _matches_media(data: dict, media) -> bool:
+    return hmac.compare_digest(str(data.get("media_id", "")), media.uid_hex) and hmac.compare_digest(
+        str(data.get("password_version", "")), _password_version(media)
+    )
+
+
+PAGE_PURPOSE = "page"
+EMBED_PURPOSE = "embed"
+
+
+def generate_token(media, session_key: str) -> str:
+    """Issue a token for one media item, bound to one browser session.
+
+    The token is stored in Redis with a dual-key structure and returned.
     """
+    if not session_key:
+        raise ValueError("a restricted media token needs a session")
+    return _store_token(media, {"purpose": PAGE_PURPOSE, "session": _digest(f"session:{session_key}")})
+
+
+def generate_embed_token(media) -> str:
+    """Issue a single-use token for an embed URL, to be exchanged by exchange_token."""
+    return _store_token(media, {"purpose": EMBED_PURPOSE})
+
+
+def _store_token(media, fields: dict) -> str:
     token = secrets.token_urlsafe(32)
-    data = json.dumps({"media_id": media_id, "created_at": datetime.now(UTC).isoformat()})
+    data = json.dumps(
+        {
+            "media_id": media.uid_hex,
+            "password_version": _password_version(media),
+            "created_at": datetime.now(UTC).isoformat(),
+            **fields,
+        }
+    )
 
     access_key = ACCESS_KEY_TEMPLATE.format(token=token)
-    media_set_key = MEDIA_SET_KEY_TEMPLATE.format(media_id=media_id)
+    media_set_key = MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
 
     ttl = _get_token_ttl()
     if not restricted_media_redis.store_token(access_key, media_set_key, data, ttl):
@@ -74,10 +145,11 @@ def generate_token(media_id: str) -> str:
     return token
 
 
-def validate_token(token: str, expected_media_id: str) -> bool:
-    """Validate a token exists in Redis and is scoped to the expected media.
+def validate_token(token: str | None, media, session_key: str | None) -> bool:
+    """Check that a token unlocks this media for this browser session.
 
-    Returns False (fail closed) if Redis is unavailable.
+    A valid token's life is extended on use. Raises
+    AuthenticationDependencyUnavailable if Redis is unavailable.
     """
     if not token:
         return False
@@ -85,26 +157,73 @@ def validate_token(token: str, expected_media_id: str) -> bool:
     access_key = ACCESS_KEY_TEMPLATE.format(token=token)
 
     try:
-        data_raw = restricted_media_redis.get_token(access_key)
+        data = _load_payload(restricted_media_redis.get_token(access_key))
     except AuthenticationDependencyUnavailable:
         record_authentication_failure("restricted_media", "media_token", "dependency_unavailable")
         raise
 
-    if data_raw is None:
-        record_authentication_failure("restricted_media", "media_token", "invalid_token")
-        return False
-
-    try:
-        data = json.loads(data_raw)
-    except json.JSONDecodeError, TypeError:
-        record_authentication_failure("restricted_media", "media_token", "invalid_token")
-        return False
-
-    stored_media_id = data.get("media_id", "")
-    valid = hmac.compare_digest(str(stored_media_id), str(expected_media_id))
+    valid = (
+        data is not None
+        and bool(session_key)
+        and data.get("purpose") == PAGE_PURPOSE
+        and _matches_media(data, media)
+        and hmac.compare_digest(str(data.get("session", "")), _digest(f"session:{session_key}"))
+    )
     if not valid:
         record_authentication_failure("restricted_media", "media_token", "invalid_token")
-    return valid
+        return False
+
+    media_set_key = MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
+    restricted_media_redis.refresh_token(access_key, media_set_key, _get_token_ttl())
+    return True
+
+
+def is_embed_token(token: str, media) -> bool:
+    """Whether a token is an unspent embed token for this media, without spending it."""
+    if not token:
+        return False
+    try:
+        data = _load_payload(restricted_media_redis.get_token(ACCESS_KEY_TEMPLATE.format(token=token)))
+    except AuthenticationDependencyUnavailable:
+        record_authentication_failure("restricted_media", "media_token", "dependency_unavailable")
+        raise
+    return data is not None and data.get("purpose") == EMBED_PURPOSE and _matches_media(data, media)
+
+
+def exchange_token(token: str, media, session_key: str) -> str | None:
+    """Spend an embed token once and issue a page token bound to this session."""
+    if not token or not session_key:
+        return None
+
+    # Checked before spending, so a mismatch leaves the token usable.
+    if not is_embed_token(token, media):
+        record_authentication_failure("restricted_media", "media_token", "invalid_token")
+        return None
+
+    access_key = ACCESS_KEY_TEMPLATE.format(token=token)
+    try:
+        data = _load_payload(restricted_media_redis.take_token(access_key))
+    except AuthenticationDependencyUnavailable:
+        record_authentication_failure("restricted_media", "media_token", "dependency_unavailable")
+        raise
+
+    if data is None or data.get("purpose") != EMBED_PURPOSE or not _matches_media(data, media):
+        # Another request spent it between the check and the take.
+        record_authentication_failure("restricted_media", "media_token", "invalid_token")
+        return None
+    return generate_token(media, session_key)
+
+
+def revoke_session_tokens(session) -> int:
+    """Delete every restricted-media token held by a session. Returns the number deleted."""
+    access_keys = [
+        ACCESS_KEY_TEMPLATE.format(token=value)
+        for key, value in session.items()
+        if key.startswith(SESSION_TOKEN_KEY_PREFIX) and isinstance(value, str) and value
+    ]
+    if not access_keys:
+        return 0
+    return restricted_media_redis.delete_tokens(access_keys)
 
 
 _INVALIDATE_LUA = """
@@ -148,21 +267,31 @@ def _rate_limit_key(ip: str, friendly_token: str) -> str:
     return RATE_LIMIT_KEY_TEMPLATE.format(ip=client, friendly_token=friendly_token)
 
 
+def _media_rate_limit_key(friendly_token: str) -> str:
+    return MEDIA_RATE_LIMIT_KEY_TEMPLATE.format(friendly_token=friendly_token)
+
+
 def check_rate_limit(ip: str, friendly_token: str) -> bool:
-    """Check if the client's network is rate-limited for this media.
+    """Check if the client's network, or the media as a whole, is locked out.
 
     Returns True if the request is ALLOWED, False if BLOCKED.
     """
-    key = _rate_limit_key(ip, friendly_token)
-
-    return restricted_media_redis.check_rate_limit(key, _get_brute_force_max_attempts())
+    return restricted_media_redis.check_rate_limit(
+        _rate_limit_key(ip, friendly_token),
+        _get_brute_force_max_attempts(),
+        (_media_rate_limit_key(friendly_token), _get_media_max_attempts()),
+    )
 
 
 def record_failed_attempt(ip: str, friendly_token: str) -> int:
-    """Record a failed password attempt. Returns the new attempt count."""
+    """Record a failed password attempt for the network and the media. Returns the network's count."""
     key = _rate_limit_key(ip, friendly_token)
 
-    count = restricted_media_redis.record_failed_attempt(key, _get_brute_force_window())
+    count = restricted_media_redis.record_failed_attempt(
+        key,
+        _get_brute_force_window(),
+        (_media_rate_limit_key(friendly_token), _get_media_window()),
+    )
 
     if count >= _get_brute_force_max_attempts():
         logger.warning("Rate limit triggered for a restricted-media password attempt")
@@ -170,18 +299,31 @@ def record_failed_attempt(ip: str, friendly_token: str) -> int:
     return count
 
 
-def reset_rate_limit(ip: str, friendly_token: str) -> None:
-    """Clear the rate limit counter for a client network and media item."""
-    key = _rate_limit_key(ip, friendly_token)
+def _reserve_attempt(ip: str, friendly_token: str) -> bool:
+    """Count one attempt for the network and the media. Returns False if it is over a limit."""
+    network_count, media_count = restricted_media_redis.reserve_attempt(
+        [
+            (_rate_limit_key(ip, friendly_token), _get_brute_force_window()),
+            (_media_rate_limit_key(friendly_token), _get_media_window()),
+        ]
+    )
+    return network_count <= _get_brute_force_max_attempts() and media_count <= _get_media_max_attempts()
 
-    restricted_media_redis.reset_rate_limit(key)
+
+def _release_attempt(ip: str, friendly_token: str) -> None:
+    restricted_media_redis.release_attempt([_rate_limit_key(ip, friendly_token), _media_rate_limit_key(friendly_token)])
+
+
+def reset_rate_limit(ip: str, friendly_token: str) -> None:
+    """Clear the failure counters for a client network and for the media item."""
+    restricted_media_redis.reset_rate_limit(_rate_limit_key(ip, friendly_token), _media_rate_limit_key(friendly_token))
 
 
 # --- Shared password authentication ---
 
 
-def authenticate_restricted_media(media, password, ip):
-    """Validate password for restricted media.
+def authenticate_restricted_media(media, password, ip, session_key):
+    """Validate password for restricted media and issue a token bound to session_key.
 
     Returns (token, None) on success, or (None, error_dict) on failure.
     error_dict has keys: detail, status_code.
@@ -206,31 +348,39 @@ def authenticate_restricted_media(media, password, ip):
         record_authentication_failure("restricted_media", "media_password", "missing_credentials")
         return None, {"detail": "Password is required.", "status_code": 400}
 
+    try:
+        reserved = _reserve_attempt(ip, media.friendly_token)
+    except AuthenticationDependencyUnavailable:
+        record_authentication_failure("restricted_media", "media_password", "dependency_unavailable")
+        return None, {
+            "detail": "Authentication service is temporarily unavailable.",
+            "status_code": 503,
+        }
+    if not reserved:
+        record_authentication_failure("restricted_media", "media_password", "rate_limited")
+        return None, {
+            "detail": "Too many failed attempts. Please try again later.",
+            "status_code": 429,
+        }
+
     from django.contrib.auth.hashers import check_password
 
     if check_password(password, media.password):
+        _release_attempt(ip, media.friendly_token)
         try:
-            token = generate_token(media.uid_hex)
+            token = generate_token(media, session_key)
         except AuthenticationDependencyUnavailable:
             record_authentication_failure("restricted_media", "media_password", "dependency_unavailable")
             return None, {
                 "detail": "Authentication service is temporarily unavailable.",
                 "status_code": 503,
             }
-        # Failures stay until the window expires: the counter is shared by a whole
-        # network, so one client's success must not reset another client's guesses.
+        # A success takes back only its own reservation: the counter is shared by a
+        # whole network, so one client's success must not reset another's guesses.
         return token, None
-    else:
-        record_authentication_failure("restricted_media", "media_password", "invalid_credentials")
-        try:
-            record_failed_attempt(ip, media.friendly_token)
-        except AuthenticationDependencyUnavailable:
-            record_authentication_failure("restricted_media", "media_password", "dependency_unavailable")
-            return None, {
-                "detail": "Authentication service is temporarily unavailable.",
-                "status_code": 503,
-            }
-        return None, {"detail": "The password is incorrect.", "status_code": 403}
+
+    record_authentication_failure("restricted_media", "media_password", "invalid_credentials")
+    return None, {"detail": "The password is incorrect.", "status_code": 403}
 
 
 # --- HLS manifest rewriting ---
@@ -275,3 +425,16 @@ def rewrite_m3u8(content: str, token: str) -> str:
             result.append(_append_token_to_uri(stripped, token))
 
     return "\n".join(result)
+
+
+# --- Logout ---
+
+
+def revoke_tokens_on_logout(sender, request=None, **kwargs):
+    """Receiver for user_logged_out: a sign-out ends every pass the browser held."""
+    if request is None or not hasattr(request, "session"):
+        return
+    try:
+        revoke_session_tokens(request.session)
+    except Exception:
+        logger.warning("Failed to revoke restricted media tokens at logout", exc_info=True)

@@ -130,6 +130,53 @@ class RestrictedMediaRedisAdapter:
             dependency_required=True,
         )
 
+    def refresh_token(self, access_key: str, media_set_key: str, ttl: int) -> bool:
+        def callback(redis: Any) -> bool:
+            pipe = redis.pipeline()
+            pipe.expire(access_key, ttl)
+            pipe.expire(media_set_key, ttl)
+            pipe.execute()
+            return True
+
+        return bool(
+            self._run(
+                "restricted_media_token",
+                "write",
+                callback,
+                fallback=False,
+                classify=lambda _: "success",
+            )
+        )
+
+    def take_token(self, access_key: str) -> Any:
+        """Read and delete one token in a single transaction, so it can be used only once."""
+
+        def callback(redis: Any) -> Any:
+            pipe = redis.pipeline(transaction=True)
+            pipe.get(access_key)
+            pipe.delete(access_key)
+            return pipe.execute()[0]
+
+        return self._run(
+            "restricted_media_token",
+            "token_validate",
+            callback,
+            fallback=None,
+            classify=lambda value: "hit" if value is not None else "miss",
+            dependency_required=True,
+        )
+
+    def delete_tokens(self, access_keys: list[str]) -> int:
+        return int(
+            self._run(
+                "restricted_media_token",
+                "invalidate",
+                lambda redis: int(redis.delete(*access_keys)) if access_keys else 0,
+                fallback=0,
+                classify=lambda _: "success",
+            )
+        )
+
     def invalidate_tokens(self, media_set_key: str, script: str) -> int:
         return int(
             self._run(
@@ -142,10 +189,15 @@ class RestrictedMediaRedisAdapter:
             )
         )
 
-    def check_rate_limit(self, key: str, max_attempts: int) -> bool:
+    def check_rate_limit(self, key: str, max_attempts: int, *more_limits: tuple[str, int]) -> bool:
+        limits = [(key, max_attempts), *more_limits]
+
         def callback(redis: Any) -> bool:
-            attempts = redis.get(key)
-            return not (attempts is not None and int(attempts) >= max_attempts)
+            counts = redis.mget([limit_key for limit_key, _ in limits])
+            return not any(
+                attempts is not None and int(attempts) >= limit
+                for attempts, (_, limit) in zip(counts, limits, strict=True)
+            )
 
         return bool(
             self._run(
@@ -158,11 +210,12 @@ class RestrictedMediaRedisAdapter:
             )
         )
 
-    def record_failed_attempt(self, key: str, window: int) -> int:
+    def record_failed_attempt(self, key: str, window: int, *more_counters: tuple[str, int]) -> int:
         def callback(redis: Any) -> int:
             pipe = redis.pipeline()
-            pipe.incr(key)
-            pipe.expire(key, window)
+            for counter_key, counter_window in [(key, window), *more_counters]:
+                pipe.incr(counter_key)
+                pipe.expire(counter_key, counter_window)
             return int(pipe.execute()[0])
 
         return int(
@@ -175,12 +228,48 @@ class RestrictedMediaRedisAdapter:
             )
         )
 
-    def reset_rate_limit(self, key: str) -> bool:
+    def reserve_attempt(self, counters: list[tuple[str, int]]) -> list[int]:
+        def callback(redis: Any) -> list[int]:
+            pipe = redis.pipeline(transaction=True)
+            for counter_key, window in counters:
+                # The window starts at the first attempt; later ones do not extend it.
+                pipe.set(counter_key, 0, ex=window, nx=True)
+                pipe.incr(counter_key)
+            return [int(count) for count in pipe.execute()[1::2]]
+
+        return self._run(
+            "restricted_media_rate_limit",
+            "rate_limit",
+            callback,
+            fallback=[],
+            classify=lambda _: "success",
+            dependency_required=True,
+        )
+
+    def release_attempt(self, keys: list[str]) -> bool:
+        def callback(redis: Any) -> bool:
+            pipe = redis.pipeline(transaction=True)
+            for key in keys:
+                pipe.decr(key)
+            pipe.execute()
+            return True
+
+        return bool(
+            self._run(
+                "restricted_media_rate_limit",
+                "rate_limit",
+                callback,
+                fallback=False,
+                classify=lambda _: "success",
+            )
+        )
+
+    def reset_rate_limit(self, key: str, *more_keys: str) -> bool:
         return bool(
             self._run(
                 "restricted_media_rate_limit",
                 "invalidate",
-                lambda redis: (redis.delete(key), True)[1],
+                lambda redis: (redis.delete(key, *more_keys), True)[1],
                 fallback=False,
                 classify=lambda _: "success",
             )
