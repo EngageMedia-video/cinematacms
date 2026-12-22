@@ -240,6 +240,14 @@ class RunTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("rendered light", self.summary(run_dir)["violations"][0]["detail"])
 
+    def test_a_browser_that_does_not_start_exits_2_with_the_install_command(self):
+        with mock.patch.object(FakePlaywright, "launch", side_effect=RuntimeError("Executable doesn't exist")):
+            code, printed, _ = self.run_main(clean)
+        self.assertEqual(code, 2)
+        self.assertFalse(printed["ok"])
+        self.assertIn("playwright install chromium", printed["error"])
+        self.assertIn("Executable doesn't exist", printed["error"])
+
     def test_an_unready_environment_exits_2_without_running_a_flow(self):
         def no_database(env):
             raise verify_flow.SetupError("cannot reach PostgreSQL at 127.0.0.1:5432")

@@ -238,12 +238,14 @@ class Command(BaseCommand):
                         f"{command} was not found. Install FFmpeg, or pass --skip-fixture to seed without the video."
                     )
 
+        # The video comes first, so a failed encode leaves the sandbox as it was.
+        self.has_fixture = not options["skip_fixture"]
+        if self.has_fixture:
+            self.ensure_fixture()
+        else:
+            self.stdout.write("Skipped the synthetic video (--skip-fixture)")
         if options["reset"]:
             self.reset()
-        if options["skip_fixture"]:
-            self.stdout.write("Skipped the synthetic video (--skip-fixture)")
-        else:
-            self.ensure_fixture()
 
         with transaction.atomic():
             self.ensure_base_data()
@@ -266,8 +268,8 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def reset(self):
-        # Deleting the accounts cascades to their media and playlist. Deleting a
-        # Media removes its file, so the synthetic video is generated again.
+        # Deleting the accounts cascades to their media and playlist, and to the
+        # copy of the synthetic video that each Media holds.
         # Another account's Media stays, whatever token it carries.
         Media.objects.filter(
             friendly_token__in=[spec.friendly_token for spec in MEDIA], user__username=CREATOR.username
@@ -282,10 +284,14 @@ class Command(BaseCommand):
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         partial = path.with_name(f"{path.stem}.partial.mp4")
-        result = subprocess.run(
-            ffmpeg_argv(partial), capture_output=True, text=True, check=False, timeout=FFMPEG_TIMEOUT_SECONDS
-        )
-        problem = f"FFmpeg failed: {result.stderr.strip()}" if result.returncode != 0 else fixture_problem(partial)
+        try:
+            result = subprocess.run(
+                ffmpeg_argv(partial), capture_output=True, text=True, check=False, timeout=FFMPEG_TIMEOUT_SECONDS
+            )
+        except subprocess.TimeoutExpired:
+            problem = f"FFmpeg did not finish within {FFMPEG_TIMEOUT_SECONDS} seconds"
+        else:
+            problem = f"FFmpeg failed: {result.stderr.strip()}" if result.returncode != 0 else fixture_problem(partial)
         if problem is not None:
             partial.unlink(missing_ok=True)
             raise CommandError(f"Could not generate the synthetic video: {problem}")
@@ -314,6 +320,11 @@ class Command(BaseCommand):
         return user
 
     def ensure_media(self, spec, creator, staff, license_):
+        # Deleting a Media deletes its file, so each one gets its own copy of the video.
+        media_file = f"sandbox/{spec.friendly_token}.mp4"
+        path = Path(settings.MEDIA_ROOT) / media_file
+        if self.has_fixture and not path.exists():
+            shutil.copyfile(Path(settings.MEDIA_ROOT) / FIXTURE_NAME, path)
         media = Media.objects.filter(friendly_token=spec.friendly_token, user=creator).first()
         if media is None:
             media = Media(
@@ -322,7 +333,7 @@ class Command(BaseCommand):
                 summary="A sample film seeded by seed_dev_sandbox.",
                 user=creator,
                 media_type="video",
-                media_file=FIXTURE_NAME,
+                media_file=media_file,
                 duration=FIXTURE_SECONDS,
                 video_height=FIXTURE_HEIGHT,
                 media_language="en",
