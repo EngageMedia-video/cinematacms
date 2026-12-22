@@ -43,7 +43,9 @@ class PingConsumerTests(SimpleTestCase):
 class AsgiApplicationTests(SimpleTestCase):
     async def test_http_request_is_not_served(self):
         # gunicorn serves every page; this process serves WebSockets only.
-        with self.assertRaisesMessage(ValueError, "No application configured for scope type 'http'"):
+        with self.assertRaisesMessage(  # pyright: ignore[reportOptionalContextManager]
+            ValueError, "No application configured for scope type 'http'"
+        ):
             await HttpCommunicator(application, "GET", "/").get_response()
 
 
@@ -91,4 +93,5 @@ class ChannelLayerSettingsTests(SimpleTestCase):
             layer = get_channel_layer()
 
         self.assertIsInstance(layer, RedisChannelLayer)
-        self.assertEqual(layer.hosts, [{"address": production_settings.CACHES["default"]["LOCATION"]}])
+        hosts = layer.hosts  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
+        self.assertEqual(hosts, [{"address": production_settings.CACHES["default"]["LOCATION"]}])
