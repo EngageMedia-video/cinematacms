@@ -291,6 +291,9 @@ class Encoding(models.Model):
         return None
 
     def save(self, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            update_fields = kwargs["update_fields"] = set(update_fields)
         # Auto-populate filename from media_file for faster lookups
         if self.media_file:
             self.filename = os.path.basename(self.media_file.name)
@@ -302,9 +305,8 @@ class Encoding(models.Model):
                     self.size = helpers.show_file_size(size)
             except (OSError, ValueError) as e:
                 logger.warning(f"Failed to get size for encoding {self.id}: {e}")
-            update_fields = kwargs.get("update_fields")
             if update_fields is not None and "media_file" in update_fields:
-                kwargs["update_fields"] = list({*update_fields, "filename", "size"})
+                update_fields |= {"filename", "size"}
         if self.chunk_file_path and not self.md5sum:
             cmd = ["md5sum", self.chunk_file_path]
             stdout = helpers.run_command(cmd).get("out")
@@ -312,7 +314,6 @@ class Encoding(models.Model):
                 md5sum = stdout.strip().split()[0]
                 self.md5sum = md5sum
         super(Encoding, self).save(**kwargs)
-        update_fields = kwargs.get("update_fields")
         if update_fields is not None and not update_fields:
             # Model.save() writes nothing for an empty update_fields.
             return

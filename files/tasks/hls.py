@@ -27,14 +27,16 @@ MP4HLS_SUBPROCESS_TIMEOUT = 600
 # Keep the per-media create_hls lock longer than the subprocess timeout so a
 # valid near-timeout run can still save and clean up while holding its token.
 HLS_LOCK_TIMEOUT = MP4HLS_SUBPROCESS_TIMEOUT + 120
-HLS_PENDING_RETRY_TIMEOUT = HLS_LOCK_TIMEOUT * 2
+# Outlives the delayed follow-up's countdown plus a long wait in the long_tasks queue. A follow-up that
+# starts after the marker expired would skip the rebuild.
+HLS_PENDING_RETRY_TIMEOUT = 24 * 60 * 60
 # A subprocess timeout is often deterministic (input too large for the ceiling).
 # Retry it a bounded number of times with a delay instead of the immediate
 # overlap retry used for lock contention, so a bad input cannot loop a worker
 # for MP4HLS_SUBPROCESS_TIMEOUT seconds indefinitely.
 HLS_TIMEOUT_MAX_RETRIES = 2
 HLS_TIMEOUT_RETRY_DELAY = 60
-HLS_TIMEOUT_RETRY_KEY_TIMEOUT = HLS_PENDING_RETRY_TIMEOUT
+HLS_TIMEOUT_RETRY_KEY_TIMEOUT = HLS_LOCK_TIMEOUT * 2
 
 
 @task(name="create_hls", queue="long_tasks")

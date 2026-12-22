@@ -122,7 +122,7 @@ class EditProfileFieldTest(ProfileMediaRootTestCase):
         self.assertIn("name", response.context["form"].errors)
 
 
-class OwnerOnlyProfilePageTest(UsersTestCase):
+class OwnerOnlyProfilePageTest(ProfileMediaRootTestCase):
     OWNER_TABS = {
         "get_user_manage_uploads": "manage-uploads",
         "get_user_notes": "notes",
@@ -131,6 +131,7 @@ class OwnerOnlyProfilePageTest(UsersTestCase):
     }
 
     def setUp(self):
+        super().setUp()
         self.member = User.objects.create_user(username="member", email="member@example.com", password=PASSWORD)
         self.other = User.objects.create_user(username="other", email="other@example.com", password=PASSWORD)
 
