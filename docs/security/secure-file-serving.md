@@ -137,7 +137,7 @@ A correct password gives the visitor an access token for that film. File request
 
 ### Requests From Other Sites
 
-Any site may embed the Cinemata player. No other site may load the film itself. Django refuses film files (`hls/`, `encoded/`, `original/user/`) and keys with `403` when the `Referer` names a site other than the requested host, `FRONTEND_HOST` or `CORS_ALLOWED_ORIGINS`. Without a `Referer`, it refuses only what the browser marks as `Sec-Fetch-Site: cross-site`. Apps and players that send neither header still work.
+Any site may embed the Cinemata player. No other site may load the film itself. Django refuses film files (`hls/`, `encoded/`, `original/user/`, except images) and keys with `403` when the `Referer` names a site other than the requested host, `FRONTEND_HOST` or `CORS_ALLOWED_ORIGINS`. Without a `Referer`, it refuses only what the browser marks as `Sec-Fetch-Site: cross-site`. Apps and players that send neither header still work.
 
 ### Cache Labels
 

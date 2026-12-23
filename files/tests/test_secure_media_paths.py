@@ -298,6 +298,17 @@ class SecureMediaPathTests(TestCase):
             image = self.client.get(f"/media/{thumbnail}", headers=headers)
             self.assertEqual(image.status_code, 200)  # pyright: ignore[reportAttributeAccessIssue]
 
+    def test_images_beside_the_films_load_on_any_site(self):
+        profile = EncodeProfile.objects.create(name="preview", extension="gif")  # pyright: ignore[reportAttributeAccessIssue]
+        for media, status in ((self.public, 200), (self.private, 403)):
+            photo = self.store(media, f"original/user/alice/{media.state}.photo.JPG")
+            preview = self.write(f"encoded/{profile.id}/alice/{media.state}.film.gif")
+            Encoding.objects.create(media=media, profile=profile, media_file=preview, status="success")  # pyright: ignore[reportAttributeAccessIssue]
+            for path in (photo, preview):
+                with self.subTest(path=path):
+                    response = self.client.get(f"/media/{path}", headers={"Referer": "https://other.example/"})
+                    self.assertEqual(response.status_code, status)  # pyright: ignore[reportAttributeAccessIssue]
+
     def test_a_path_is_decoded_once(self):
         path = self.store(self.public, "original/user/alice/aa.50%25 off.mp4")
         response = self.client.get("/media/original/user/alice/aa.50%2525%20off.mp4")

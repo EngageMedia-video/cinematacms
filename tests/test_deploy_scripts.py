@@ -434,6 +434,26 @@ class NginxConfigTests(unittest.TestCase):
         ):
             self.assertIn(location, rate_limits)
 
+    def test_film_limit_leaves_images_alone_and_keeps_the_proxy_timeouts(self):
+        rate_limits = (PROJECT_ROOT / "deploy/nginx/cinematacms-rate-limits.conf").read_text()
+        film = re.search(r"location ~ (\^/media/\S+) \{", rate_limits)[1]
+        for path, limited in (
+            ("/media/hls/a/v1/seg0.ts", True),
+            ("/media/encoded/1/alice/film.mp4", True),
+            ("/media/original/user/alice/film.mp4", True),
+            ("/media/original/user/alice/film.gif.mp4", True),
+            ("/media/original/user/alice/film.gif/x.mp4", True),
+            ("/media/encoded/1/alice/preview.gif", False),
+            ("/media/original/user/alice/photo.JPG", False),
+            ("/media/original/thumbnails/user/alice/film.jpg", False),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(bool(re.search(film, path)), limited)
+        for zone in ("cinematacms_film", "cinematacms_key"):
+            body = re.search(rf"\{{([^{{}}]*zone={zone} [^{{}}]*)\}}", rate_limits)[1]
+            self.assertIn("proxy_read_timeout 900s;", body)
+            self.assertIn("proxy_send_timeout 300s;", body)
+
     def test_client_body_size_remains_5800_megabytes(self):
         configs = [
             (PROJECT_ROOT / path).read_text()

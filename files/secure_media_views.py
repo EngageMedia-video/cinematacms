@@ -35,8 +35,9 @@ logger = logging.getLogger(__name__)
 # --- Standalone permission functions (used by SecureMediaView and MediaKeyView) ---
 
 
-# The film itself: its stream, its other sizes and the upload. Images and subtitles are not in here.
+# The film itself: its stream, its other sizes and the upload. Images in these directories do not count.
 FILM_PATHS = ("hls/", "encoded/", "original/user/")
+IMAGE_EXTENSIONS = (".gif", ".jpg", ".jpeg", ".png", ".webp")
 
 
 def comes_from_another_site(request) -> bool:
@@ -415,7 +416,8 @@ class SecureMediaView(View):
             response["Cache-Control"] = OPEN_FILE_CACHE_CONTROL
             return response
 
-        if file_path.startswith(FILM_PATHS) and comes_from_another_site(request):
+        is_film = file_path.startswith(FILM_PATHS) and not file_path.lower().endswith(IMAGE_EXTENSIONS)
+        if is_film and comes_from_another_site(request):
             return HttpResponseForbidden(
                 b"Films play only on this site and in its embeds", headers={"Cache-Control": LIMITED_FILE_CACHE_CONTROL}
             )
