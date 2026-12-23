@@ -639,11 +639,16 @@ PERMISSION_CACHE_VERSION = 1
 
 # Restricted media access tokens
 MEDIA_TOKEN_KEY_PREFIX = "cinemata_media_token"
-RESTRICTED_MEDIA_TOKEN_TTL = 14400  # 4 hours
+# A token is bound to the browser session that unlocked the media. Each use
+# extends its life by this many seconds, so it lapses after an hour idle.
+RESTRICTED_MEDIA_TOKEN_TTL = 3600  # 1 hour
 
 # Password brute-force protection
 PASSWORD_BRUTE_FORCE_MAX_ATTEMPTS = 5
 PASSWORD_BRUTE_FORCE_WINDOW = 900  # 15 minutes
+# Attempt limit for one media item, shared by all clients.
+PASSWORD_BRUTE_FORCE_MEDIA_MAX_ATTEMPTS = 50
+PASSWORD_BRUTE_FORCE_MEDIA_WINDOW = 3600  # 1 hour
 TRUSTED_PROXIES = ENV["TRUSTED_PROXIES"]
 
 # Shared secret required to access /health/ready from anonymous callers.

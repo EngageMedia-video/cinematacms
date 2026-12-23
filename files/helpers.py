@@ -5,8 +5,8 @@ import json
 import logging
 import math
 import os
-import random
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -242,10 +242,7 @@ def create_temp_file(suffix=None, dir=settings.TEMP_DIRECTORY):
 
 
 def produce_friendly_token(token_len=settings.FRIENDLY_TOKEN_LEN):
-    token = ""
-    while len(token) != token_len:
-        token += CHARS[random.randint(0, len(CHARS) - 1)]
-    return token
+    return "".join(secrets.choice(CHARS) for _ in range(token_len))
 
 
 def clean_friendly_token(token):

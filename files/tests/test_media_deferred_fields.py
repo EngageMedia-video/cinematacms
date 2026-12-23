@@ -78,7 +78,7 @@ class MediaDeferredSaveTest(TestCase):
 
     def test_editing_the_title_of_a_media_loaded_with_only_keeps_viewer_access(self):
         stored = create_test_media(self.user, state="restricted", password="viewer-secret")
-        token = generate_token(stored.uid_hex)
+        token = generate_token(stored, "viewer-session")
         self.addCleanup(invalidate_media_tokens, stored.uid_hex)
         media = Media.objects.only("id", "title").get(pk=stored.pk)
 
@@ -86,4 +86,4 @@ class MediaDeferredSaveTest(TestCase):
         media.save()
 
         self.assertEqual(Media.objects.get(pk=stored.pk).title, "Edited title")
-        self.assertTrue(validate_token(token, stored.uid_hex))
+        self.assertTrue(validate_token(token, Media.objects.get(pk=stored.pk), "viewer-session"))

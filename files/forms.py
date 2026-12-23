@@ -3,6 +3,8 @@ from datetime import datetime, time, timedelta
 from django import forms
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
+from django.contrib.auth.password_validation import CommonPasswordValidator, NumericPasswordValidator
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django_recaptcha.fields import ReCaptchaField
 
@@ -18,6 +20,16 @@ MEDIA_STATES = (
     ("public", "Public"),
     ("unlisted", "Unlisted"),
 )
+
+
+def media_password_error(password):
+    """Return the message of the first password validator that rejects this password, or None."""
+    for validator in (CommonPasswordValidator(), NumericPasswordValidator()):
+        try:
+            validator.validate(password)
+        except ValidationError as error:
+            return " ".join(str(message) for message in error.messages)
+    return None
 
 
 def _to_local_midnight(value):
@@ -302,6 +314,8 @@ class MediaForm(forms.ModelForm):
             min_length = getattr(settings, "MEDIA_PASSWORD_MIN_LENGTH", 8)
             if len(password) < min_length:
                 self.add_error("password", f"Password must be at least {min_length} characters.")
+            elif error_message := media_password_error(password):
+                self.add_error("password", error_message)
             else:
                 # Hash the plaintext password at the form level so it is never
                 # stored verbatim. This also avoids treating hash-looking user

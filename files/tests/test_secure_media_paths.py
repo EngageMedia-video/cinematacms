@@ -8,8 +8,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 
 from files.models import EncodeProfile, Encoding, Language, Media, Subtitle
-from files.tests.helpers import create_test_media, create_test_user
-from files.token_utils import generate_token
+from files.tests.helpers import create_test_media, create_test_user, issue_client_token
 
 
 class SecureMediaPathTests(TestCase):
@@ -218,8 +217,9 @@ class SecureMediaPathTests(TestCase):
     def test_a_wrong_token_never_opens_a_restricted_film(self):
         film = create_test_media(self.owner, state="restricted")
         path = self.store(film, "original/user/alice/aa.film.mp4")
+        token = issue_client_token(self.client, film)
         session = self.client.session
-        session[f"media_token_{film.friendly_token}"] = generate_token(film.uid.hex)
+        session[f"media_token_{film.friendly_token}"] = token
         session.save()
         self.assertStatus(f"{path}?token=wrong", 200)
         self.client = Client()

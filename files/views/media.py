@@ -42,6 +42,7 @@ from ..methods import (
     user_can_manage_media,
 )
 from ..models import Category, License, Media, Subtitle
+from ..secure_media_views import get_valid_restricted_token
 from ..storage_usage import schedule_refresh_media_storage_usage
 from ..tasks import save_user_action
 
@@ -353,25 +354,28 @@ def view_media(request):
     if media.state == "restricted" and not can_see_restricted_media:
         from files.token_utils import (
             authenticate_restricted_media,
+            ensure_session_key,
+            session_token_key,
             validate_token,
         )
 
-        media_uid = media.uid_hex
         ip = get_client_ip(request)
 
         # Check session token on GET (avoid re-prompting)
-        session_token = request.session.get(f"media_token_{media.friendly_token}")
-        if session_token and validate_token(session_token, media_uid):
+        session_token = request.session.get(session_token_key(media))
+        if session_token and validate_token(session_token, media, request.session.session_key):
             can_see_restricted_media = True
             media_access_token = session_token
         elif session_token:
             # Stale session token — clean up
-            request.session.pop(f"media_token_{media.friendly_token}", None)
+            request.session.pop(session_token_key(media), None)
 
         # Handle password POST
         if not can_see_restricted_media and request.POST.get("password"):
             try:
-                token, error = authenticate_restricted_media(media, request.POST.get("password"), ip)
+                token, error = authenticate_restricted_media(
+                    media, request.POST.get("password"), ip, lambda: ensure_session_key(request)
+                )
             except Exception as capture_error:
                 logger.exception("Failed to generate token for media %s", media.friendly_token)
                 capture_unexpected_exception(capture_error)
@@ -385,7 +389,7 @@ def view_media(request):
                 else:
                     wrong_password_provided = True
             elif token:
-                request.session[f"media_token_{media.friendly_token}"] = token
+                request.session[session_token_key(media)] = token
                 media_access_token = token
                 can_see_restricted_media = True
 
@@ -912,6 +916,42 @@ def edit_subtitle(request):
     return render(request, "cms/edit_subtitle.html", context)
 
 
+def _embed_access_token(request, media):
+    """Find or make the token that lets this embed play restricted media.
+
+    The session's own token is reused. An embed token in the URL is spent once
+    and replaced by one bound to this session.
+    """
+    from files.token_utils import (
+        ensure_session_key,
+        exchange_token,
+        is_embed_token,
+        session_token_key,
+        validate_token,
+    )
+
+    url_token = request.GET.get("token")
+    if not (url_token and is_embed_token(url_token, media)):
+        return get_valid_restricted_token(request, media)
+
+    session_token = request.session.get(session_token_key(media))
+    if session_token and validate_token(session_token, media, request.session.session_key):
+        return session_token
+    # A HEAD request, or one that declares another destination, does not spend the
+    # single use. A missing header counts as an iframe, for older browsers and plain HTTP.
+    if request.method != "GET" or request.headers.get("Sec-Fetch-Dest", "iframe") != "iframe":
+        return None
+    try:
+        token = exchange_token(url_token, media, ensure_session_key(request))
+    except Exception as error:
+        logger.exception("Failed to exchange an embed token for media %s", media.friendly_token)
+        capture_unexpected_exception(error)
+        return None
+    if token:
+        request.session[session_token_key(media)] = token
+    return token
+
+
 @xframe_options_exempt
 @csp_replace({"frame-ancestors": None})
 @csp_replace({"frame-ancestors": None}, REPORT_ONLY=True)
@@ -934,13 +974,9 @@ def embed_media(request):
     ):
         return HttpResponse("Unauthorized", status=401)
 
-    # Validate token for restricted media
     if media.state == "restricted":
-        from files.token_utils import validate_token
-
-        token = request.GET.get("token")
-        media_uid = media.uid_hex
-        if token and validate_token(token, media_uid):
+        token = _embed_access_token(request, media)
+        if token:
             context["media_access_token"] = token
         else:
             response = HttpResponse("Unauthorized", status=401)

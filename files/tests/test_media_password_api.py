@@ -1,9 +1,14 @@
 """Tests for the MediaPasswordView API endpoint."""
 
 import json
+from typing import Any
+from unittest.mock import Mock, patch
 
+from django.conf import settings
 from django.test import TestCase, override_settings
+from redis.exceptions import ConnectionError as RedisConnectionError
 
+from cms.redis_telemetry import restricted_media_redis
 from files.tests.helpers import create_test_media, create_test_user
 from files.token_utils import _get_brute_force_max_attempts
 
@@ -74,3 +79,28 @@ class MediaPasswordAPITest(TestCase):
         resp = self._post("wrong")
         self.assertEqual(resp.status_code, 429)
         self.assertIn("too many", resp.json()["detail"].lower())
+
+    def test_a_refused_attempt_starts_no_session(self):
+        for password in (None, "wrong"):
+            with self.subTest(password=password):
+                self._post(password)
+
+                self.assertNotIn(settings.SESSION_COOKIE_NAME, self.client.cookies)
+
+    def test_redis_outage_returns_503(self):
+        outage = RedisConnectionError("unavailable")
+        with (
+            patch.object(restricted_media_redis, "connection", Mock(mget=Mock(side_effect=outage))),
+            patch("django.contrib.sessions.backends.cache.SessionStore.create", side_effect=outage),
+        ):
+            resp: Any = self._post("secretpass")
+
+        self.assertEqual(resp.status_code, 503)
+
+    def test_redis_outage_while_starting_the_session_returns_503(self):
+        outage = RedisConnectionError("unavailable")
+        with patch("django.contrib.sessions.backends.cache.SessionStore.create", side_effect=outage):
+            resp: Any = self._post("secretpass")
+
+        self.assertEqual(resp.status_code, 503)
+        self.assertNotIn("token", resp.json())

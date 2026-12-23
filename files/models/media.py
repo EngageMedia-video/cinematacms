@@ -750,6 +750,9 @@ class Media(models.Model):
         password_changed = persists("password") and self.password != self._original("password")
         if self.pk and (state_changed or password_changed):
             self._invalidate_permission_cache()
+            # Also run on commit.
+            if transaction.get_connection().in_atomic_block:
+                transaction.on_commit(self._invalidate_permission_cache)
             if state_changed:
                 self.mark_as_stored("state")
             if password_changed:

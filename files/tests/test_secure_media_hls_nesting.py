@@ -10,11 +10,10 @@ that behavior holds for the new layout and stays enforced end-to-end.
 import os
 import tempfile
 
-from django.test import Client, TestCase, override_settings
+from django.test import TestCase, override_settings
 
 from files.secure_media_views import SecureMediaView
-from files.tests.helpers import create_test_media, create_test_user
-from files.token_utils import generate_token
+from files.tests.helpers import create_test_media, create_test_user, issue_client_token, new_browser
 
 
 class GetMediaFromPathNestedHlsTests(TestCase):
@@ -63,7 +62,7 @@ class SecureMediaViewNestedHlsAccessTests(TestCase):
         self.addCleanup(self.tmpdir.cleanup)
 
         self.owner = create_test_user(username="hls_nesting_owner2")
-        self.client = Client()
+        self.client = new_browser()
 
     def _write_manifest(self, media, version, filename="master.m3u8", content="#EXTM3U\nsegment0.ts\n"):
         version_dir = os.path.join(self.hls_dir, media.uid.hex, version)
@@ -92,12 +91,21 @@ class SecureMediaViewNestedHlsAccessTests(TestCase):
     def test_restricted_media_rewritten_manifest_has_no_store_cache_control(self):
         media = create_test_media(self.owner, state="restricted")
         rel_path = self._write_manifest(media, "abc123")
-        token = generate_token(media.uid.hex)
+        token = issue_client_token(self.client, media)
 
         response = self.client.get(f"/media/{rel_path}?token={token}")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("no-store", response["Cache-Control"])
+
+    def test_restricted_token_belongs_to_one_session(self):
+        media = create_test_media(self.owner, state="restricted")
+        rel_path = self._write_manifest(media, "abc123")
+        browser = new_browser()
+        url = f"/media/{rel_path}?token={issue_client_token(browser, media)}"
+
+        self.assertEqual(browser.get(url).status_code, 200)
+        self.assertEqual(self.client.get(url).status_code, 403)
 
     def test_restricted_media_without_token_denies_access_under_nested_path(self):
         media = create_test_media(self.owner, state="restricted")

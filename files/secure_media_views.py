@@ -1,5 +1,4 @@
 import hashlib
-import json
 import logging
 import mimetypes
 import os
@@ -74,6 +73,24 @@ def user_has_elevated_access(user, media: Media) -> bool:
     return result
 
 
+def _restricted_token_candidates(request, media: Media) -> list[str]:
+    from files.token_utils import session_token_key
+
+    candidates = [request.GET.get("token"), request.session.get(session_token_key(media))]
+    return [token for token in candidates if isinstance(token, str) and token]
+
+
+def get_valid_restricted_token(request, media: Media) -> str | None:
+    """Return the first token in the query string or session that unlocks the media for this session."""
+    from files.token_utils import validate_token
+
+    session_key = request.session.session_key
+    for token in _restricted_token_candidates(request, media):
+        if validate_token(token, media, session_key):
+            return token
+    return None
+
+
 def _calculate_access_permission(request, media: Media) -> bool:
     """Calculate access permission -- token-based for restricted media."""
     user = request.user
@@ -83,18 +100,7 @@ def _calculate_access_permission(request, media: Media) -> bool:
         return True
 
     if media.state == "restricted":
-        from files.token_utils import validate_token
-
-        media_uid = media.uid.hex if hasattr(media.uid, "hex") else str(media.uid)
-
-        # Check ?token= query parameter
-        query_token = request.GET.get("token")
-        if query_token and validate_token(query_token, media_uid):
-            return True
-
-        # Check session token as fallback
-        session_token = request.session.get(f"media_token_{media.friendly_token}")
-        return bool(session_token and validate_token(session_token, media_uid))
+        return get_valid_restricted_token(request, media) is not None
 
     return False
 
@@ -110,11 +116,17 @@ def check_media_access_permission(request, media: Media) -> bool:
 
     additional_data = None
     if media.state == "restricted":
-        query_token = request.GET.get("token")
-        session_token = request.session.get(f"media_token_{media.friendly_token}")
-        # Either token can grant access, so the answer belongs to the pair
-        token_material = json.dumps([query_token, session_token])
-        token_hash = hashlib.blake2b(token_material.encode("utf-8"), digest_size=6).hexdigest()
+        # Key: the session, the URL token and the session's stored token.
+        from files.token_utils import session_token_key
+
+        material = "\n".join(
+            [
+                request.session.session_key or "no_session",
+                request.GET.get("token") or "",
+                request.session.get(session_token_key(media)) or "",
+            ]
+        )
+        token_hash = hashlib.blake2b(material.encode("utf-8"), digest_size=16).hexdigest()
         additional_data = f"restricted:{token_hash}"
 
     cache_key = get_permission_cache_key(request.user, media.uid, additional_data)
@@ -218,7 +230,7 @@ Access to Restricted Media:
    - The database stores a hash of the media password
    - A correct password gives the visitor an access token. This view accepts the token
      from the session or from ?token=, and never reads a password
-   - Cache keys hold a hash of both tokens, because either one can give access
+   - Cache keys hold a hash of the session and both tokens, because either one can give access
 
 Performance Benefits:
    - ~90% reduction in database queries for permission checks
@@ -441,7 +453,7 @@ class SecureMediaView(View):
         # Use the validated token so that an invalid query-string token
         # can never be injected into rewritten manifest URIs.
         if media.state == "restricted" and file_path.endswith(".m3u8"):
-            valid_token = self._get_valid_restricted_token(request, media)
+            valid_token = get_valid_restricted_token(request, media)
             return self._serve_rewritten_manifest(request, file_path, token=valid_token, head_request=head_request)
 
         response = self._serve_file(file_path, head_request)
@@ -538,31 +550,6 @@ class SecureMediaView(View):
         and require authorization checks for private/restricted media.
         """
         return file_path.startswith(tuple(PUBLIC_MEDIA_PATHS))
-
-    def _get_valid_restricted_token(self, request, media: Media) -> str | None:
-        """Resolve the first valid restricted-media token from the request.
-
-        Checks the query-string ``?token=`` first, then falls back to the
-        session token.  Returns the validated token string, or ``None`` if
-        neither candidate is valid.
-
-        This single source of truth prevents an attacker-controlled invalid
-        query token from polluting the permission cache or leaking into
-        rewritten HLS manifests.
-        """
-        from files.token_utils import validate_token
-
-        media_uid = media.uid_hex
-
-        query_token = request.GET.get("token")
-        if query_token and validate_token(query_token, media_uid):
-            return query_token
-
-        session_token = request.session.get(f"media_token_{media.friendly_token}")
-        if session_token and validate_token(session_token, media_uid):
-            return session_token
-
-        return None
 
     def _check_access_permission(self, request, media: Media) -> bool:
         """Delegate to module-level function."""

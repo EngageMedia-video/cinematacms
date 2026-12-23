@@ -52,7 +52,11 @@ from ..query_cache import (
     invalidate_media_cache,
     set_cached_result,
 )
-from ..secure_media_views import check_media_access_permission, comes_from_another_site
+from ..secure_media_views import (
+    check_media_access_permission,
+    comes_from_another_site,
+    get_valid_restricted_token,
+)
 from ..serializers import MediaSearchSerializer, MediaSerializer, SingleMediaSerializer
 from ..stop_words import STOP_WORDS
 from ..tasks import save_user_action
@@ -177,7 +181,7 @@ class MediaDetail(APIView):
     permission_classes = (permissions.IsAuthenticatedOrReadOnly, IsUserOrEditor)
     parser_classes = (JSONParser, MultiPartParser, FormParser, FileUploadParser)
 
-    def get_object(self, friendly_token, token=None):
+    def get_object(self, friendly_token):
         friendly_token = clean_friendly_token(friendly_token)
         try:
             media = (
@@ -213,10 +217,7 @@ class MediaDetail(APIView):
                 or is_mediacms_editor(self.request.user)
                 or is_mediacms_manager(self.request.user)
             ):
-                from files.token_utils import validate_token
-
-                media_uid = media.uid_hex
-                if not token or not validate_token(token, media_uid):
+                if not get_valid_restricted_token(self.request, media):
                     return Response(
                         {"detail": "media is restricted"},
                         status=status.HTTP_401_UNAUTHORIZED,
@@ -255,7 +256,7 @@ class MediaDetail(APIView):
             if cached_result is not None:
                 return Response(cached_result)
 
-        media = self.get_object(friendly_token, token=token)
+        media = self.get_object(friendly_token)
         if isinstance(media, Response):
             return media
 
@@ -606,7 +607,9 @@ class MediaPasswordView(APIView):
     def post(self, request, friendly_token):
         from files.token_utils import (
             authenticate_restricted_media,
+            ensure_session_key,
             generate_token,
+            session_token_key,
         )
 
         friendly_token = clean_friendly_token(friendly_token)
@@ -622,9 +625,9 @@ class MediaPasswordView(APIView):
         if request.user.is_authenticated:
             if request.user == media.user or is_mediacms_editor(request.user) or is_mediacms_manager(request.user):
                 try:
-                    token = generate_token(media.uid_hex)
-                    request.session[f"media_token_{media.friendly_token}"] = token
-                    return Response({"token": token}, status=status.HTTP_200_OK)
+                    token = generate_token(media, ensure_session_key(request))
+                    request.session[session_token_key(media)] = token
+                    return Response(self._token_payload(request, media, token), status=status.HTTP_200_OK)
                 except Exception as error:
                     logger.exception("Failed to generate token for media %s", media.friendly_token)
                     capture_unexpected_exception(error)
@@ -638,7 +641,7 @@ class MediaPasswordView(APIView):
         password = request.data.get("password", "")
 
         try:
-            token, error = authenticate_restricted_media(media, password, ip)
+            token, error = authenticate_restricted_media(media, password, ip, lambda: ensure_session_key(request))
         except Exception as error:
             logger.exception("Failed to generate token for media %s", media.friendly_token)
             capture_unexpected_exception(error)
@@ -650,8 +653,27 @@ class MediaPasswordView(APIView):
         if error:
             return Response({"detail": error["detail"]}, status=error["status_code"])
 
-        request.session[f"media_token_{media.friendly_token}"] = token
-        return Response({"token": token}, status=status.HTTP_200_OK)
+        request.session[session_token_key(media)] = token
+        try:
+            payload = self._token_payload(request, media, token)
+        except Exception as error:
+            logger.exception("Failed to generate an embed token for media %s", media.friendly_token)
+            capture_unexpected_exception(error)
+            return Response(
+                {"detail": "Server error generating token."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response(payload, status=status.HTTP_200_OK)
+
+    @staticmethod
+    def _token_payload(request, media, token):
+        """The page token, plus a single-use embed token when the caller asks for one."""
+        from files.token_utils import generate_embed_token
+
+        payload = {"token": token}
+        if request.data.get("embed") is True:
+            payload["embed_token"] = generate_embed_token(media)
+        return payload
 
 
 class MediaSearch(APIView):
