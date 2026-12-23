@@ -378,6 +378,23 @@ class RateLimitTest(TestCase):
         for key in keys:
             self.assertGreater(_redis().ttl(key), 0)
 
+    def test_an_attempt_refused_at_the_limit_is_not_counted(self):
+        keys = [token_utils._rate_limit_key("1.2.3.4", "ft123"), token_utils._media_rate_limit_key("ft123")]
+        for _ in range(5):
+            token_utils._reserve_attempt("1.2.3.4", "ft123")
+
+        with (
+            patch.object(token_utils, "check_rate_limit", return_value=True),
+            patch("django.contrib.auth.hashers.check_password") as check_password,
+        ):
+            _, error = token_utils.authenticate_restricted_media(
+                _Media(friendly_token="ft123"), "right", "1.2.3.4", lambda: SESSION
+            )
+
+        self.assertEqual((error or {}).get("status_code"), 429)
+        check_password.assert_not_called()
+        self.assertEqual([int(_redis().get(key) or 0) for key in keys], [5, 5])
+
     def test_a_window_that_ends_during_the_check_leaves_no_counter(self):
         keys = [token_utils._rate_limit_key("1.2.3.4", "ft123"), token_utils._media_rate_limit_key("ft123")]
 

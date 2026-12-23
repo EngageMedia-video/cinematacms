@@ -361,6 +361,7 @@ def authenticate_restricted_media(media, password, ip, get_session_key):
             "status_code": 503,
         }
     if not reserved:
+        _release_attempt(ip, media.friendly_token)
         record_authentication_failure("restricted_media", "media_password", "rate_limited")
         return None, {
             "detail": "Too many failed attempts. Please try again later.",
