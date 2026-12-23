@@ -58,9 +58,19 @@ class MediaFormPasswordValidationTest(TestCase):
         self.assertIn("at least", form.errors["password"][0])
 
     def test_password_at_minimum_length_accepted(self):
-        data = self._get_form_data(password="12345678")
+        data = self._get_form_data(password="tq7Lm2xv")
         form = MediaForm(self.user, data=data, instance=self.media)
         self.assertTrue(form.is_valid(), f"Form errors: {form.errors}")
+
+    def test_common_password_rejected(self):
+        form = MediaForm(self.user, data=self._get_form_data(password="password1"), instance=self.media)
+
+        self.assertFormError(form, "password", "This password is too common.")
+
+    def test_all_numeric_password_rejected(self):
+        form = MediaForm(self.user, data=self._get_form_data(password="90817263544"), instance=self.media)
+
+        self.assertFormError(form, "password", "This password is entirely numeric.")
 
     def test_password_hashed_on_save(self):
         """Valid form save actually hashes the password."""

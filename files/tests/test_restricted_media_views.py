@@ -4,12 +4,20 @@ rate limiting, embed auth, and manifest rewriting.
 """
 
 import json
+from unittest.mock import patch
 
 from django.test import Client, TestCase, override_settings
+from django_redis import get_redis_connection
 
-from files.models import Comment
-from files.tests.helpers import create_test_media, create_test_user
-from files.token_utils import _get_brute_force_max_attempts, generate_token, reset_rate_limit
+from files.models import Comment, Media
+from files.tests.helpers import create_test_media, create_test_user, issue_client_token, new_browser
+from files.token_utils import (
+    ACCESS_KEY_TEMPLATE,
+    _get_brute_force_max_attempts,
+    _reserve_attempt,
+    reset_rate_limit,
+    session_token_key,
+)
 
 
 class ViewMediaPasswordTest(TestCase):
@@ -155,7 +163,7 @@ class MediaDetailAPITest(TestCase):
         self.media_uid = self.media.uid.hex
 
     def test_api_with_valid_token(self):
-        token = generate_token(self.media_uid)
+        token = issue_client_token(self.client, self.media)
         resp = self.client.get(f"/api/v1/media/{self.media.friendly_token}?token={token}")
         self.assertEqual(resp.status_code, 200)
 
@@ -178,7 +186,7 @@ class MediaDetailAPITest(TestCase):
         self.assertEqual(resp.status_code, 200)
 
     def test_api_response_does_not_contain_password_field(self):
-        token = generate_token(self.media_uid)
+        token = issue_client_token(self.client, self.media)
         resp = self.client.get(f"/api/v1/media/{self.media.friendly_token}?token={token}")
         self.assertEqual(resp.status_code, 200)
         self.assertNotIn("password", resp.json())
@@ -196,7 +204,7 @@ class EmbedMediaTest(TestCase):
         self.media_uid = self.media.uid.hex
 
     def test_embed_with_valid_token(self):
-        token = generate_token(self.media_uid)
+        token = issue_client_token(self.client, self.media)
         resp = self.client.get(f"/embed?m={self.media.friendly_token}&token={token}")
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "media-access-token")
@@ -216,7 +224,7 @@ class EmbedMediaTest(TestCase):
         self.assertEqual(resp.status_code, 200)
 
     def test_embed_referrer_policy_on_restricted(self):
-        token = generate_token(self.media_uid)
+        token = issue_client_token(self.client, self.media)
         resp = self.client.get(f"/embed?m={self.media.friendly_token}&token={token}")
         self.assertEqual(resp["Referrer-Policy"], "no-referrer")
 
@@ -282,7 +290,7 @@ class CommentAccessControlTest(TestCase):
     def test_restricted_accepts_a_comment_with_a_valid_token(self):
         media = self._restricted()
         self.client.force_login(self.outsider)
-        token = generate_token(media.uid.hex)
+        token = issue_client_token(self.client, media)
 
         response = self._post(media, query=f"?token={token}")
 
@@ -358,3 +366,129 @@ class CommentAccessControlTest(TestCase):
         media = create_test_media(self.owner, state="public")
 
         self.assertEqual(self._post(media).status_code, 403)
+
+
+class SessionBoundPassTest(TestCase):
+    """A pass works only in the browser session that unlocked the media."""
+
+    def setUp(self):
+        self.owner = create_test_user()
+        self.media = create_test_media(self.owner, state="restricted")
+        self.media.set_password("bound-pass-42")
+        self.media.save()
+        self.client = new_browser()
+        self.api_url = f"/api/v1/media/{self.media.friendly_token}"
+        self.addCleanup(reset_rate_limit, "127.0.0.1", self.media.friendly_token)
+
+    def _unlock(self, client, **extra):
+        response = client.post(
+            f"{self.api_url}/password",
+            data=json.dumps({"password": "bound-pass-42", **extra}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def _embed_token(self):
+        return self._unlock(new_browser(), embed=True)["embed_token"]
+
+    def test_a_pass_works_in_the_browser_that_unlocked_it(self):
+        token = self._unlock(self.client)["token"]
+
+        self.assertEqual(self.client.get(f"{self.api_url}?token={token}").status_code, 200)
+
+    def test_a_pass_belongs_to_one_session(self):
+        token = issue_client_token(self.client, self.media)
+
+        self.assertEqual(new_browser().get(f"{self.api_url}?token={token}").status_code, 401)
+
+    def test_logout_ends_the_pass(self):
+        self.client.force_login(create_test_user())
+        token = issue_client_token(self.client, self.media)
+        session = self.client.session
+        session[session_token_key(self.media)] = token
+        session.save()
+
+        self.client.post("/accounts/logout/")
+
+        self.assertIsNone(get_redis_connection("default").get(ACCESS_KEY_TEMPLATE.format(token=token)))
+
+    def test_an_embed_in_another_browser_needs_an_embed_token(self):
+        token = issue_client_token(self.client, self.media)
+
+        self.assertEqual(new_browser().get(f"/embed?m={self.media.friendly_token}&token={token}").status_code, 401)
+        self.assertEqual(self.client.get(f"{self.api_url}?token={token}").status_code, 200)
+
+    def test_the_password_endpoint_issues_an_embed_token_only_on_request(self):
+        self.assertNotIn("embed_token", self._unlock(new_browser()))
+        self.assertIn("embed_token", self._unlock(new_browser(), embed=True))
+
+    def test_an_embed_url_token_works_once(self):
+        url_token = self._embed_token()
+        embed_url = f"/embed?m={self.media.friendly_token}&token={url_token}"
+
+        first = self.client.get(embed_url)
+        second = new_browser().get(embed_url)
+
+        self.assertEqual(first.status_code, 200)
+        self.assertNotEqual(first.context["media_access_token"], url_token)
+        self.assertEqual(second.status_code, 401)
+
+    def test_only_an_iframe_load_uses_the_embed_token(self):
+        url_token = self._embed_token()
+        embed_url = f"/embed?m={self.media.friendly_token}&token={url_token}"
+
+        self.assertEqual(new_browser().head(embed_url).status_code, 401)
+        self.assertEqual(new_browser().get(embed_url, headers={"sec-fetch-dest": "document"}).status_code, 401)
+        self.assertEqual(self.client.get(embed_url, headers={"sec-fetch-dest": "iframe"}).status_code, 200)
+
+    def test_an_exchanged_embed_pass_stays_with_the_embedding_session(self):
+        url_token = self._embed_token()
+        embed_token = self.client.get(f"/embed?m={self.media.friendly_token}&token={url_token}").context[
+            "media_access_token"
+        ]
+
+        self.assertEqual(self.client.get(f"/embed?m={self.media.friendly_token}").status_code, 200)
+        self.assertEqual(self.client.get(f"{self.api_url}?token={embed_token}").status_code, 200)
+        self.assertEqual(new_browser().get(f"{self.api_url}?token={embed_token}").status_code, 401)
+
+    def test_a_password_change_clears_cached_access(self):
+        with patch.object(Media, "_invalidate_permission_cache") as cleanup:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.media.set_password("changed-pass-77")
+                self.media.save(update_fields=["password"])
+
+        self.assertEqual(cleanup.call_count, 2)
+
+
+@override_settings(
+    PASSWORD_BRUTE_FORCE_MEDIA_MAX_ATTEMPTS=2,
+    PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"],
+)
+class MediaAttemptLimitTest(TestCase):
+    """The attempt limit of one media item, through the password endpoint."""
+
+    def setUp(self):
+        self.media = create_test_media(create_test_user(), state="restricted")
+        self.media.set_password("limit-pass-42")
+        self.media.save()
+        self.addCleanup(reset_rate_limit, "192.0.2.1", self.media.friendly_token)
+
+    def _submit_correct_password(self):
+        return new_browser().post(
+            f"/api/v1/media/{self.media.friendly_token}/password",
+            data=json.dumps({"password": "limit-pass-42"}),
+            content_type="application/json",
+            REMOTE_ADDR="192.0.2.2",
+        )
+
+    def test_the_form_asks_to_try_again_later_at_the_limit(self):
+        for _ in range(2):
+            _reserve_attempt("192.0.2.1", self.media.friendly_token)
+
+        self.assertEqual(self._submit_correct_password().status_code, 429)
+
+    def test_the_form_accepts_the_password_below_the_limit(self):
+        _reserve_attempt("192.0.2.1", self.media.friendly_token)
+
+        self.assertEqual(self._submit_correct_password().status_code, 200)
