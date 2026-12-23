@@ -134,12 +134,6 @@ _OWNED_ROUTE_RULES = (
         "media_detail",
         url_name="api_get_media",
     ),
-    _rule(
-        "^api/v1/media/encoding/(?P<encoding_id>[\\w]*)$",
-        "media_api",
-        "other",
-        url_name="api_get_encoding",
-    ),
     _rule("api/v1/search", "search_api", "search"),
     _rule("^api/v1/media/(?P<friendly_token>[\\w]+(-[\\w]+)*)/actions$", "media_api", "other"),
     _rule(

@@ -123,6 +123,7 @@ def create_hls(friendly_token, follow_up=False):
             # Root-relative URI so the key resolves against whatever origin
             # served the playlist (works in dev, prod, and copied artifacts).
             key_uri = reverse("api_get_media_key", kwargs={"friendly_token": media.friendly_token})
+            # mp4hls accepts the key only as an argument, so it is in the process list while this runs
             encryption_flags = [
                 f"--encryption-key={key_hex}",
                 f"--encryption-key-uri={key_uri}",

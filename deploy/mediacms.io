@@ -32,8 +32,7 @@ server {
         tcp_nopush on;
         tcp_nodelay on;
 
-        # Cache settings for media files
-        expires 1y;
+        # Django sets Cache-Control for each file, so no expires here
         add_header X-Content-Type-Options nosniff;
     }
 
@@ -46,8 +45,7 @@ server {
         tcp_nopush on;
         tcp_nodelay on;
 
-        # Cache settings for media files
-        expires 1y;
+        # Django sets Cache-Control for each file, so no expires here
         add_header X-Content-Type-Options nosniff;
     }
 
@@ -101,8 +99,7 @@ server {
         tcp_nopush on;
         tcp_nodelay on;
 
-        # Cache settings for media files
-        expires 1y;
+        # Django sets Cache-Control for each file, so no expires here
         add_header X-Content-Type-Options nosniff;
     }
 
@@ -115,8 +112,7 @@ server {
         tcp_nopush on;
         tcp_nodelay on;
 
-        # Cache settings for media files
-        expires 1y;
+        # Django sets Cache-Control for each file, so no expires here
         add_header X-Content-Type-Options nosniff;
     }
 

@@ -512,6 +512,18 @@ if ! cmp -s "$NGINX_SITE" "$rendered_site"; then
 fi
 rm -f "$rendered_site"
 
+# Django sets Cache-Control for each media file. An expires line replaces it.
+rendered_site="$(mktemp)"
+python3 "$SCRIPT_DIR/nginx-media-policy.py" strip-expires "$NGINX_SITE" > "$rendered_site" || {
+    rm -f "$rendered_site"
+    rollback
+    fail "could not read the media locations in $NGINX_SITE"
+}
+if ! cmp -s "$NGINX_SITE" "$rendered_site"; then
+    install_managed_file "$rendered_site" "$NGINX_SITE"
+fi
+rm -f "$rendered_site"
+
 # deploy/observability/install.sh renders these two files only when an operator
 # runs it. Both depend on how nginx and logrotate reach the application server,
 # so each release renders them again from the values that installer saved.
@@ -571,6 +583,11 @@ if ! nginx -t; then
     rollback
     echo "Error: nginx validation failed; restored the previous configuration" >&2
     exit 1
+fi
+MEDIA_DIR="$(dirname "$SCRIPT_DIR")/media_files"
+if ! nginx -T 2>/dev/null | python3 "$SCRIPT_DIR/nginx-media-policy.py" check "$MEDIA_DIR"; then
+    rollback
+    fail "the nginx configuration bypasses the application for media files; restored the previous configuration"
 fi
 
 APPLY_VALIDATED=true

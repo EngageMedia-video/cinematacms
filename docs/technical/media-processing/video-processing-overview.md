@@ -73,7 +73,7 @@ automatic stream selection.
 - `friendly_token`: Media identifier  
 - `profile_id`: Encoding profile ID  
 - `encoding_id`: DB ID for the encoding  
-- `encoding_url`: Callback or status endpoint  
+- `_encoding_url`: Unused, kept for tasks queued by an older release
 - `force`: Force re-encoding  
 - `chunk`: Boolean for chunked input  
 - `chunk_file_path`: If chunked, path to chunk file

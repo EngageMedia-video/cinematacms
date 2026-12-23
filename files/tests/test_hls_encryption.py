@@ -120,6 +120,13 @@ class MediaKeyViewTests(TestCase):
         self.assertEqual(len(response.content), 16)
         self.assertIn("no-store", response["Cache-Control"])
 
+    def test_refuses_the_key_to_a_page_of_another_site(self):
+        media = create_test_media(self.owner, state="public")
+        Media.objects.filter(pk=media.pk).update(is_encrypted=True, encryption_key="0123456789abcdef" * 2)
+        for referrer, status in (("https://other.example/", 403), ("http://testserver/embed", 200)):
+            response = self.client.get(self._key_url(media.friendly_token), headers={"Referer": referrer})
+            self.assertEqual(response.status_code, status)  # pyright: ignore[reportAttributeAccessIssue]
+
     def test_returns_403_for_private_media_anonymous(self):
         media = create_test_media(self.owner, state="private")
         Media.objects.filter(pk=media.pk).update(
@@ -128,6 +135,7 @@ class MediaKeyViewTests(TestCase):
         )
         response = self.client.get(self._key_url(media.friendly_token))
         self.assertEqual(response.status_code, 403)
+        self.assertEqual(response["Cache-Control"], "private, no-store")  # pyright: ignore[reportIndexIssue]
 
     def test_returns_key_for_private_media_owner(self):
         media = create_test_media(self.owner, state="private")

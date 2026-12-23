@@ -61,8 +61,8 @@ The system implements a comprehensive permission model:
 
 - **Public Media**: Anyone can access (no authentication required)
 - **Unlisted Media**: Anyone with the direct link can access
-- **Restricted Media**: Authenticated users with valid password (or owner/editor/manager)
-- **Private Media**: Only media owner, editors, and managers can access
+- **Restricted Media**: Anyone who enters the correct password, plus the owner, editors, managers and curators
+- **Private Media**: Only the owner, editors, managers and curators can access
 
 ### Important Note: File Access vs. Playlist Visibility
 
@@ -104,7 +104,7 @@ The secure file serving implementation consists of several key components:
 
 1. **SecureMediaView**: A Django class-based view that handles all media file requests
 2. **Permission Caching**: Redis-based caching system for improved performance
-3. **Path Pattern Matching**: Multiple regex patterns to identify media files from URLs
+3. **Exact Path Matching**: A file is served only when the requested path equals the path stored for a media item, so permissions are always checked against the item that owns the file. HLS files match through the media ID in their path
 4. **Dual Serving Modes**: X-Accel-Redirect for production, direct serving for development
 
 ### Nginx Components
@@ -125,24 +125,40 @@ User Request → Django (Authentication/Authorization) → X-Accel-Redirect → 
 
 1. **Owner**: Full access to their own media regardless of visibility
 2. **Curators/Editors/Managers**: Access to all media in the system
-3. **Authenticated Users**: Access based on media visibility and password requirements
-4. **Anonymous Users**: Access only to public and unlisted media
+3. **Everyone else**: Access to public and unlisted media, and to restricted media after entering its password
 
 ### Password Protection
 
-The system supports multiple password verification methods:
+A correct password gives the visitor an access token for that film. File requests check the token, never the password:
 
-1. **Session Storage**: Passwords are stored in Django sessions after successful form submission
-2. **Query Parameter**: Passwords can be passed via `?password=xxx` for API access
-3. **Privileged Access**: Media owners, editors, and managers bypass password requirements
+1. **Session**: The token is stored in the visitor's Django session after the password is accepted
+2. **Query Parameter**: The token can be passed as `?token=`. Playlists for restricted films add it to each video segment address
+3. **Privileged Access**: The owner, editors, managers and curators need no password
+
+### Requests From Other Sites
+
+Any site may embed the Cinemata player. No other site may load the film itself from this server. Django refuses film files (`hls/`, `encoded/`, `original/user/`, except images) and keys with `403` when the `Referer` names a site other than the requested host, `FRONTEND_HOST` or `CORS_ALLOWED_ORIGINS`. Without a `Referer`, it refuses only what the browser marks as `Sec-Fetch-Site: cross-site`. Apps and players that send neither header still work.
+
+Django does not see a request that a shared cache such as Cloudflare answers, so a stored copy of a public or unlisted film can still load on another site. To refuse those requests too, add a rule in that cache.
+
+### Cache Labels
+
+Django sets `Cache-Control` on every media response, and nginx passes it on:
+
+- **Public and unlisted media, and site images**: `public, max-age=604800`. Browsers and Cloudflare may keep the file for 7 days, for signed-in viewers too. A film that becomes private can stay in those caches until then, unless they are cleared.
+- **Private and restricted media, and refused requests**: `private, no-store`. No cache may keep the file.
+
+A response that a shared cache may store never carries a cookie. `SharedCacheCookieMiddleware` drops any that the session or CSRF middleware set.
+
+`deploy/apply-release-config.sh` keeps nginx out of these decisions. It removes `expires` from the media locations of the installed site file. It then reads `nginx -T`, and stops the release when a location can serve `media_files` without `internal`, sends requests to `/internal/media`, or sets its own cache header there. It follows includes, inherited settings, variables and symlinked directories. It cannot see a symlink inside a served directory.
 
 ### Caching Strategy
 
 The implementation includes Redis caching for user permission checks:
 
-- **Elevated Access Caching**: Caches whether a user has owner/editor/manager permissions
+- **Elevated Access Caching**: Caches whether a user has editor/manager/curator permissions. Ownership is checked on every request
 - **Permission Result Caching**: Caches the final permission decision
-- **Different Cache Timeouts**: Standard permissions (5 minutes), Password-protected (1 minute)
+- **Different Cache Timeouts**: Standard permissions (5 minutes), restricted media (1 minute)
 - **Automatic Invalidation**: Cache is cleared when media permissions change
 
 ## Configuration

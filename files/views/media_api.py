@@ -52,7 +52,11 @@ from ..query_cache import (
     invalidate_media_cache,
     set_cached_result,
 )
-from ..secure_media_views import check_media_access_permission, get_valid_restricted_token
+from ..secure_media_views import (
+    check_media_access_permission,
+    comes_from_another_site,
+    get_valid_restricted_token,
+)
 from ..serializers import MediaSearchSerializer, MediaSerializer, SingleMediaSerializer
 from ..stop_words import STOP_WORDS
 from ..tasks import save_user_action
@@ -927,8 +931,8 @@ class MediaKeyView(APIView):
         if not media.is_encrypted or not media.encryption_key:
             raise Http404
 
-        if not check_media_access_permission(request, media):
-            return HttpResponse(status=403)
+        if comes_from_another_site(request) or not check_media_access_permission(request, media):
+            return HttpResponse(status=403, headers={"Cache-Control": "private, no-store"})
 
         try:
             key_bytes = bytes.fromhex(media.encryption_key)

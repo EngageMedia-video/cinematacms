@@ -81,6 +81,7 @@ const defaults = {
 			limitRenditionByPlayerDimensions: true,
 			useDevicePixelRatio: true,
 			withCredentials: true, // Send session cookies with HLS key requests (AES-128 encryption)
+			cacheEncryptionKeys: true, // Fetch each key once, not once per segment
 		},
 	},
 };

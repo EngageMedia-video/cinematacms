@@ -67,7 +67,7 @@ class MediaAdminForm(forms.ModelForm):
 @admin.register(Media)
 class MediaAdmin(admin.ModelAdmin):
     form = MediaAdminForm
-    exclude = LISTING_FIELDS
+    exclude = (*LISTING_FIELDS, "encryption_key")
     search_fields = ["title"]
     list_display = [
         "title",

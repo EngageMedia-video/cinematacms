@@ -10,7 +10,6 @@ from .comments import CommunityImpactList as CommunityImpactList
 from .comments import CommunityImpactThanks as CommunityImpactThanks
 from .comments import PrivateJournalNoteDetail as PrivateJournalNoteDetail
 from .management import EncodeProfileList as EncodeProfileList
-from .management import EncodingDetail as EncodingDetail
 from .management import TaskDetail as TaskDetail
 from .management import TasksList as TasksList
 from .management import _manage_film_impact_context as _manage_film_impact_context

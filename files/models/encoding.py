@@ -283,13 +283,6 @@ class Encoding(models.Model):
             return helpers.build_versioned_url(base_url, self.media.media_version)
         return None
 
-    @property
-    def media_chunk_url(self):
-        if self.chunk_file_path:
-            base_url = helpers.url_from_path(self.chunk_file_path)
-            return helpers.build_versioned_url(base_url, self.media.media_version)
-        return None
-
     def save(self, **kwargs):
         update_fields = kwargs.get("update_fields")
         if update_fields is not None:
@@ -322,9 +315,6 @@ class Encoding(models.Model):
 
     def __str__(self):
         return f"{self.profile.name}-{self.media.title}"
-
-    def get_absolute_url(self):
-        return reverse("api_get_encoding", kwargs={"encoding_id": self.id})
 
 
 class Subtitle(models.Model):

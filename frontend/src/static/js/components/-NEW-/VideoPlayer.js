@@ -362,6 +362,8 @@ export function VideoPlayer(props) {
 				playlistExclusionDuration: 60,
 				// Send session cookies with HLS key requests (AES-128 encryption)
 				withCredentials: true,
+				// Fetch each key once, not once per segment
+				cacheEncryptionKeys: true,
 			},
 		};
 

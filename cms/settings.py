@@ -108,6 +108,7 @@ MIDDLEWARE = [
     "cms.authentication_telemetry.AuthenticationDependencyMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "cms.middleware.SharedCacheCookieMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "csp.middleware.CSPMiddleware",
     "cms.csp.NonceCacheControlMiddleware",

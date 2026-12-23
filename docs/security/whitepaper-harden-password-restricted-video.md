@@ -445,7 +445,7 @@ This pull request adds password quality enforcement on top of PR #1:
 - **Database migration.** The data migration that hashes existing passwords is irreversible. It should be tested against a copy of the production database before running in production, and scheduled during a maintenance window.
 - **Active session disruption.** Viewers currently watching restricted videos will have their sessions interrupted when the new code deploys. The old session-based password keys are gracefully ignored by the new code, but viewers will need to re-enter the password to obtain a token. Deploying during a low-traffic period is recommended.
 - **Trusted proxy configuration.** Password brute-force protection is keyed by client IP. If production nginx sits behind a load balancer, CDN, or another reverse proxy, configure `TRUSTED_PROXIES` so Django derives the client IP from `X-Forwarded-For` only when the immediate peer is trusted.
-- **Token log handling.** Access tokens can appear in query strings for HLS, API, and embed requests. Keep the accepted residual risk in mind when configuring nginx access logs and log shipping; scrub query parameters for token-bearing paths or disable access logging where practical.
+- **Token log handling.** Access tokens can appear in query strings for HLS, API, and embed requests. The site access log (`cinematacms` format) drops the query string of media files and of any address or referrer with a `token` parameter or an encoded parameter name. nginx always writes the full address in its error log, for example when the application does not answer. Those files rotate out after 14 days, and the log shipper removes the address before export.
 
 ## 9. Risk Considerations
 

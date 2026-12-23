@@ -1190,12 +1190,11 @@ class Media(models.Model):
             # Already claimed by another concurrent dispatch
             return False
 
-        enc_url = settings.SSL_FRONTEND_HOST + encoding.get_absolute_url()
         task_kwargs = {"force": force}
         task_kwargs.update(extra_kwargs)
         try:
             tasks.encode_media.apply_async(
-                args=[self.friendly_token, profile.id, encoding.id, enc_url],
+                args=[self.friendly_token, profile.id, encoding.id, ""],
                 kwargs=task_kwargs,
                 priority=priority,
                 headers=inject_trace_headers({"enqueued_at": time.time()}),

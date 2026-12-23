@@ -249,6 +249,25 @@ class ReportedTimesFollowsReportsTest(TestCase):
         self._assert_counter_equals_report_rows()
         self.assertEqual(self.media.title, "Renamed in admin")
 
+    def test_media_admin_saves_without_showing_the_film_key(self):
+        key = "0123456789abcdef" * 2
+        Media.objects.filter(pk=self.media.pk).update(
+            summary="test summary", media_file="original/test.mp4", is_encrypted=True, encryption_key=key
+        )
+        self.client.force_login(create_test_user(is_superuser=True, is_staff=True))
+        change_url = reverse("admin:files_media_change", args=[self.media.pk])
+        page = self.client.get(change_url)
+        self.assertNotContains(page, key)
+        data = _admin_change_form_data(page)
+        data.update(title="Renamed in admin", encryption_key="f" * 32)
+
+        with patch.object(Media, "media_init", return_value=None):
+            response = self.client.post(change_url, data)
+
+        self.assertRedirects(response, reverse("admin:files_media_changelist"), fetch_redirect_response=False)
+        self.media.refresh_from_db()
+        self.assertEqual((self.media.title, self.media.encryption_key), ("Renamed in admin", key))
+
 
 def _admin_change_form_data(response):
     """Return the POST body a browser sends for the admin change form as rendered."""

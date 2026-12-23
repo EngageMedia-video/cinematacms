@@ -19,7 +19,16 @@ def save_from_a_concurrent_request(request):
     return HttpResponse()
 
 
-urlpatterns = [path("concurrent/", save_from_a_concurrent_request), path("", include("cms.urls"))]
+def answer_for_shared_caches(request):
+    assert request.user.is_authenticated
+    return HttpResponse(headers={"Cache-Control": "public, max-age=60"})
+
+
+urlpatterns = [
+    path("concurrent/", save_from_a_concurrent_request),
+    path("shared/", answer_for_shared_caches),
+    path("", include("cms.urls")),
+]
 
 
 @override_settings(SESSION_COOKIE_AGE=SESSION_AGE, ROOT_URLCONF=__name__)
@@ -59,6 +68,12 @@ class SessionExpiryTests(TestCase):
         self.client.get("/concurrent/")
 
         self.assertEqual(SessionStore(self.session_key).load().get("pending_upload"), "replacement.mp4")
+
+    def test_a_response_for_shared_caches_carries_no_session_cookie(self):
+        self.age_session_to(60)
+
+        self.assertNotIn("sessionid", self.client.get("/shared/").cookies)  # pyright: ignore[reportAttributeAccessIssue]
+        self.assertIn("sessionid", self.client.get("/").cookies)  # pyright: ignore[reportAttributeAccessIssue]
 
     def test_a_session_left_idle_for_its_age_ends(self):
         self.age_session_to(1)

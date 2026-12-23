@@ -235,7 +235,7 @@ def encode_media(
     friendly_token,
     profile_id,
     encoding_id,
-    encoding_url,
+    _encoding_url,  # unused, kept so that tasks queued by an older release still fit
     force=True,
     chunk=False,
     chunk_file_path="",
@@ -981,14 +981,13 @@ def _dispatch_deferred_encodings_inner():
         if not claimed:
             continue
 
-        enc_url = settings.SSL_FRONTEND_HOST + encoding.get_absolute_url()
         task_kwargs = {"force": True}
         if encoding.chunk and encoding.chunk_file_path:
             task_kwargs["chunk"] = True
             task_kwargs["chunk_file_path"] = encoding.chunk_file_path
         try:
             encode_media.apply_async(
-                args=[encoding.media.friendly_token, encoding.profile.id, encoding.id, enc_url],
+                args=[encoding.media.friendly_token, encoding.profile.id, encoding.id, ""],
                 kwargs=task_kwargs,
                 priority=encode_priority(encoding.profile),
                 headers=inject_trace_headers({"enqueued_at": time.time()}),

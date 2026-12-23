@@ -259,7 +259,7 @@ class NginxConfigTests(unittest.TestCase):
         for name, passes in (
             ("mediacms.io", 2),
             ("nginx/cinematacms-metrics.conf", 2),
-            ("nginx/cinematacms-rate-limits.conf", 3),
+            ("nginx/cinematacms-rate-limits.conf", 5),
         ):
             config = (PROJECT_ROOT / "deploy" / name).read_text()
             with self.subTest(name=name):
@@ -284,7 +284,7 @@ class NginxConfigTests(unittest.TestCase):
             if target != "cinematacms_ws"
         ]
 
-        self.assertEqual(len(targets), 9)
+        self.assertEqual(len(targets), 11)
         self.assertEqual({upstreams[target] for target in targets}, {gunicorn_bind()})
 
     def test_the_application_reads_its_client_headers_from_nginx_variables(self):
@@ -309,6 +309,61 @@ class NginxConfigTests(unittest.TestCase):
         self.assertRegex(upload_id_map.group(1), r'default\s+"-";')
         self.assertTrue(log_format.rstrip().endswith("uid=$cinematacms_upload_id'"), log_format)
         self.assertNotIn("$http_x_upload_id", log_format)
+
+    def test_access_log_keeps_no_access_token(self):
+        config = (PROJECT_ROOT / "deploy/nginx/cinematacms-http.conf").read_text()
+
+        def logged(source, target, value):
+            body = re.search(rf"map \${source} \${target} \{{\n(.*?)\n\}}", config, re.DOTALL)[1]
+            for pattern, result in re.findall(r'^    "~(.+)" "?([^";]+)"?;$', body, re.MULTILINE):
+                flags = re.IGNORECASE if pattern.startswith("*") else 0
+                match = re.search(pattern.removeprefix("*").replace("(?<", "(?P<"), value, flags)
+                if match:
+                    return match.expand(re.sub(r"\$(\w+)", r"\\g<\1>", result))
+            self.assertIn(f"    default ${source};", body)
+            return value
+
+        for request, expected in (
+            ("GET /media/hls/a/b.ts?token=abc HTTP/1.1", "GET /media/hls/a/b.ts HTTP/1.1"),
+            ("GET /media/hls/a/b.m3u8?v=1&%74oken=abc HTTP/2.0", "GET /media/hls/a/b.m3u8 HTTP/2.0"),
+            ("GET /api/v1/media/film?token=abc&x=1 HTTP/1.1", "GET /api/v1/media/film HTTP/1.1"),
+            ("GET /embed?m=film&token=abc HTTP/1.1", "GET /embed HTTP/1.1"),
+            ("GET /embed?m=film&token=abc", "GET /embed"),
+            ("GET /api/v1/keys/film/?%74oken=abc HTTP/1.1", "GET /api/v1/keys/film/ HTTP/1.1"),
+            ("GET /embed?m=film&t%6Fken=abc HTTP/1.1", "GET /embed HTTP/1.1"),
+            ("GET /%6dedia/hls/a/b.ts?%74oken=abc HTTP/1.1", "GET /%6dedia/hls/a/b.ts HTTP/1.1"),
+            ("GET http://films.example/media/a?%74oken=abc HTTP/1.1", "GET http://films.example/media/a HTTP/1.1"),
+            ("GET /search?q=caf%C3%A9&page=2 HTTP/1.1", "GET /search?q=caf%C3%A9&page=2 HTTP/1.1"),
+            ("GET /view?m=film HTTP/1.1", "GET /view?m=film HTTP/1.1"),
+            ("GET /api/v1/manage_media?tokens=a,b HTTP/1.1", "GET /api/v1/manage_media?tokens=a,b HTTP/1.1"),
+        ):
+            with self.subTest(request=request):
+                self.assertEqual(logged("request", "cinematacms_logged_request", request), expected)
+        for referrer, expected in (
+            ("https://films.example/embed?m=film&token=abc", "https://films.example/embed"),
+            ("https://films.example/embed?m=film&%74oken=abc", "https://films.example/embed"),
+            ("https://films.example/view?m=film, https://films.example/embed?token=abc", "https://films.example/view"),
+            ("https://films.example/view?m=film", "https://films.example/view?m=film"),
+        ):
+            with self.subTest(referrer=referrer):
+                self.assertEqual(logged("http_referer", "cinematacms_logged_referrer", referrer), expected)
+        log_format = re.search(r"log_format\s+cinematacms\s+(.*?);", config, re.DOTALL)[1]
+        for raw in ('"$request"', "$request_uri", "$http_referer", "$args"):
+            self.assertNotIn(raw, log_format)
+        self.assertIn("limit_req_log_level notice;", config)
+
+        # nginx matches while it logs, so a slow match holds up every visitor.
+        # A quadratic pattern needs many seconds for these, a linear one milliseconds.
+        for filler in ("%", "?", "&", "%?", "%&", "a"):
+            query = "/a?" + (filler * 32000)[:32000] + "&x=1"
+            for source, target, value in (
+                ("request", "cinematacms_logged_request", f"GET {query} HTTP/1.1"),
+                ("http_referer", "cinematacms_logged_referrer", f"https://films.example{query}"),
+            ):
+                with self.subTest(source=source, filler=filler):
+                    started = time.process_time()
+                    logged(source, target, value)
+                    self.assertLess(time.process_time() - started, 1)
 
     def test_main_config_has_no_proxy_only_timeouts(self):
         config = (PROJECT_ROOT / "deploy/nginx.conf").read_text()
@@ -367,11 +422,37 @@ class NginxConfigTests(unittest.TestCase):
         used_zones = re.findall(r"limit_req\s+zone=(\w+)", rate_limits)
 
         self.assertEqual(set(used_zones), zones)
-        self.assertEqual(len(used_zones), 3)
+        self.assertEqual(len(used_zones), 5)
         self.assertIn("limit_req_status 429;", http_policy)
         self.assertEqual(site_config.count("include /etc/nginx/snippets/cinematacms-rate-limits.conf;"), 2)
-        for location in ("location = /view", "/actions$", "/password$"):
+        for location in (
+            "location = /view",
+            "/actions$",
+            "/password$",
+            "^/media/(hls|encoded|original/user)/",
+            "/keys/",
+        ):
             self.assertIn(location, rate_limits)
+
+    def test_film_limit_leaves_images_alone_and_keeps_the_proxy_timeouts(self):
+        rate_limits = (PROJECT_ROOT / "deploy/nginx/cinematacms-rate-limits.conf").read_text()
+        film = re.search(r"location ~ (\^/media/\S+) \{", rate_limits)[1]
+        for path, limited in (
+            ("/media/hls/a/v1/seg0.ts", True),
+            ("/media/encoded/1/alice/film.mp4", True),
+            ("/media/original/user/alice/film.mp4", True),
+            ("/media/original/user/alice/film.gif.mp4", True),
+            ("/media/original/user/alice/film.gif/x.mp4", True),
+            ("/media/encoded/1/alice/preview.gif", False),
+            ("/media/original/user/alice/photo.JPG", False),
+            ("/media/original/thumbnails/user/alice/film.jpg", False),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(bool(re.search(film, path)), limited)
+        for zone in ("cinematacms_film", "cinematacms_key"):
+            body = re.search(rf"\{{([^{{}}]*zone={zone} [^{{}}]*)\}}", rate_limits)[1]
+            self.assertIn("proxy_read_timeout 900s;", body)
+            self.assertIn("proxy_send_timeout 300s;", body)
 
     def test_client_body_size_remains_5800_megabytes(self):
         configs = [
@@ -473,6 +554,19 @@ class WebsocketUnitTests(unittest.TestCase):
         self.assertIn(
             f"ConditionPathExists={working_directory}/cms/asgi.py", unit_section(WEBSOCKET_UNIT.read_text(), "Unit")
         )
+
+
+class ApplicationUnitTests(unittest.TestCase):
+    def test_units_with_a_private_tmp_share_one_metrics_directory(self):
+        names = ("mediacms", "celery_long", "celery_short", "celery_whisper", "celery_email")
+        for name in names:
+            service = unit_section((PROJECT_ROOT / f"deploy/{name}.service").read_text(), "Service")
+            with self.subTest(unit=name):
+                self.assertIn("PrivateTmp=true", service)
+                self.assertIn("RuntimeDirectory=cinematacms-metrics", service)
+                self.assertIn("RuntimeDirectoryPreserve=yes", service)
+                self.assertIn('Environment=PROMETHEUS_MULTIPROC_DIR="/run/cinematacms-metrics"', service)
+                self.assertNotIn("/tmp", "\n".join(line for line in service if not line.startswith("#")))
 
 
 class GunicornConfigTests(unittest.TestCase):
@@ -2574,7 +2668,14 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         legacy_python.chmod(0o755)
         self._write_fake_command("systemctl")
         self._write_fake_command("chgrp")
-        self._write_fake_command("nginx", 'exit "${FAKE_NGINX_EXIT:-0}"')
+        self._write_fake_command(
+            "nginx",
+            # Like nginx -T, print each file once under its own name. The installed main file is a stand-in.
+            'if [ "$1" = -T ]; then cd "$CINEMATA_DEPLOY_ROOT"; echo "# configuration file /etc/nginx/nginx.conf:"; '
+            'echo "http { ${FAKE_NGINX_HTTP:-} include conf.d/*.conf; include /etc/nginx/sites-enabled/*; }"; '
+            "for file in etc/nginx/conf.d/*.conf etc/nginx/snippets/*.conf etc/nginx/sites-enabled/*; do "
+            'echo "# configuration file /$file:"; cat "$file"; echo; done; fi; exit "${FAKE_NGINX_EXIT:-0}"',
+        )
         self._write_fake_command("prometheus")
         self._write_fake_command("otelcol-contrib")
         self.observability_installer.write_text(
@@ -2604,7 +2705,7 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         )
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def run_updater(self, *args, nginx_exit="0"):
+    def run_updater(self, *args, nginx_exit="0", nginx_http=""):
         env = os.environ.copy()
         env.update(
             {
@@ -2612,6 +2713,7 @@ class ApplyReleaseConfigTests(unittest.TestCase):
                 "CINEMATA_SKIP_ROOT_CHECK": "1",
                 "FAKE_COMMAND_LOG": str(self.command_log),
                 "FAKE_NGINX_EXIT": nginx_exit,
+                "FAKE_NGINX_HTTP": nginx_http,
                 "FAKE_BIN": str(self.fake_bin),
                 "PATH": f"{self.fake_bin}:{env['PATH']}",
                 "CINEMATA_OBSERVABILITY_INSTALLER": str(self.observability_installer),
@@ -3473,6 +3575,124 @@ class ApplyReleaseConfigTests(unittest.TestCase):
         self.assertNotIn("/var/log/nginx/mediacms.io.", site)
         self.assertEqual(site.count("include /etc/nginx/snippets/cinematacms-rate-limits.conf;"), 1)
         self.assertLess(site.index("cinematacms-rate-limits.conf"), site.index("location / {"))
+
+    def test_a_release_stops_when_nginx_serves_media_files_without_the_application(self):
+        site_path = self.apply_new_site()
+        good_site = site_path.read_text()
+        link = Path(self.temp_dir.name) / "films"
+        link.symlink_to(PROJECT_ROOT / "media_files")
+        for exposed in (
+            "location /media { alias /home/cinemata/cinematacms/media_files; }",
+            "location /media/original {\n  alias /home/cinemata/cinematacms/media_files/original;\n}",
+            f"location /files/ {{ root {PROJECT_ROOT}; }}",
+            'location ~ "^/m/(.*)$" { alias "/home/cinemata/cinematacms/media_files/$1"; }',
+            "location /a/ { location /a/b/ { alias /home/cinemata/cinematacms/media_files/; } }",
+            "location ~ ^/m(/.*)$ { alias /home/cinemata/cinematacms/media_files$1; }",
+            f"location /s/ {{ alias {PROJECT_ROOT}/static_collected/../; }}",
+            'set $m "/home/cinemata/cinematacms/media_files"; location /v/ { alias $m/; }',
+            f"location /l/ {{ alias {link}/; }}",
+            f"location ~ ^/l(/.*)$ {{ alias {link}$1; }}",
+        ):
+            with self.subTest(exposed=exposed):
+                site = good_site.replace("    location /static/ {", f"    {exposed}\n    location /static/ {{", 1)
+                self.assertNotEqual(site, good_site)
+                site_path.write_text(site)
+                result = self.run_updater("--no-restart")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("without `internal`", result.stderr)
+                self.assertEqual(site_path.read_text(), site)
+
+    def test_a_release_stops_when_nginx_sends_requests_to_the_internal_media_location(self):
+        site_path = self.apply_new_site()
+        rewrite = "    location /m/ { rewrite ^/m/(.*)$ /internal/media/$1 last; }\n    location /static/ {"
+        site_path.write_text(site_path.read_text().replace("    location /static/ {", rewrite, 1))
+        result = self.run_updater("--no-restart")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("sends requests to /internal/media", result.stderr)
+
+    def test_the_media_check_covers_a_media_directory_on_another_disk(self):
+        project = Path(self.temp_dir.name) / "project"
+        disk = Path(self.temp_dir.name) / "disk"
+        project.mkdir()
+        disk.mkdir()
+        (project / "media_files").symlink_to(disk)
+        for served, exit_code in ((project, 1), (disk, 1), (project / "static", 0)):
+            with self.subTest(served=served):
+                result = subprocess.run(
+                    [sys.executable, PROJECT_ROOT / "deploy/nginx-media-policy.py", "check", project / "media_files"],
+                    input=f"# configuration file /etc/nginx/nginx.conf:\nhttp {{ server {{ root {served}; }} }}\n",
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+
+    def test_the_media_check_reads_each_included_file_where_nginx_does(self):
+        site_path = self.apply_new_site()
+        good_site = site_path.read_text()
+        snippet = self.deploy_root / "etc/nginx/snippets/extra.conf"
+        include = "include /etc/nginx/snippets/extra.conf;"
+        in_static = good_site.replace("    location /static/ {", f"    location /static/ {{ {include}", 1)
+        in_media = good_site.replace("        internal;", f"        internal; {include}", 1)
+        media_alias = "        alias /home/cinemata/cinematacms/media_files/original/;\n"
+        for site, text, error in (
+            (in_static, "expires 1y;", None),
+            (in_static, "internal;", None),
+            (in_static, "alias /home/cinemata/cinematacms/media_files/;", "without `internal`"),
+            (in_media, 'add_header Cache-Control "public";', "sets its own cache header"),
+            (in_media.replace(media_alias, "", 1), media_alias, None),
+        ):
+            with self.subTest(text=text, media=site != in_static):
+                snippet.write_text(text)
+                if text.startswith("alias"):
+                    site = site.replace("        alias /home/cinemata/cinematacms/static_collected/;\n", "", 1)
+                site_path.write_text(site)
+                result = self.run_updater("--no-restart")
+                self.assertEqual(result.returncode, 1 if error else 0, result.stderr)
+                self.assertIn(error or "", result.stderr)
+
+    def test_a_release_stops_when_an_http_expiry_reaches_media_files(self):
+        site_path = self.apply_new_site()
+        result = self.run_updater("--no-restart", nginx_http="expires 30d;")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("sets its own cache header", result.stderr)
+
+        site_path.write_text(site_path.read_text().replace("        internal;", "        internal; expires off;"))
+        result = self.run_updater("--no-restart", nginx_http="expires 30d;")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(site_path.read_text().count("expires off;"), 4)
+
+    def test_a_release_stops_when_nginx_labels_media_files_for_caches(self):
+        site_path = self.apply_new_site()
+        good_site = site_path.read_text()
+        for old, new in (
+            ("    gzip on;\n", "    gzip on;\n    expires 30d;\n"),
+            ("        internal;\n", '        internal;\n        add_header Cache-Control "public";\n'),
+            ("        internal;\n", "        internal;\n        if ($arg_a) { expires 1y; }\n"),
+            ("        internal;\n", "        internal;\n        location ~ mp4$ { expires 1y; }\n"),
+            (
+                "        add_header X-Content-Type-Options nosniff;\n    }\n",
+                '    }\n    add_header CDN-Cache-Control "public";\n',
+            ),
+        ):
+            with self.subTest(new=new):
+                site_path.write_text(good_site.replace(old, new, 1))
+                result = self.run_updater("--no-restart")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("sets its own cache header", result.stderr)
+
+    def test_a_release_removes_the_expiry_of_media_files_and_no_other(self):
+        site_path = self.apply_new_site()
+        good_site = site_path.read_text()
+        static = "        alias /home/cinemata/cinematacms/static_collected/;\n"
+        kept = good_site.replace(static, f"{static}        expires 1y;\n")
+        site_path.write_text(kept.replace("        internal;\n", "        internal;\n        expires 1y;\n"))
+
+        result = self.run_updater("--no-restart")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(site_path.read_text(), kept)
+        self.assertEqual(kept.count("expires 1y;"), 2)
 
     def test_second_apply_updates_legacy_tls_curves(self):
         first = self.run_updater(

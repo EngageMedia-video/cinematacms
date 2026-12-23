@@ -8,6 +8,14 @@ Cinemata is a video platform for Asia-Pacific social issue films. This glossary 
 An item a user uploads to Cinemata: a video, audio file, image or document.
 _Avoid_: Film (outside interface text), video, upload
 
+**Media file**:
+A file that belongs to one Media, such as its upload, stream, thumbnail or subtitles. It follows the Visibility of that Media.
+_Avoid_: Film file, asset
+
+**Site asset**:
+An image of Cinemata itself, such as a logo. Everyone may see it.
+_Avoid_: Static file, public media
+
 **Owner**:
 The user a Media belongs to.
 _Avoid_: Uploader, creator, filmmaker
