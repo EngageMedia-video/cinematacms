@@ -937,8 +937,8 @@ def _embed_access_token(request, media):
     session_token = request.session.get(session_token_key(media))
     if session_token and validate_token(session_token, media, request.session.session_key):
         return session_token
-    # A HEAD request, link preview or top-level visit would otherwise spend the
-    # single use before the iframe loads.
+    # A HEAD request, or one that declares another destination, does not spend the
+    # single use. A missing header counts as an iframe, for older browsers and plain HTTP.
     if request.method != "GET" or request.headers.get("Sec-Fetch-Dest", "iframe") != "iframe":
         return None
     try:
