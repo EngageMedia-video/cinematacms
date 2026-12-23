@@ -323,8 +323,11 @@ def reset_rate_limit(ip: str, friendly_token: str) -> None:
 # --- Shared password authentication ---
 
 
-def authenticate_restricted_media(media, password, ip, session_key):
-    """Validate password for restricted media and issue a token bound to session_key.
+def authenticate_restricted_media(media, password, ip, get_session_key):
+    """Validate password for restricted media and issue a token bound to the session.
+
+    get_session_key is called only once the password is accepted, so a refused
+    attempt starts no session.
 
     Returns (token, None) on success, or (None, error_dict) on failure.
     error_dict has keys: detail, status_code.
@@ -369,7 +372,7 @@ def authenticate_restricted_media(media, password, ip, session_key):
     if check_password(password, media.password):
         _release_attempt(ip, media.friendly_token)
         try:
-            token = generate_token(media, session_key)
+            token = generate_token(media, get_session_key())
         except AuthenticationDependencyUnavailable:
             record_authentication_failure("restricted_media", "media_password", "dependency_unavailable")
             return None, {

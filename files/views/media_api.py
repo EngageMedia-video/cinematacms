@@ -637,7 +637,7 @@ class MediaPasswordView(APIView):
         password = request.data.get("password", "")
 
         try:
-            token, error = authenticate_restricted_media(media, password, ip, ensure_session_key(request))
+            token, error = authenticate_restricted_media(media, password, ip, lambda: ensure_session_key(request))
         except Exception as error:
             logger.exception("Failed to generate token for media %s", media.friendly_token)
             capture_unexpected_exception(error)

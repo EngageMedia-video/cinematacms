@@ -145,7 +145,7 @@ class TokenValidationTest(TestCase):
             patch.object(token_utils, "check_rate_limit", side_effect=AuthenticationDependencyUnavailable()),
             patch.object(token_utils, "record_authentication_failure") as record,
         ):
-            token, error = token_utils.authenticate_restricted_media(media, "password", "192.0.2.1", SESSION)
+            token, error = token_utils.authenticate_restricted_media(media, "password", "192.0.2.1", lambda: SESSION)
 
         self.assertIsNone(token)
         self.assertEqual(error["status_code"], 503)
@@ -159,7 +159,7 @@ class TokenValidationTest(TestCase):
             patch("django.contrib.auth.hashers.check_password", return_value=True),
             patch.object(token_utils, "generate_token", side_effect=AuthenticationDependencyUnavailable()),
         ):
-            token, error = token_utils.authenticate_restricted_media(media, "password", "192.0.2.1", SESSION)
+            token, error = token_utils.authenticate_restricted_media(media, "password", "192.0.2.1", lambda: SESSION)
 
         self.assertIsNone(token)
         self.assertEqual(error["status_code"], 503)
@@ -174,7 +174,7 @@ class TokenValidationTest(TestCase):
             ),
             patch("django.contrib.auth.hashers.check_password", return_value=False) as check,
         ):
-            token, error = token_utils.authenticate_restricted_media(media, "wrong", "192.0.2.1", SESSION)
+            token, error = token_utils.authenticate_restricted_media(media, "wrong", "192.0.2.1", lambda: SESSION)
 
         self.assertIsNone(token)
         self.assertEqual(error["status_code"], 503)
@@ -339,7 +339,7 @@ class RateLimitTest(TestCase):
             patch("django.contrib.auth.hashers.check_password", return_value=True),
             patch.object(token_utils, "generate_token", return_value="token"),
         ):
-            token, _ = token_utils.authenticate_restricted_media(media, "correct", "2001:db8:1:2::2", SESSION)
+            token, _ = token_utils.authenticate_restricted_media(media, "correct", "2001:db8:1:2::2", lambda: SESSION)
         token_utils.record_failed_attempt("2001:db8:1:2::1", "ft123")
 
         self.assertEqual(token, "token")
@@ -370,7 +370,9 @@ class RateLimitTest(TestCase):
         token_utils._reserve_attempt("1.2.3.4", "ft123")
 
         with patch("django.contrib.auth.hashers.check_password", return_value=True):
-            token_utils.authenticate_restricted_media(_Media(friendly_token="ft123"), "right", "1.2.3.4", SESSION)
+            token_utils.authenticate_restricted_media(
+                _Media(friendly_token="ft123"), "right", "1.2.3.4", lambda: SESSION
+            )
 
         self.assertEqual([int(_redis().get(key) or 0) for key in keys], [1, 1])
         for key in keys:
@@ -384,7 +386,9 @@ class RateLimitTest(TestCase):
             return True
 
         with patch("django.contrib.auth.hashers.check_password", side_effect=end_the_window):
-            token_utils.authenticate_restricted_media(_Media(friendly_token="ft123"), "right", "1.2.3.4", SESSION)
+            token_utils.authenticate_restricted_media(
+                _Media(friendly_token="ft123"), "right", "1.2.3.4", lambda: SESSION
+            )
 
         self.assertEqual(_redis().exists(*keys), 0)
 
@@ -396,7 +400,7 @@ class RateLimitTest(TestCase):
         media = _Media(friendly_token="ft123")
 
         with patch("django.contrib.auth.hashers.check_password", return_value=False):
-            token_utils.authenticate_restricted_media(media, "wrong-password", "1.2.3.4", SESSION)
+            token_utils.authenticate_restricted_media(media, "wrong-password", "1.2.3.4", lambda: SESSION)
 
         keys = [token_utils._rate_limit_key("1.2.3.4", "ft123"), token_utils._media_rate_limit_key("ft123")]
         self.assertEqual([int(_redis().get(key) or 0) for key in keys], [1, 1])

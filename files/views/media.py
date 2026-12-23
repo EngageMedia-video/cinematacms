@@ -374,7 +374,7 @@ def view_media(request):
         if not can_see_restricted_media and request.POST.get("password"):
             try:
                 token, error = authenticate_restricted_media(
-                    media, request.POST.get("password"), ip, ensure_session_key(request)
+                    media, request.POST.get("password"), ip, lambda: ensure_session_key(request)
                 )
             except Exception as capture_error:
                 logger.exception("Failed to generate token for media %s", media.friendly_token)
