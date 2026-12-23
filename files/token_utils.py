@@ -300,15 +300,18 @@ def record_failed_attempt(ip: str, friendly_token: str) -> int:
     return count
 
 
-def _reserve_attempt(ip: str, friendly_token: str) -> bool:
-    """Count one attempt for the network and the media. Returns False if it is over a limit."""
+def _reserve_attempt(ip: str, friendly_token: str) -> int:
+    """Count one attempt for the network and the media.
+
+    Returns how many more fit under both limits: negative if this one is over a limit.
+    """
     network_count, media_count = restricted_media_redis.reserve_attempt(
         [
             (_rate_limit_key(ip, friendly_token), _get_brute_force_window()),
             (_media_rate_limit_key(friendly_token), _get_media_window()),
         ]
     )
-    return network_count <= _get_brute_force_max_attempts() and media_count <= _get_media_max_attempts()
+    return min(_get_brute_force_max_attempts() - network_count, _get_media_max_attempts() - media_count)
 
 
 def _release_attempt(ip: str, friendly_token: str) -> None:
@@ -353,14 +356,14 @@ def authenticate_restricted_media(media, password, ip, get_session_key):
         return None, {"detail": "Password is required.", "status_code": 400}
 
     try:
-        reserved = _reserve_attempt(ip, media.friendly_token)
+        remaining = _reserve_attempt(ip, media.friendly_token)
     except AuthenticationDependencyUnavailable:
         record_authentication_failure("restricted_media", "media_password", "dependency_unavailable")
         return None, {
             "detail": "Authentication service is temporarily unavailable.",
             "status_code": 503,
         }
-    if not reserved:
+    if remaining < 0:
         _release_attempt(ip, media.friendly_token)
         record_authentication_failure("restricted_media", "media_password", "rate_limited")
         return None, {
@@ -385,6 +388,8 @@ def authenticate_restricted_media(media, password, ip, get_session_key):
         return token, None
 
     record_authentication_failure("restricted_media", "media_password", "invalid_credentials")
+    if remaining == 0:
+        logger.warning("Rate limit triggered for a restricted-media password attempt")
     return None, {"detail": "The password is incorrect.", "status_code": 403}
 
 

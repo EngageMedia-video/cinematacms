@@ -347,11 +347,11 @@ class RateLimitTest(TestCase):
 
     @override_settings(PASSWORD_BRUTE_FORCE_MEDIA_MAX_ATTEMPTS=2)
     def test_the_media_limit_is_shared_by_all_clients(self):
-        self.assertTrue(token_utils._reserve_attempt("192.0.2.1", "ft123"))
-        self.assertTrue(token_utils._reserve_attempt("192.0.2.2", "ft123"))
+        self.assertGreaterEqual(token_utils._reserve_attempt("192.0.2.1", "ft123"), 0)
+        self.assertGreaterEqual(token_utils._reserve_attempt("192.0.2.2", "ft123"), 0)
 
-        self.assertFalse(token_utils._reserve_attempt("192.0.2.3", "ft123"))
-        self.assertTrue(token_utils._reserve_attempt("192.0.2.3", "ft999"))
+        self.assertLess(token_utils._reserve_attempt("192.0.2.3", "ft123"), 0)
+        self.assertGreaterEqual(token_utils._reserve_attempt("192.0.2.3", "ft999"), 0)
 
     def test_later_attempts_do_not_extend_the_window(self):
         token_utils._reserve_attempt("1.2.3.4", "ft123")
@@ -408,6 +408,25 @@ class RateLimitTest(TestCase):
             )
 
         self.assertEqual(_redis().exists(*keys), 0)
+
+    def test_the_wrong_password_that_reaches_a_limit_is_logged(self):
+        message = "Rate limit triggered for a restricted-media password attempt"
+        media = _Media(friendly_token="ft123")
+        limits = ({"PASSWORD_BRUTE_FORCE_MAX_ATTEMPTS": 2}, {"PASSWORD_BRUTE_FORCE_MEDIA_MAX_ATTEMPTS": 2})
+
+        for limit in limits:
+            token_utils.reset_rate_limit("1.2.3.4", "ft123")
+            with (
+                self.subTest(limit=limit),
+                override_settings(**limit),
+                patch("django.contrib.auth.hashers.check_password", return_value=False),
+            ):
+                with self.assertNoLogs("files.security", level="WARNING"):
+                    token_utils.authenticate_restricted_media(media, "wrong", "1.2.3.4", lambda: SESSION)
+                with self.assertLogs("files.security", level="WARNING") as logs:
+                    token_utils.authenticate_restricted_media(media, "wrong", "1.2.3.4", lambda: SESSION)
+
+                self.assertEqual([record.getMessage() for record in logs.records], [message])
 
     def test_default_media_limit_is_fifty_an_hour(self):
         self.assertEqual(token_utils._get_media_max_attempts(), 50)
