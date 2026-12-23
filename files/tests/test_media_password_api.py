@@ -96,3 +96,11 @@ class MediaPasswordAPITest(TestCase):
             resp: Any = self._post("secretpass")
 
         self.assertEqual(resp.status_code, 503)
+
+    def test_redis_outage_while_starting_the_session_returns_503(self):
+        outage = RedisConnectionError("unavailable")
+        with patch("django.contrib.sessions.backends.cache.SessionStore.create", side_effect=outage):
+            resp: Any = self._post("secretpass")
+
+        self.assertEqual(resp.status_code, 503)
+        self.assertNotIn("token", resp.json())

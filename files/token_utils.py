@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from django.conf import settings
+from redis.exceptions import RedisError
 
 from cms.authentication_telemetry import AuthenticationDependencyUnavailable, record_authentication_failure
 from cms.redis_telemetry import restricted_media_redis
@@ -72,9 +73,15 @@ def session_token_key(media) -> str:
 
 
 def ensure_session_key(request) -> str:
-    """Return the request's session key, creating the session if it has none yet."""
+    """Return the request's session key, creating the session if it has none yet.
+
+    Raises AuthenticationDependencyUnavailable if Redis cannot store the session.
+    """
     if not request.session.session_key:
-        request.session.save()
+        try:
+            request.session.save()
+        except RedisError as error:
+            raise AuthenticationDependencyUnavailable() from error
     return request.session.session_key
 
 
