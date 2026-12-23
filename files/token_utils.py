@@ -98,7 +98,7 @@ def _load_payload(data_raw):
 
 
 def _matches_media(data: dict, media) -> bool:
-    return hmac.compare_digest(str(data.get("media_id", "")), media.uid_hex) and hmac.compare_digest(
+    return hmac.compare_digest(str(data.get("media", "")), media.uid_hex) and hmac.compare_digest(
         str(data.get("password_version", "")), _password_version(media)
     )
 
@@ -126,7 +126,7 @@ def _store_token(media, fields: dict) -> str:
     token = secrets.token_urlsafe(32)
     data = json.dumps(
         {
-            "media_id": media.uid_hex,
+            "media": media.uid_hex,
             "password_version": _password_version(media),
             "created_at": datetime.now(UTC).isoformat(),
             **fields,

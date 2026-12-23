@@ -70,7 +70,7 @@ class TokenGenerationTest(TestCase):
 
         stored = str(_redis().get(token_utils.ACCESS_KEY_TEMPLATE.format(token=token)))
 
-        self.assertIn("media_id", stored)
+        self.assertIn('"media":', stored)
         self.assertNotIn(SESSION, stored)
 
 
