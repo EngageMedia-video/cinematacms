@@ -365,6 +365,29 @@ class RateLimitTest(TestCase):
         for key in keys:
             self.assertLessEqual(_redis().ttl(key), 60)
 
+    def test_a_correct_password_takes_back_only_its_own_attempt(self):
+        keys = [token_utils._rate_limit_key("1.2.3.4", "ft123"), token_utils._media_rate_limit_key("ft123")]
+        token_utils._reserve_attempt("1.2.3.4", "ft123")
+
+        with patch("django.contrib.auth.hashers.check_password", return_value=True):
+            token_utils.authenticate_restricted_media(_Media(friendly_token="ft123"), "right", "1.2.3.4", SESSION)
+
+        self.assertEqual([int(_redis().get(key) or 0) for key in keys], [1, 1])
+        for key in keys:
+            self.assertGreater(_redis().ttl(key), 0)
+
+    def test_a_window_that_ends_during_the_check_leaves_no_counter(self):
+        keys = [token_utils._rate_limit_key("1.2.3.4", "ft123"), token_utils._media_rate_limit_key("ft123")]
+
+        def end_the_window(*args):
+            _redis().delete(*keys)
+            return True
+
+        with patch("django.contrib.auth.hashers.check_password", side_effect=end_the_window):
+            token_utils.authenticate_restricted_media(_Media(friendly_token="ft123"), "right", "1.2.3.4", SESSION)
+
+        self.assertEqual(_redis().exists(*keys), 0)
+
     def test_default_media_limit_is_fifty_an_hour(self):
         self.assertEqual(token_utils._get_media_max_attempts(), 50)
         self.assertEqual(token_utils._get_media_window(), 3600)

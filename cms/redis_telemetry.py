@@ -33,6 +33,15 @@ from .cache_telemetry import (
 
 BROKER_SOCKET_TIMEOUT_SECONDS = 2
 
+# DECR alone would create a missing counter without an expiry.
+_RELEASE_ATTEMPT_LUA = """
+for _, key in ipairs(KEYS) do
+    if tonumber(redis.call('GET', key) or '0') > 0 then
+        redis.call('DECR', key)
+    end
+end
+"""
+
 
 class RestrictedMediaRedisAdapter:
     """Record one logical operation around each restricted-media Redis workflow."""
@@ -247,18 +256,11 @@ class RestrictedMediaRedisAdapter:
         )
 
     def release_attempt(self, keys: list[str]) -> bool:
-        def callback(redis: Any) -> bool:
-            pipe = redis.pipeline(transaction=True)
-            for key in keys:
-                pipe.decr(key)
-            pipe.execute()
-            return True
-
         return bool(
             self._run(
                 "restricted_media_rate_limit",
                 "rate_limit",
-                callback,
+                lambda redis: (redis.eval(_RELEASE_ATTEMPT_LUA, len(keys), *keys), True)[1],
                 fallback=False,
                 classify=lambda _: "success",
             )
