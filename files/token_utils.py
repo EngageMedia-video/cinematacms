@@ -174,6 +174,7 @@ def validate_token(token: str | None, media, session_key: str | None) -> bool:
         return False
 
     media_set_key = MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
+    # Best effort: the token is already valid, so a failed renewal does not refuse it.
     restricted_media_redis.refresh_token(access_key, media_set_key, _get_token_ttl())
     return True
 
