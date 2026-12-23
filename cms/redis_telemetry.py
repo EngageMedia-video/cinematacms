@@ -219,24 +219,6 @@ class RestrictedMediaRedisAdapter:
             )
         )
 
-    def record_failed_attempt(self, key: str, window: int, *more_counters: tuple[str, int]) -> int:
-        def callback(redis: Any) -> int:
-            pipe = redis.pipeline()
-            for counter_key, counter_window in [(key, window), *more_counters]:
-                pipe.incr(counter_key)
-                pipe.expire(counter_key, counter_window)
-            return int(pipe.execute()[0])
-
-        return int(
-            self._run(
-                "restricted_media_rate_limit",
-                "rate_limit",
-                callback,
-                fallback=0,
-                classify=lambda _: "success",
-            )
-        )
-
     def reserve_attempt(self, counters: list[tuple[str, int]]) -> list[int]:
         def callback(redis: Any) -> list[int]:
             pipe = redis.pipeline(transaction=True)

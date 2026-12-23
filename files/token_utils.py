@@ -284,22 +284,6 @@ def check_rate_limit(ip: str, friendly_token: str) -> bool:
     )
 
 
-def record_failed_attempt(ip: str, friendly_token: str) -> int:
-    """Record a failed password attempt for the network and the media. Returns the network's count."""
-    key = _rate_limit_key(ip, friendly_token)
-
-    count = restricted_media_redis.record_failed_attempt(
-        key,
-        _get_brute_force_window(),
-        (_media_rate_limit_key(friendly_token), _get_media_window()),
-    )
-
-    if count >= _get_brute_force_max_attempts():
-        logger.warning("Rate limit triggered for a restricted-media password attempt")
-
-    return count
-
-
 def _reserve_attempt(ip: str, friendly_token: str) -> int:
     """Count one attempt for the network and the media.
 
