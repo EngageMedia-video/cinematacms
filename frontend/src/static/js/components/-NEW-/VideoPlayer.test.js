@@ -25,7 +25,7 @@ import { render, waitFor } from '@testing-library/react';
 import videojs from '../../videojsGlobal.js';
 import { VideoPlayer, bindFullscreenToContainer } from './VideoPlayer.js';
 
-describe('VideoPlayer fullscreenContainerRef', () => {
+describe('VideoPlayer', () => {
 	afterEach(async () => {
 		if (document.fullscreenElement) {
 			await document.exitFullscreen();
@@ -65,6 +65,33 @@ describe('VideoPlayer fullscreenContainerRef', () => {
 
 		expect(document.fullscreenElement).toBe(containerRef.current);
 		expect(player.isFullscreen()).toBe(true);
+		unmount();
+	});
+
+	it('loads a minute ahead and keeps each film key', async () => {
+		const onPlayerInit = vi.fn();
+		const { unmount } = render(
+			<div>
+				<VideoPlayer
+					siteId="test"
+					siteUrl="http://localhost"
+					sources={[{ src: '/media/video.mp4', type: 'video/mp4' }]}
+					info={{}}
+					subtitlesInfo={[]}
+					inEmbed={false}
+					enableAutoplay={false}
+					hasTheaterMode={false}
+					hasNextLink={false}
+					hasPreviousLink={false}
+					onPlayerInitCallback={onPlayerInit}
+				/>
+			</div>
+		);
+		await waitFor(() => expect(onPlayerInit).toHaveBeenCalled());
+		const { player } = onPlayerInit.mock.calls[0][0];
+
+		expect(player.options_.html5.vhs.cacheEncryptionKeys).toBe(true);
+		expect(videojs.Vhs.GOAL_BUFFER_LENGTH).toBe(60);
 		unmount();
 	});
 });

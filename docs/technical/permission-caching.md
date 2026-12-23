@@ -30,7 +30,7 @@ files/
 
 The system implements a two-level caching strategy:
 
-1. **Elevated Access Caching**: Caches whether a user has owner/curator/editor/manager permissions
+1. **Elevated Access Caching**: Caches whether a user has editor/manager/curator permissions. Ownership is never cached
 2. **Permission Result Caching**: Caches the final permission decision for specific media access
 
 ## Cache Keys
@@ -82,7 +82,7 @@ Cache is automatically invalidated when media permissions change:
 
 ```python
 # In Media model save() method
-if self.state != self.__original_state or self.password != self.__original_password:
+if state_changed or password_changed:
     self._invalidate_permission_cache()
 
 # _invalidate_permission_cache() method uses cache_utils
@@ -90,6 +90,20 @@ def _invalidate_permission_cache(self):
     from .cache_utils import clear_media_permission_cache
     clear_media_permission_cache(self.uid)
 ```
+
+### Owner changes
+
+An owner change needs no invalidation. The view compares the user with the
+film's current owner before it reads the cache, and never caches that answer.
+The next request after a change gives access to the new owner and removes it
+from the old one, however the owner is written.
+
+### File changes
+
+The view caches which film a file path belongs to for 5 minutes, as a hint. On a
+cache hit, that film must still own the exact path. If it does not, the view
+looks the path up again. A file that was deleted or moved to another film
+therefore follows the stored rows on the next request.
 
 ### User role changes
 
@@ -225,13 +239,13 @@ logger.error(f"Failed to clear permission cache for media {media_uid}: {e}")
 
 ### Cache Key Security
 - User IDs and media UIDs are included in cache keys to prevent unauthorized access
-- Password attempts are hashed before being used in cache keys
+- The access tokens in the URL and in the session are hashed together before being used in cache keys
 - Anonymous users have separate cache entries
 
 ### Cache Isolation
 - Each user/media combination has isolated cache entries
 - No cross-user cache pollution possible
-- Sensitive data (passwords) are hashed in cache keys
+- Sensitive data (access tokens) is hashed in cache keys
 
 ### Timeout Strategy
 - Shorter timeouts for password-protected content

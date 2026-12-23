@@ -1086,39 +1086,6 @@ paths:
       responses:
         '204':
           description: No response body
-  /api/v1/media/encoding/{encoding_id}:
-    post:
-      operationId: v1_media_encoding_create
-      parameters:
-      - in: path
-        name: encoding_id
-        schema:
-          type: string
-          pattern: ^[\w]*$
-        required: true
-      tags:
-      - v1
-      security:
-      - tokenAuth: []
-      responses:
-        '200':
-          description: No response body
-    put:
-      operationId: v1_media_encoding_update
-      parameters:
-      - in: path
-        name: encoding_id
-        schema:
-          type: string
-          pattern: ^[\w]*$
-        required: true
-      tags:
-      - v1
-      security:
-      - tokenAuth: []
-      responses:
-        '200':
-          description: No response body
   /api/v1/my_uploads:
     get:
       operationId: v1_my_uploads_retrieve

@@ -2,9 +2,8 @@
 Regression tests for SecureMediaView path resolution under the versioned
 HLS output layout (hls/<uid>/<version>/...) introduced for issue #791.
 
-_get_media_from_path's HLS branch matches parts[1] against media.uid
-regardless of how deeply the remaining path is nested (len(parts) >= 3),
-so no production code change was required here (KTD4). These tests prove
+_get_media_from_path's HLS branch matches the directory after hls/ against
+media.uid, however deeply the remaining path is nested. These tests prove
 that behavior holds for the new layout and stays enforced end-to-end.
 """
 
@@ -28,23 +27,22 @@ class GetMediaFromPathNestedHlsTests(TestCase):
 
     def test_resolves_versioned_manifest_path(self):
         path = f"hls/{self.media.uid.hex}/abc123/master.m3u8"
-        media, actual_path = self.view._get_media_from_path(path)
+        media = self.view._get_media_from_path(path)
         self.assertEqual(media, self.media)
-        self.assertIsNone(actual_path)
 
     def test_resolves_deeply_nested_segment_path(self):
         path = f"hls/{self.media.uid.hex}/abc123/media-1/stream.m3u8"
-        media, _ = self.view._get_media_from_path(path)
+        media = self.view._get_media_from_path(path)
         self.assertEqual(media, self.media)
 
     def test_resolves_legacy_flat_path(self):
         path = f"hls/{self.media.uid.hex}/master.m3u8"
-        media, _ = self.view._get_media_from_path(path)
+        media = self.view._get_media_from_path(path)
         self.assertEqual(media, self.media)
 
     def test_unknown_uid_returns_none(self):
         path = "hls/00000000000000000000000000000000/abc123/master.m3u8"
-        media, _ = self.view._get_media_from_path(path)
+        media = self.view._get_media_from_path(path)
         self.assertIsNone(media)
 
 

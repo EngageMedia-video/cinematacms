@@ -74,7 +74,7 @@
     "files/models/encoding.py": {
       "B904": 1,
       "DJ001": 2,
-      "DJ012": 4,
+      "DJ012": 3,
       "E722": 1,
       "G004": 6,
       "T201": 1
@@ -106,7 +106,7 @@
     },
     "files/secure_media_views.py": {
       "B904": 1,
-      "G004": 52
+      "G004": 16
     },
     "files/tasks/encoding.py": {
       "B904": 2,
@@ -146,9 +146,6 @@
       "E722": 1,
       "G004": 1,
       "G201": 1
-    },
-    "files/views/management.py": {
-      "E722": 3
     },
     "files/views/media.py": {
       "E722": 1,

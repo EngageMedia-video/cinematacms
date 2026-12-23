@@ -475,7 +475,9 @@ for its generation, so you can still
 [rebuild the media of an older generation](#copy-the-media-files). Keep the
 dumps, the file archive and the replaced media of each generation.
 
-The backup holds passwords and private keys. Run every command on the server in
+The backup holds passwords, private keys and, in the database dump, the keys of
+encrypted films. Encrypt the copy on the other machine, or its disk, and let only
+the operators who restore backups read it. Run every command on the server in
 one root shell with `umask 077`, so that only root can read the files. Do not
 print `globals.sql` or any env or settings file to the terminal.
 
@@ -1752,8 +1754,9 @@ The deployment files split nginx ownership as follows:
   location. It is not a user-request path, so it keeps the nginx proxy timeout
   defaults.
 - `deploy/nginx/cinematacms-rate-limits.conf` owns per-client-network request
-  limits for `/view` (10 r/s, burst 40), media reactions (5 r/s, burst 20), and
-  restricted-media passwords (1 r/s, burst 10). Rejected requests get `429`. The
+  limits for `/view` (10 r/s, burst 40), media reactions (5 r/s, burst 20),
+  restricted-media passwords (1 r/s, burst 10), film files (25 r/s, burst 1,500)
+  and film keys (5 r/s, burst 300). Rejected requests get `429`. The
   zones in `cinematacms-http.conf` key an IPv4 address, or the /64 of an IPv6
   address, matching the application limiters. The application's own limits still
   apply behind these edge limits.

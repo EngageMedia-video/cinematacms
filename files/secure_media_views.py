@@ -1,18 +1,17 @@
 import hashlib
+import json
 import logging
 import mimetypes
 import os
 import re
-from urllib.parse import quote, unquote
+from urllib.parse import quote, urlsplit
 
 from csp.constants import NONE
 from csp.decorators import csp_replace
 from django.conf import settings
 from django.db.models import Q
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden
-from django.utils.decorators import method_decorator
 from django.views import View
-from django.views.decorators.cache import cache_control
 from django.views.decorators.http import require_http_methods
 
 from cms.cache_telemetry import owned_cache
@@ -36,8 +35,29 @@ logger = logging.getLogger(__name__)
 # --- Standalone permission functions (used by SecureMediaView and MediaKeyView) ---
 
 
+# The film itself: its stream, its other sizes and the upload. Images and subtitles are not in here.
+FILM_PATHS = ("hls/", "encoded/", "original/user/")
+
+
+def comes_from_another_site(request) -> bool:
+    """Tell whether the browser names a page of another site as the source of this request.
+
+    The embed page runs on our own site, so what it loads passes. A request that names no
+    source passes too, because apps and some players send none.
+    """
+    referrer = request.headers.get("Referer")
+    if not referrer:
+        return request.headers.get("Sec-Fetch-Site") == "cross-site"
+    try:
+        host = urlsplit(referrer).netloc.lower()
+    except ValueError:
+        return True
+    own_origins = (settings.FRONTEND_HOST, *settings.CORS_ALLOWED_ORIGINS)
+    return host != request.get_host().lower() and host not in {urlsplit(origin).netloc for origin in own_origins}
+
+
 def user_has_elevated_access(user, media: Media) -> bool:
-    """Check if user is owner, editor, or manager with caching. Assumes user is authenticated."""
+    """Check if the user's role opens every media item, with caching."""
     if not user.is_authenticated:
         return False
 
@@ -47,7 +67,7 @@ def user_has_elevated_access(user, media: Media) -> bool:
     if cached_result is not None:
         return cached_result
 
-    result = user == media.user or is_mediacms_editor(user) or is_mediacms_manager(user) or is_curator(user)
+    result = is_mediacms_editor(user) or is_mediacms_manager(user) or is_curator(user)
 
     set_cached_permission(cache_key, result)
     return result
@@ -57,7 +77,7 @@ def _calculate_access_permission(request, media: Media) -> bool:
     """Calculate access permission -- token-based for restricted media."""
     user = request.user
 
-    # Elevated users bypass further checks (owner/editor/manager)
+    # Elevated users bypass further checks (editor/manager/curator)
     if user.is_authenticated and user_has_elevated_access(user, media):
         return True
 
@@ -83,11 +103,16 @@ def check_media_access_permission(request, media: Media) -> bool:
     if media.state in ("public", "unlisted"):
         return True
 
+    # Never cached, so a change of owner applies to the next request
+    if request.user == media.user:
+        return True
+
     additional_data = None
     if media.state == "restricted":
         query_token = request.GET.get("token")
         session_token = request.session.get(f"media_token_{media.friendly_token}")
-        token_material = query_token or session_token or "no_token"
+        # Either token can grant access, so the answer belongs to the pair
+        token_material = json.dumps([query_token, session_token])
         token_hash = hashlib.blake2b(token_material.encode("utf-8"), digest_size=6).hexdigest()
         additional_data = f"restricted:{token_hash}"
 
@@ -108,7 +133,10 @@ def check_media_access_permission(request, media: Media) -> bool:
 
 
 # Configuration constants
-CACHE_CONTROL_MAX_AGE = 604800  # 1 week
+# Shared caches such as Cloudflare store a file that anyone may open, for a week.
+# No cache may keep a file that only some viewers may open.
+OPEN_FILE_CACHE_CONTROL = "public, max-age=604800"
+LIMITED_FILE_CACHE_CONTROL = "private, no-store"
 MEDIA_PATH_CACHE_TIMEOUT = 300  # 5 minutes for file path → Media ID mapping
 MEDIA_PATH_CACHE_PREFIX = "cinemata:media_path"
 MEDIA_PATH_REVERSE_PREFIX = "cinemata:media_path:reverse"  # Reverse mapping: media_id → set of cache keys
@@ -118,6 +146,7 @@ MEDIA_PATH_REVERSE_PREFIX = "cinemata:media_path:reverse"  # Reverse mapping: me
 # and require authorization for private/restricted media
 PUBLIC_MEDIA_PATHS = [
     "userlogos/",
+    "original/userlogos/",
     "logos/",
     "favicons/",
     "social-media-icons/",
@@ -156,7 +185,7 @@ Permission Caching Strategy:
 This module implements Redis caching for user permission checks to improve performance
 when serving secure media files. The caching strategy includes:
 
-1. Elevated Access Caching: Caches whether a user has owner/editor/manager permissions
+1. Elevated Access Caching: Caches whether a user has editor/manager/curator permissions
    Cache key format: "elevated_access:{user_id}:{role_token}:{media_uid}"
 
 2. Permission Result Caching: Caches the final permission decision
@@ -164,6 +193,7 @@ when serving secure media files. The caching strategy includes:
    Anonymous users use "anonymous" in place of "{user_id}:{role_token}".
    The role token encodes is_superuser, is_manager, is_editor and is_curator, so a
    role change moves the user to new keys and no decision from the old role is reused.
+   Ownership is compared on every request and is never cached.
 
 3. Different cache timeouts:
    - Standard permissions: 5 minutes (300 seconds)
@@ -183,12 +213,11 @@ when serving secure media files. The caching strategy includes:
    - No API changes required
    - Works with all existing endpoints
 
-Password Handling for Restricted Media:
-   - Media passwords are stored as plaintext in the database
-   - Session stores SHA256 hash of the actual password for security
-   - Query parameters contain plaintext passwords
-   - Comparisons are done by hashing query passwords and comparing with expected hash
-   - Cache keys use hashed password material to prevent exposure
+Access to Restricted Media:
+   - The database stores a hash of the media password
+   - A correct password gives the visitor an access token. This view accepts the token
+     from the session or from ?token=, and never reads a password
+   - Cache keys hold a hash of both tokens, because either one can give access
 
 Performance Benefits:
    - ~90% reduction in database queries for permission checks
@@ -197,7 +226,7 @@ Performance Benefits:
 
 Security Considerations:
    - Cache keys include user and media identifiers to prevent unauthorized access
-   - Password attempts are hashed before being used in cache keys
+   - Access tokens are hashed before being used in cache keys
    - Shorter timeouts for password-protected content
    - Automatic invalidation on permission changes
 """
@@ -335,26 +364,8 @@ class SecureMediaView(View):
     Implements Redis caching for user permission checks to improve performance.
     """
 
-    # Path traversal protection
-    INVALID_PATH_PATTERNS = re.compile(r"\.\.|\\|\x00|[\x01-\x1f\x7f]")
-
-    @staticmethod
-    def _normalize_to_relative(path: str | None) -> str | None:
-        """Normalize a database path to a relative path by stripping the MEDIA_ROOT prefix.
-
-        The database may store absolute paths (e.g., /home/.../media_files/original/...)
-        instead of relative paths (e.g., original/...). This method handles both formats
-        so that path comparisons work regardless of how the path was stored.
-        """
-        if not path:
-            return path
-        media_root = settings.MEDIA_ROOT
-        # Ensure consistent trailing slash for prefix matching
-        if not media_root.endswith("/"):
-            media_root = media_root + "/"
-        if path.startswith(media_root):
-            return path[len(media_root) :]
-        return path
+    # Path traversal protection. Stored names never hold a percent-encoded dot, slash or backslash.
+    INVALID_PATH_PATTERNS = re.compile(r"\\|[\x00-\x1f\x7f]|%(?:2e|2f|5c)", re.IGNORECASE)
 
     CONTENT_TYPES = {
         ".mp4": "video/mp4",
@@ -373,22 +384,19 @@ class SecureMediaView(View):
         ".ts": "video/mp2t",
     }
 
-    @method_decorator(cache_control(max_age=CACHE_CONTROL_MAX_AGE, private=True))
     def get(self, request, file_path: str):
         """Handle GET requests for secure media files."""
         return self._handle_request(request, file_path)
 
-    @method_decorator(cache_control(max_age=CACHE_CONTROL_MAX_AGE, private=True))
     def head(self, request, file_path: str):
         """Handle HEAD requests for secure media files."""
         return self._handle_request(request, file_path, head_request=True)
 
     def _handle_request(self, request, file_path: str, head_request: bool = False):
         """Handle both GET and HEAD requests for secure media files."""
-        file_path = unquote(file_path)
+        # Django has already decoded the path once
         logger.debug(f"Secure media request for: {file_path}")
 
-        # Enhanced path validation
         if not self._is_valid_file_path(file_path):
             logger.warning(f"Invalid file path detected: {file_path}")
             raise Http404("Invalid file path")
@@ -403,15 +411,17 @@ class SecureMediaView(View):
         # Check if it's a public file that bypasses media permissions
         if self._is_public_media_file(file_path):
             logger.debug(f"Serving public media file: {file_path}")
-            return self._serve_file(file_path, head_request)
+            response = self._serve_file(file_path, head_request)
+            response["Cache-Control"] = OPEN_FILE_CACHE_CONTROL
+            return response
 
-        # Check if it's a non-video file that bypasses authorization
-        if self._is_non_video_file(file_path):
-            logger.debug(f"Serving non-video file without authorization check: {file_path}")
-            return self._serve_file(file_path, head_request)
+        if file_path.startswith(FILM_PATHS) and comes_from_another_site(request):
+            return HttpResponseForbidden(
+                b"Films play only on this site and in its embeds", headers={"Cache-Control": LIMITED_FILE_CACHE_CONTROL}
+            )
 
-        # Get media object and actual file path (handles ownership transfers)
-        media, actual_file_path = self._get_media_from_path_cached(file_path)
+        # Every other file must belong to a media item that the viewer may see
+        media = self._get_media_from_path_cached(file_path)
         if not media:
             logger.warning(f"Media not found for path: {file_path}")
             raise Http404("Media not found")
@@ -422,21 +432,19 @@ class SecureMediaView(View):
             logger.warning(f"Access denied for media: {media.friendly_token} (user: {request.user})")
             resp = HttpResponseForbidden("Access denied")
             # Prevent browsers from caching a forbidden response
-            resp["Cache-Control"] = "no-store"
+            resp["Cache-Control"] = LIMITED_FILE_CACHE_CONTROL
             return resp
-
-        # Use actual file path from database if provided (ownership transfer case),
-        # otherwise use the URL path
-        serving_path = actual_file_path if actual_file_path else file_path
 
         # Server-side manifest rewriting for restricted HLS content.
         # Use the validated token so that an invalid query-string token
         # can never be injected into rewritten manifest URIs.
-        if media.state == "restricted" and serving_path.endswith(".m3u8"):
+        if media.state == "restricted" and file_path.endswith(".m3u8"):
             valid_token = self._get_valid_restricted_token(request, media)
-            return self._serve_rewritten_manifest(request, serving_path, token=valid_token, head_request=head_request)
+            return self._serve_rewritten_manifest(request, file_path, token=valid_token, head_request=head_request)
 
-        response = self._serve_file(serving_path, head_request)
+        response = self._serve_file(file_path, head_request)
+        is_open = media.state in ("public", "unlisted")
+        response["Cache-Control"] = OPEN_FILE_CACHE_CONTROL if is_open else LIMITED_FILE_CACHE_CONTROL
 
         # Add Referrer-Policy for restricted media
         if media.state == "restricted":
@@ -445,520 +453,79 @@ class SecureMediaView(View):
         return response
 
     def _is_valid_file_path(self, file_path: str) -> bool:
-        """Enhanced path validation with security checks."""
-        # Check for path traversal and invalid characters
+        """Accept only a canonical path under a directory that this view serves."""
         if self.INVALID_PATH_PATTERNS.search(file_path):
             return False
 
-        # Check if path starts with /
-        if file_path.startswith("/"):
+        # These segments give a second address to a file. Two dots inside a name are fine.
+        if any(segment in ("", ".", "..") for segment in file_path.split("/")):
             return False
 
-        # Combine allowed video/media prefixes with public media paths for validation
-        allowed_prefixes = [
-            # Video-specific paths (with videos/ prefix)
-            "videos/media/",
-            "videos/encoded/",
-            "videos/subtitles/",
-            "other_media/",
-            # Standalone media paths (critical for video processing)
-            "hls/",  # HLS streaming files (REQUIRED for playback)
-            "encoded/",  # Encoded video files (REQUIRED for transcoding)
-            "original/",  # Original media files (REQUIRED for various operations)
-        ]
+        return self._is_public_media_file(file_path) or file_path.startswith(("hls/", "encoded/", "original/"))
 
-        # Add public paths and their "original/" variants to the list of allowed paths
-        # to ensure they are not incorrectly blocked.
-        for public_path in PUBLIC_MEDIA_PATHS:
-            allowed_prefixes.append(public_path)
-            # Some public assets like thumbnails can also be in an 'original' directory
-            original_path = f"original/{public_path}"
-            if original_path not in allowed_prefixes:
-                allowed_prefixes.append(original_path)
-
-        # Check if the file path starts with any of the allowed prefixes
-        return bool(any(file_path.startswith(prefix) for prefix in allowed_prefixes))
-
-    def _verify_media_owns_thumbnail_path(self, media: Media, file_path: str) -> bool:
+    def _get_media_from_path_cached(self, file_path: str) -> Media | None:
         """
-        Verify that a media object actually owns the given thumbnail file path.
+        Get media from file path, trying the media item cached for that path first.
 
-        This is a security check to prevent authorization based on wrong media
-        when using __endswith queries or stale cache entries. It ensures the
-        exact requested path matches one of the media's actual thumbnail fields.
-
-        Args:
-            media: The Media object to verify
-            file_path: The requested file path (e.g., 'original/thumbnails/user/alice/thumb.jpg')
-
-        Returns:
-            True if the media owns this exact path, False otherwise
+        The cache is only a hint. The cached item must still own the exact path, so a
+        file that was removed or moved to another item follows the stored rows at once.
         """
-        # Get all thumbnail-related paths from the media object, normalized to relative paths
-        thumbnail_paths = []
-
-        if media.thumbnail:
-            thumbnail_paths.append(media.thumbnail.name if hasattr(media.thumbnail, "name") else str(media.thumbnail))
-        if media.poster:
-            thumbnail_paths.append(media.poster.name if hasattr(media.poster, "name") else str(media.poster))
-        if media.uploaded_thumbnail:
-            thumbnail_paths.append(
-                media.uploaded_thumbnail.name
-                if hasattr(media.uploaded_thumbnail, "name")
-                else str(media.uploaded_thumbnail)
-            )
-        if media.uploaded_poster:
-            thumbnail_paths.append(
-                media.uploaded_poster.name if hasattr(media.uploaded_poster, "name") else str(media.uploaded_poster)
-            )
-        if media.sprites:
-            thumbnail_paths.append(media.sprites.name if hasattr(media.sprites, "name") else str(media.sprites))
-
-        # Normalize all paths to relative for comparison (handles absolute paths in DB)
-        normalized_file_path = self._normalize_to_relative(file_path)
-        normalized_thumbnail_paths = [self._normalize_to_relative(p) for p in thumbnail_paths]
-
-        # Check if the requested path matches any of the media's thumbnail paths
-        if normalized_file_path in normalized_thumbnail_paths:
-            return True
-
-        # Also check for encoded GIF paths
-        if file_path.startswith("encoded/") and file_path.lower().endswith(".gif"):
-            # For encoded GIFs, verify via the Encoding model
-            # The path format is: encoded/{profile_id}/{username}/{filename}
-            from .models import Encoding
-
-            # Check if any encoding for this media has this exact path
-            # Use media_file (the actual DB field) instead of media_encoding_url (computed property)
-            # Query both relative and absolute variants for legacy DB compatibility
-            absolute_file_path = os.path.join(settings.MEDIA_ROOT, file_path)
-            return Encoding.objects.filter(media=media, media_file__in=[file_path, absolute_file_path]).exists()
-
-        return False
-
-    def _get_media_from_path_cached(self, file_path: str) -> tuple[Media | None, str | None]:
-        """
-        Get media from file path with caching.
-        This wrapper reduces database queries by caching Media ID lookups.
-
-        Returns:
-            Tuple of (Media object, actual_file_path)
-            - On cache hit: (Media, None) - use original file_path
-            - On cache miss: delegates to _get_media_from_path which may return actual path override
-        """
-        # Try cache first
         cached_media_id = get_cached_media_id(file_path)
         if cached_media_id:
-            try:
-                media = Media.objects.select_related("user").get(id=cached_media_id)
+            media = self._get_media_from_path(file_path, media_id=cached_media_id)
+            if media:
+                return media
+            media_path_cache.delete(get_media_path_cache_key(file_path))
 
-                # SECURITY: Verify the cached media still owns this exact path
-                # This prevents stale cache entries from authorizing access after
-                # ownership transfers or permission changes (P1-002 fix)
-                if file_path.startswith("original/thumbnails/user/") or (
-                    file_path.startswith("encoded/") and file_path.lower().endswith(".gif")
-                ):
-                    if not self._verify_media_owns_thumbnail_path(media, file_path):
-                        logger.warning(f"Stale cache: media {media.friendly_token} no longer owns path {file_path}")
-                        # Invalidate stale media path cache entry (file_path → media_id mapping)
-                        media_path_cache.delete(get_media_path_cache_key(file_path))
-                        # Fall through to fresh lookup
-                    else:
-                        return (media, None)
-                else:
-                    # For non-thumbnail paths, use existing behavior
-                    return (media, None)
-
-            except Media.DoesNotExist:
-                # Stale cache - media was deleted
-                logger.debug(f"Stale cache entry for path {file_path}, media {cached_media_id} not found")
-                # Don't need to explicitly delete - will expire naturally
-                pass
-
-        # Cache miss - do expensive lookup
-        media, actual_file_path = self._get_media_from_path(file_path)
-
-        # Cache the result if found
+        media = self._get_media_from_path(file_path)
         if media:
             set_cached_media_id(file_path, media.id)
-            # Normalize actual_file_path in case the DB stores absolute paths,
-            # since _serve_file expects relative paths for X-Accel-Redirect
-            if actual_file_path:
-                actual_file_path = self._normalize_to_relative(actual_file_path)
 
-        return (media, actual_file_path)
+        return media
 
-    def _get_media_from_path(self, file_path: str) -> tuple[Media | None, str | None]:
+    def _get_media_from_path(self, file_path: str, media_id: int | None = None) -> Media | None:
         """
-        Extract media object from file path using filename matching.
+        Return the media item whose stored file is exactly this path, or None.
 
-        Returns:
-            Tuple of (Media object, actual_file_path)
-            - Media object: The found media, or None if not found
-            - actual_file_path: The actual file path from database (for encoded files with username mismatch),
-                               or None to use the original file_path
+        Matching the whole path, not the filename, means that a request can only be
+        authorized against the media item that owns the bytes it asks for.
+        With media_id, only that item is considered, which keeps the lookup on an index.
         """
+        media_items = Media.objects.select_related("user")
+        subtitles = Subtitle.objects.select_related("media", "media__user")  # pyright: ignore[reportAttributeAccessIssue]
+        encodings = Encoding.objects.select_related("media", "media__user")  # pyright: ignore[reportAttributeAccessIssue]
+        if media_id is not None:
+            media_items = media_items.filter(id=media_id)
+            subtitles = subtitles.filter(media_id=media_id)
+            encodings = encodings.filter(media_id=media_id)
 
-        # Handle original files: original/user/{username}/{filename}
+        # Older rows store absolute paths
+        stored_paths = [file_path, os.path.join(settings.MEDIA_ROOT, file_path)]
+
         if file_path.startswith("original/user/"):
-            # Extract filename and username from path
-            try:
-                parts = file_path.split("/")
-                if len(parts) >= 4:
-                    username = parts[2]
-                    filename = parts[3]
-                    logger.debug(f"Searching for media: username={username}, filename={filename}")
+            return media_items.filter(media_file__in=stored_paths).order_by("id").first()
 
-                    # Query by filename field (much faster with index)
-                    media = (
-                        Media.objects.select_related("user").filter(user__username=username, filename=filename).first()
-                    )
+        if file_path.startswith("original/thumbnails/user/"):
+            image_fields = ("thumbnail", "poster", "uploaded_thumbnail", "uploaded_poster", "sprites")
+            in_any_image_field = Q(*((f"{field}__in", stored_paths) for field in image_fields), _connector=Q.OR)
+            return media_items.filter(in_any_image_field).order_by("id").first()
 
-                    if media:
-                        logger.debug(f"Found media by filename: {media.friendly_token}")
-                        return (media, None)
+        if file_path.startswith("original/subtitles/user/"):
+            subtitle = subtitles.filter(subtitle_file__in=stored_paths).order_by("id").first()
+            return subtitle.media if subtitle else None
 
-                    # Fallback: if not found, try querying by media_file path
-                    # This handles edge cases where filename field wasn't populated
-                    logger.debug("Filename lookup failed, attempting fallback by media_file path")
-                    media = (
-                        Media.objects.select_related("user")
-                        .filter(user__username=username, media_file__endswith=filename)
-                        .first()
-                    )
+        if file_path.startswith("encoded/"):
+            # filename is indexed and media_file is not. Rows not yet backfilled have an empty filename.
+            by_filename = Q(filename=os.path.basename(file_path)) | Q(filename="")
+            encoding = encodings.filter(by_filename, media_file__in=stored_paths).order_by("id").first()
+            return encoding.media if encoding else None
 
-                    if media:
-                        logger.info(f"Found media by fallback path lookup: {media.friendly_token}")
-                        # Backfill the filename field for future queries
-                        if not media.filename:
-                            media.filename = filename
-                            media.save(update_fields=["filename"])
-                            logger.info(f"Backfilled filename for media {media.friendly_token}")
-                        return (media, None)
+        # HLS output has no row per file: everything under hls/{uid}/ belongs to that media item
+        hls_file = re.fullmatch(r"hls/([0-9a-f]{32})/.+", file_path)
+        if hls_file:
+            return media_items.filter(uid=hls_file[1]).first()
 
-                    # Third fallback: handle ownership transfers
-                    # If username in URL doesn't match current owner (e.g., video was transferred),
-                    # look up by filename only
-                    logger.debug(
-                        "Username lookup failed, attempting lookup ignoring username (handles ownership transfers)"
-                    )
-                    media = Media.objects.select_related("user").filter(filename=filename).first()
-
-                    if media:
-                        logger.info(
-                            f"Found media via ownership transfer fallback (original owner in path: '{username}', current owner: '{media.user.username}')"
-                        )
-                        logger.info(f"Media: {media.friendly_token}")
-                        # Return actual file path from database to avoid username mismatch
-                        actual_path = media.media_file.name if media.media_file else None
-                        if not actual_path:
-                            logger.error(f"Media {media.friendly_token} has no media_file set!")
-                            return (None, None)
-                        logger.info(f"Using actual file path from database: {actual_path}")
-                        return (media, actual_path)
-
-            except Exception as e:
-                logger.warning(f"Error finding media by filename: {e}")
-
-        # Handle thumbnail files: original/thumbnails/user/{username}/{filename}
-        # These include: thumbnail, poster, uploaded_thumbnail, uploaded_poster, sprites
-        elif file_path.startswith("original/thumbnails/user/"):
-            try:
-                parts = file_path.split("/")
-                if len(parts) >= 5:
-                    username = parts[3]
-                    filename = parts[4]
-                    logger.debug(f"Searching for media thumbnail: username={username}, filename={filename}")
-
-                    # Search across all thumbnail-related fields
-                    # The filename could be in thumbnail, poster, uploaded_thumbnail,
-                    # uploaded_poster, or sprites field.
-                    # Query both relative and absolute path variants since the DB may
-                    # store either format (legacy data uses absolute paths).
-                    thumbnail_path = f"original/thumbnails/user/{username}/{filename}"
-                    absolute_thumbnail_path = os.path.join(settings.MEDIA_ROOT, thumbnail_path)
-                    media = (
-                        Media.objects.select_related("user")
-                        .filter(
-                            Q(user__username=username)
-                            & (
-                                Q(thumbnail__in=[thumbnail_path, absolute_thumbnail_path])
-                                | Q(poster__in=[thumbnail_path, absolute_thumbnail_path])
-                                | Q(uploaded_thumbnail__in=[thumbnail_path, absolute_thumbnail_path])
-                                | Q(uploaded_poster__in=[thumbnail_path, absolute_thumbnail_path])
-                                | Q(sprites__in=[thumbnail_path, absolute_thumbnail_path])
-                            )
-                        )
-                        .order_by("id")
-                        .first()
-                    )
-
-                    if media:
-                        logger.debug(f"Found media by thumbnail path: {media.friendly_token}")
-                        return (media, None)
-
-                    # Fallback: search by filename ending (P2-005 optimization)
-                    # This consolidates the username-scoped and ownership-transfer queries
-                    # into a single database query, reducing worst case from 3 queries to 2.
-                    # NOTE: __endswith cannot use standard B-tree indexes. If performance
-                    # becomes an issue at scale, consider adding indexed filename fields.
-                    logger.debug("Exact path match failed, attempting __endswith lookup")
-                    matches = (
-                        Media.objects.select_related("user")
-                        .filter(
-                            Q(thumbnail__endswith=filename)
-                            | Q(poster__endswith=filename)
-                            | Q(uploaded_thumbnail__endswith=filename)
-                            | Q(uploaded_poster__endswith=filename)
-                            | Q(sprites__endswith=filename)
-                        )
-                        .order_by("id")
-                    )
-
-                    # Check for multiple matches (filename collision warning)
-                    match_count = matches.count()
-                    if match_count > 1:
-                        matched_tokens = [m.friendly_token for m in matches[:5]]
-                        logger.warning(
-                            f"Thumbnail filename collision detected: {match_count} media items "
-                            f"match filename '{filename}'. Matched tokens: {matched_tokens}."
-                        )
-
-                    # SECURITY: Find a media that actually owns this exact path (P1-001 fix)
-                    # Prioritize matches with correct username, then fall back to any verified match
-                    # This handles both normal lookups and ownership transfers in one pass
-                    verified_match = None
-                    ownership_transfer_match = None
-
-                    for media in matches[:10]:  # Limit to prevent DoS
-                        if self._verify_media_owns_thumbnail_path(media, file_path):
-                            if media.user.username == username:
-                                # Best match: correct username and verified path
-                                verified_match = media
-                                break
-                            elif ownership_transfer_match is None:
-                                # Ownership transfer: different username but verified path
-                                ownership_transfer_match = media
-
-                    if verified_match:
-                        logger.debug(f"Found media by thumbnail filename: {verified_match.friendly_token}")
-                        return (verified_match, None)
-
-                    if ownership_transfer_match:
-                        logger.info(
-                            f"Found media thumbnail via ownership transfer: "
-                            f"{ownership_transfer_match.friendly_token} (verified owner of path)"
-                        )
-                        return (ownership_transfer_match, None)
-
-                    # If no verified match found, log and fail closed
-                    if match_count > 0:
-                        logger.warning(
-                            f"No media verified to own path {file_path} despite {match_count} "
-                            f"__endswith matches. Failing closed (404)."
-                        )
-
-            except Exception as e:
-                logger.warning(f"Error finding media by thumbnail path: {e}")
-
-        # Handle subtitle files: original/subtitles/user/{username}/{filename}
-        # Subtitles contain transcripts of video content and must be protected (P2-004 fix)
-        elif file_path.startswith("original/subtitles/user/"):
-            try:
-                parts = file_path.split("/")
-                if len(parts) >= 5:
-                    username = parts[3]
-                    filename = parts[4]
-                    logger.debug(f"Searching for subtitle: username={username}, filename={filename}")
-
-                    # Look up the parent media via the Subtitle model.
-                    # Query both relative and absolute path variants since the DB may
-                    # store either format (legacy data uses absolute paths).
-                    absolute_subtitle_path = os.path.join(settings.MEDIA_ROOT, file_path)
-                    subtitle = (
-                        Subtitle.objects.select_related("media", "media__user")
-                        .filter(media__user__username=username, subtitle_file__in=[file_path, absolute_subtitle_path])
-                        .first()
-                    )
-
-                    if subtitle:
-                        logger.debug(f"Found subtitle's parent media: {subtitle.media.friendly_token}")
-                        return (subtitle.media, None)
-
-                    # Fallback: search by filename ending (handles path variations)
-                    subtitle = (
-                        Subtitle.objects.select_related("media", "media__user")
-                        .filter(media__user__username=username, subtitle_file__endswith=filename)
-                        .first()
-                    )
-
-                    if subtitle:
-                        # Verify the subtitle actually owns this path (normalize for absolute vs relative)
-                        normalized_file_path = self._normalize_to_relative(file_path)
-                        normalized_db_path = self._normalize_to_relative(
-                            subtitle.subtitle_file.name if subtitle.subtitle_file else ""
-                        )
-                        if subtitle.subtitle_file and normalized_db_path == normalized_file_path:
-                            logger.debug(f"Found subtitle by filename: {subtitle.media.friendly_token}")
-                            return (subtitle.media, None)
-                        else:
-                            logger.warning(
-                                f"Subtitle match via __endswith but path mismatch: "
-                                f"requested={file_path}, actual={subtitle.subtitle_file.name if subtitle.subtitle_file else 'None'}"
-                            )
-
-                    # Ownership transfer fallback: search without username
-                    logger.debug("Username lookup failed, attempting lookup ignoring username")
-                    subtitle = (
-                        Subtitle.objects.select_related("media", "media__user")
-                        .filter(subtitle_file__endswith=filename)
-                        .order_by("-id")
-                        .first()
-                    )
-
-                    if subtitle:
-                        # Verify the subtitle actually owns this path (normalize for absolute vs relative)
-                        normalized_file_path = self._normalize_to_relative(file_path)
-                        normalized_db_path = self._normalize_to_relative(
-                            subtitle.subtitle_file.name if subtitle.subtitle_file else ""
-                        )
-                        if subtitle.subtitle_file and normalized_db_path == normalized_file_path:
-                            logger.info(
-                                f"Found subtitle via ownership transfer fallback: {subtitle.media.friendly_token}"
-                            )
-                            return (subtitle.media, None)
-                        else:
-                            logger.warning(
-                                f"Subtitle ownership transfer match but path mismatch: "
-                                f"requested={file_path}, actual={subtitle.subtitle_file.name if subtitle.subtitle_file else 'None'}"
-                            )
-
-            except Exception as e:
-                logger.warning(f"Error finding media by subtitle path: {e}")
-
-            # No subtitle found - fail closed
-            return (None, None)
-
-        # Handle encoded files: encoded/{profile_id}/{username}/{filename}
-        elif file_path.startswith("encoded/"):
-            parts = file_path.split("/")
-            if len(parts) >= 4:
-                profile_id_str = parts[1]
-                username = parts[2]
-                filename = parts[3]
-
-                logger.debug(f"Encoded file: profile_id={profile_id_str}, username={username}, filename={filename}")
-
-                try:
-                    # Query by filename field (much faster with index)
-                    filter_kwargs = {
-                        "media__user__username": username,
-                        "filename": filename,
-                    }
-
-                    if profile_id_str.isdigit():
-                        filter_kwargs["profile_id"] = int(profile_id_str)
-
-                    encoding = Encoding.objects.select_related("media", "media__user").filter(**filter_kwargs).first()
-
-                    if encoding:
-                        # Username matches - no path override needed
-                        return (encoding.media, None)
-
-                    # Fallback: if not found, try querying by media_file path
-                    # This handles edge cases where filename field wasn't populated
-                    logger.debug("Encoding filename lookup failed, attempting fallback by media_file path")
-                    fallback_kwargs = {
-                        "media__user__username": username,
-                        "media_file__endswith": filename,
-                    }
-
-                    if profile_id_str.isdigit():
-                        fallback_kwargs["profile_id"] = int(profile_id_str)
-
-                    encoding = Encoding.objects.select_related("media", "media__user").filter(**fallback_kwargs).first()
-
-                    if encoding:
-                        logger.info(
-                            f"Found encoding by fallback path lookup for media: {encoding.media.friendly_token}"
-                        )
-                        # Backfill the filename field for future queries
-                        if not encoding.filename:
-                            encoding.filename = filename
-                            encoding.save(update_fields=["filename"])
-                            logger.info(f"Backfilled filename for encoding {encoding.id}")
-                        # Username matches - no path override needed
-                        return (encoding.media, None)
-
-                    # Second fallback: handle ownership transfers
-                    # If username in URL doesn't match current owner (e.g., video was transferred),
-                    # look up by filename and profile only
-                    logger.debug(
-                        "Username lookup failed, attempting lookup ignoring username (handles ownership transfers)"
-                    )
-                    ownership_transfer_kwargs = {
-                        "filename": filename,
-                    }
-
-                    if profile_id_str.isdigit():
-                        ownership_transfer_kwargs["profile_id"] = int(profile_id_str)
-
-                    encoding = (
-                        Encoding.objects.select_related("media", "media__user")
-                        .filter(**ownership_transfer_kwargs)
-                        .first()
-                    )
-
-                    if encoding:
-                        logger.info(
-                            f"Found encoding via ownership transfer fallback (original owner in path: '{username}', current owner: '{encoding.media.user.username}')"
-                        )
-                        logger.info(f"Media: {encoding.media.friendly_token}")
-                        # Return actual file path from database to avoid username mismatch
-                        actual_path = encoding.media_file.name if encoding.media_file else None
-                        if not actual_path:
-                            logger.error(f"Encoding {encoding.id} has no media_file set!")
-                            return (None, None)
-                        logger.info(f"Using actual file path from database: {actual_path}")
-                        return (encoding.media, actual_path)
-
-                    return (None, None)
-
-                except Exception as e:
-                    logger.warning(f"Error finding encoded media: {e}")
-
-        # Handle HLS files: hls/{uid_or_folder}/{filename}
-        elif file_path.startswith("hls/"):
-            parts = file_path.split("/")
-            if len(parts) >= 3:
-                folder_name = parts[1]
-                logger.debug(f"HLS file in folder: {folder_name}")
-
-                try:
-                    # For HLS files, we might need to check if the folder name matches a UID
-                    # or try to find media that has HLS files in this directory
-                    if self._is_valid_uid(folder_name):
-                        media = Media.objects.select_related("user").filter(uid=folder_name).first()
-                        return (media, None)
-                    else:
-                        # Fallback: try to find any media that might have HLS files
-                        # This is less precise but more flexible
-                        return (None, None)
-
-                except Exception as e:
-                    logger.warning(f"Error finding HLS media: {e}")
-
-        return (None, None)
-
-    def _is_valid_uid(self, uid_str: str) -> bool:
-        """Check if a string looks like a valid UID (8-64 hex characters)."""
-        if not uid_str or len(uid_str) < 8 or len(uid_str) > 64:
-            return False
-        try:
-            int(uid_str, 16)  # Try to parse as hex
-            return True
-        except ValueError:
-            return False
+        return None
 
     def _is_public_media_file(self, file_path: str) -> bool:
         """
@@ -968,101 +535,7 @@ class SecureMediaView(View):
         Note: Media-associated files (thumbnails, preview GIFs) are NOT public
         and require authorization checks for private/restricted media.
         """
-        # Check if the file is in any of the public media directories
-        for public_path in PUBLIC_MEDIA_PATHS:
-            if file_path.startswith(public_path):
-                return True
-
-        # User logos with original/ prefix are public
-        return bool(file_path.startswith("original/userlogos/"))
-
-    def _is_media_associated_file(self, file_path: str) -> bool:
-        """
-        Check if the file is associated with a specific Media object and requires
-        authorization checks (thumbnails, preview GIFs, subtitles, etc.).
-
-        These files should NOT bypass authorization because they belong to media items
-        that may be private or restricted.
-        """
-        # Media thumbnails: original/thumbnails/user/{username}/{filename}
-        if file_path.startswith("original/thumbnails/user/"):
-            return True
-
-        # Preview GIFs in encoded directory: encoded/{profile_id}/{username}/{filename}.gif
-        if file_path.startswith("encoded/") and file_path.lower().endswith(".gif"):
-            return True
-
-        # Subtitle files: original/subtitles/user/{username}/{filename}
-        # Subtitles contain transcripts of video content and must be protected
-        return bool(file_path.startswith("original/subtitles/user/"))
-
-    def _is_non_video_file(self, file_path: str) -> bool:
-        """
-        Check if the file is not a video file and can bypass authorization.
-
-        IMPORTANT: Media-associated files (thumbnails, preview GIFs, subtitles)
-        are NOT bypassed even though they're not video files. They require
-        authorization checks because they contain or reveal media content.
-        """
-        # Media-associated files (thumbnails, preview GIFs, subtitles) require authorization
-        # even though they're not video files
-        if self._is_media_associated_file(file_path):
-            return False
-
-        file_ext = os.path.splitext(file_path)[1].lower()
-
-        # Common video file extensions
-        video_extensions = {
-            ".mp4",
-            ".avi",
-            ".mkv",
-            ".mov",
-            ".wmv",
-            ".flv",
-            ".webm",
-            ".m4v",
-            ".3gp",
-            ".ogv",
-            ".asf",
-            ".rm",
-            ".rmvb",
-            ".vob",
-            ".mpg",
-            ".mpeg",
-            ".mp2",
-            ".mpe",
-            ".mpv",
-            ".m2v",
-            ".m4p",
-            ".f4v",
-            ".ts",
-            ".m3u8",  # Include HLS formats
-        }
-
-        # Check if it's a video file by extension
-        if file_ext in video_extensions:
-            return False  # It's a video file, so don't bypass authorization
-
-        # Also check by content type for additional detection
-        content_type = self.CONTENT_TYPES.get(file_ext)
-        if not content_type:
-            content_type, _ = mimetypes.guess_type(file_path)
-
-        # Consider it a video file if content type starts with 'video/' or is HLS
-        is_video_by_content_type = (
-            (content_type and content_type.startswith("video/"))
-            or content_type == "application/vnd.apple.mpegurl"  # .m3u8 files
-            or content_type == "video/mp2t"  # .ts files
-        )
-
-        # Also check if it's in HLS directory (streaming content)
-        is_in_hls_directory = file_path.startswith("hls/")
-
-        # It's a video file if any of the checks match
-        is_video_like = is_video_by_content_type or is_in_hls_directory
-
-        # Return True if it's NOT a video file (so it can bypass authorization)
-        return not is_video_like
+        return file_path.startswith(tuple(PUBLIC_MEDIA_PATHS))
 
     def _get_valid_restricted_token(self, request, media: Media) -> str | None:
         """Resolve the first valid restricted-media token from the request.
@@ -1128,7 +601,7 @@ class SecureMediaView(View):
             response["Content-Length"] = len(content.encode("utf-8"))
         else:
             response = HttpResponse(content, content_type="application/vnd.apple.mpegurl")
-        response["Cache-Control"] = "no-store"
+        response["Cache-Control"] = LIMITED_FILE_CACHE_CONTROL
         response["Referrer-Policy"] = "same-origin"
         return response
 
@@ -1193,7 +666,7 @@ class SecureMediaView(View):
     def _serve_file_direct_django(self, file_path: str, head_request: bool = False) -> HttpResponse:
         """Serve file directly through Django (for development)."""
         # Normalize the path to resolve any '..' or '.' components (no filesystem access).
-        # _is_valid_file_path already blocks '..' patterns, but normpath provides defense-in-depth.
+        # _is_valid_file_path already blocks '..' segments, but normpath provides defense-in-depth.
         safe_path = os.path.normpath(os.path.join(settings.MEDIA_ROOT, file_path))
         media_root = os.path.normpath(settings.MEDIA_ROOT)
         if not media_root.endswith(os.sep):

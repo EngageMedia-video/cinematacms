@@ -173,6 +173,26 @@ class MaintenanceTimingMiddleware(MiddlewareMixin):
                 os.remove(lock_file)
 
 
+def for_shared_caches(response):
+    return "public" in response.get("Cache-Control", "")
+
+
+class SharedCacheCookieMiddleware:
+    """Drop every cookie from a response that a shared cache may store, so no visitor gets another's cookie.
+
+    It wraps the session and CSRF middleware, which set cookies after the view has answered.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if for_shared_caches(response):
+            response.cookies.clear()
+        return response
+
+
 class SessionRefreshMiddleware:
     """Restart a signed-in session's age, so it ends that long after the user's last request, not after login.
 
@@ -187,6 +207,9 @@ class SessionRefreshMiddleware:
         response = self.get_response(request)
         session = request.session
         if session.modified or not session.session_key or not request.user.is_authenticated:
+            return response
+        # The cookie would be dropped, so leave the renewal to the next request
+        if for_shared_caches(response):
             return response
         age = settings.SESSION_COOKIE_AGE
         remaining = session_cache.ttl(session.cache_key)

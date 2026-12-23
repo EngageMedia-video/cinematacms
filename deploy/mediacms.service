@@ -12,9 +12,13 @@ User=www-data
 Group=www-data
 WorkingDirectory=/home/cinemata/cinematacms
 EnvironmentFile=/etc/cinematacms/app.env
-Environment=PROMETHEUS_MULTIPROC_DIR="/tmp/prometheus_multiproc"
+# The web service and the workers share this directory, so it outlives a restart of one of them.
+RuntimeDirectory=cinematacms-metrics
+RuntimeDirectoryPreserve=yes
+Environment=PROMETHEUS_MULTIPROC_DIR="/run/cinematacms-metrics"
+# Working copies of films stay out of the /tmp that other accounts can read.
+PrivateTmp=true
 Environment=OTEL_SERVICE_ROLE="web"
-ExecStartPre=+/bin/bash -c "mkdir -p /tmp/prometheus_multiproc && chown www-data:www-data /tmp/prometheus_multiproc"
 ExecStart=/home/cinemata/venv/bin/gunicorn --config /home/cinemata/cinematacms/deploy/gunicorn.conf.py cms.wsgi:application
 # The first deploy of this unit runs the restart_script.sh of a uWSGI release,
 # which restarts nginx only after every Celery unit, and not at all when the
