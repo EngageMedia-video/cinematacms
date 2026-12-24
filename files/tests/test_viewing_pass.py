@@ -89,16 +89,21 @@ class MediaViewingPassAPITest(TestCase):
         self.assertEqual(len(body["viewing_code"]), token_utils.VIEWING_CODE_LENGTH)
         self.assertIsNotNone(token_utils.validate_viewing_pass(body["pass"], self.restricted, anon.session.session_key))
 
-        # Query-string restricted token for the same session also works
+        # Query-string restricted token for the same session also works and persists in the session
         browser_with_query = new_browser()
         restricted_token = issue_client_token(browser_with_query, self.restricted)
         query_resp = browser_with_query.post(f"{self._url(self.restricted)}?token={restricted_token}")
         self.assertEqual(query_resp.status_code, 200)
+        self.assertEqual(
+            browser_with_query.session.get(token_utils.session_token_key(self.restricted)),
+            restricted_token,
+        )
 
-        # Owner bypasses password
+        # Owner bypasses password and does not persist an invalid query token
         owner_browser = new_browser()
         owner_browser.force_login(self.owner)
-        self.assertEqual(owner_browser.post(self._url(self.restricted)).status_code, 200)
+        self.assertEqual(owner_browser.post(f"{self._url(self.restricted)}?token=not-valid").status_code, 200)
+        self.assertIsNone(owner_browser.session.get(token_utils.session_token_key(self.restricted)))
 
     def test_nonexistent_media_returns_404(self):
         resp = new_browser().post("/api/v1/media/doesnotexist/viewing-pass")
@@ -320,6 +325,30 @@ class SecureMediaViewingPassTests(TestCase):
 
         self.assertEqual(viewer.get(f"/media/{base}/master.m3u8?token={restricted_token}").status_code, 403)
         self.assertEqual(viewer.get(f"/media/{base}/master.m3u8?pass={restricted_token}").status_code, 403)
+
+    def test_restricted_query_token_persists_in_session_for_child_hls_requests(self):
+        base = self._write_hls_tree(self.restricted)
+        viewer = new_browser()
+        restricted_token = issue_client_token(viewer, self.restricted)
+        self.assertNotIn(token_utils.session_token_key(self.restricted), viewer.session)
+
+        pass_resp = viewer.post(f"/api/v1/media/{self.restricted.friendly_token}/viewing-pass?token={restricted_token}")
+        self.assertEqual(pass_resp.status_code, 200)
+        vp = pass_resp.json()["pass"]
+        self.assertEqual(viewer.session.get(token_utils.session_token_key(self.restricted)), restricted_token)
+
+        # Master, rewritten child variant playlist, and segments work with only ?pass=
+        master_resp = viewer.get(f"/media/{base}/master.m3u8?pass={vp}")
+        self.assertEqual(master_resp.status_code, 200)
+        self.assertIn(f"media-1/stream.m3u8?pass={vp}", master_resp.content.decode())
+
+        variant_resp = viewer.get(f"/media/{base}/media-1/stream.m3u8?pass={vp}")
+        self.assertEqual(variant_resp.status_code, 200)
+        self.assertIn(f"seg-0.ts?pass={vp}", variant_resp.content.decode())
+
+        seg_resp = viewer.get(f"/media/{base}/media-1/seg-0.ts?pass={vp}")
+        self.assertEqual(seg_resp.status_code, 200)
+        self.assertEqual(b"".join(seg_resp.streaming_content), b"720-seg-0")
 
     def test_password_change_invalidates_active_viewing_pass(self):
         base = self._write_hls_tree(self.restricted)

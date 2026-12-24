@@ -690,7 +690,7 @@ class MediaViewingPassView(APIView):
 
     @extend_schema(request=None, responses=ViewingPassResponseSerializer)
     def post(self, request, friendly_token):
-        from files.token_utils import ensure_session_key, generate_viewing_pass
+        from files.token_utils import ensure_session_key, generate_viewing_pass, session_token_key, validate_token
 
         if comes_from_another_site(request):
             return Response(
@@ -716,6 +716,12 @@ class MediaViewingPassView(APIView):
             )
 
         session_key = ensure_session_key(request)
+        if media.state == "restricted":
+            query_token = request.GET.get("token")
+            if query_token and validate_token(query_token, media, session_key):
+                token_key = session_token_key(media)
+                if request.session.get(token_key) != query_token:
+                    request.session[token_key] = query_token
         viewing_pass = generate_viewing_pass(media, session_key)
         return Response(
             {
