@@ -4,6 +4,7 @@ import {
 	createContext,
 	lazy,
 	use,
+	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -265,6 +266,20 @@ function Player() {
 		};
 	}, []);
 
+	const handleRefreshViewingPass = useCallback(async () => {
+		const friendlyToken = getHeroMediaToken(media);
+		if (!friendlyToken) {
+			return null;
+		}
+		const viewingPass = await requestViewingPass(friendlyToken);
+		setActivatedPlayer((prev) =>
+			prev && prev.key === playerKey
+				? { ...prev, pass: viewingPass.pass, expiresIn: viewingPass.expiresIn ?? null }
+				: prev
+		);
+		return viewingPass.pass;
+	}, [media, playerKey]);
+
 	if (!ctx || !media) return null;
 	const { isDesktopLayout, desktopMetrics, isHeroDetailError, retryHeroDetail } = ctx;
 
@@ -286,7 +301,11 @@ function Player() {
 		try {
 			const viewingPass = await requestViewingPass(friendlyToken, { signal: controller.signal });
 			if (activationSeqRef.current === seq) {
-				setActivatedPlayer({ key: playerKey, pass: viewingPass.pass });
+				setActivatedPlayer({
+					key: playerKey,
+					pass: viewingPass.pass,
+					expiresIn: viewingPass.expiresIn ?? null,
+				});
 			}
 		} catch {
 			// Leave the poster button active so the visitor can retry.
@@ -328,6 +347,8 @@ function Player() {
 								preload="none"
 								subtitles={subtitlesPayload}
 								enableAutoplay
+								viewingPassExpiresIn={activatedPlayer?.expiresIn ?? null}
+								onRefreshViewingPass={handleRefreshViewingPass}
 							/>
 						</Suspense>
 					</HeroPlayerErrorBoundary>

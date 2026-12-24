@@ -42,6 +42,24 @@ for _, key in ipairs(KEYS) do
 end
 """
 
+# Store one viewing pass and index it in sorted sets scored by expiration,
+# pruning expired pass keys as new entries are recorded.
+_STORE_VIEWING_PASS_LUA = """
+redis.call('SETEX', KEYS[1], tonumber(ARGV[1]), ARGV[2])
+local set_ttl = tonumber(ARGV[3])
+local now_ts = tonumber(ARGV[4])
+local expires_at = tonumber(ARGV[5])
+for i = 2, 3 do
+    if redis.call('TYPE', KEYS[i])['ok'] == 'set' then
+        redis.call('DEL', KEYS[i])
+    end
+    redis.call('ZREMRANGEBYSCORE', KEYS[i], '-inf', now_ts)
+    redis.call('ZADD', KEYS[i], expires_at, KEYS[1])
+    redis.call('EXPIRE', KEYS[i], set_ttl)
+end
+return 1
+"""
+
 
 class RestrictedMediaRedisAdapter:
     """Record one logical operation around each restricted-media Redis workflow."""
@@ -165,16 +183,28 @@ class RestrictedMediaRedisAdapter:
         payload: str,
         ttl: int,
         set_ttl: int,
+        *,
+        now: float | None = None,
+        expires_at: float | None = None,
     ) -> bool:
+        now_ts = time.time() if now is None else float(now)
+        expires_ts = (now_ts + set_ttl) if expires_at is None else float(expires_at)
+
         def callback(redis: Any) -> bool:
-            pipe = redis.pipeline()
-            pipe.setex(pass_key, ttl, payload)
-            pipe.sadd(media_set_key, pass_key)
-            pipe.expire(media_set_key, set_ttl)
-            pipe.sadd(session_set_key, pass_key)
-            pipe.expire(session_set_key, set_ttl)
-            pipe.execute()
-            return True
+            return bool(
+                redis.eval(
+                    _STORE_VIEWING_PASS_LUA,
+                    3,
+                    pass_key,
+                    media_set_key,
+                    session_set_key,
+                    ttl,
+                    payload,
+                    set_ttl,
+                    now_ts,
+                    expires_ts,
+                )
+            )
 
         return bool(
             self._run(

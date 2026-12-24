@@ -670,6 +670,41 @@ class ViewingPassTest(TestCase):
 
         self.assertGreater(_redis().ttl(media_set_key), 3000)
 
+    @override_settings(VIEWING_PASS_TTL=300, VIEWING_PASS_MAX_AGE=60)
+    def test_recording_a_pass_prunes_expired_entries_and_keeps_valid_ones_in_both_indexes(self):
+        media = _Media(uid_hex="vp-media-prune", password="")
+        session_key = "vp-prune-session"
+        token_utils.invalidate_media_tokens(media.uid_hex)
+        token_utils.revoke_session_tokens(_SessionWithKey(session_key))
+
+        with patch.object(token_utils.time, "time", return_value=1000.0):
+            expired_pass = token_utils.generate_viewing_pass(media, session_key)
+        with patch.object(token_utils.time, "time", return_value=1030.0):
+            still_valid_pass = token_utils.generate_viewing_pass(media, session_key)
+        # At t=1065 expired_pass (expires_at=1060) is expired, while still_valid_pass (expires_at=1090) is valid.
+        with patch.object(token_utils.time, "time", return_value=1065.0):
+            newest_pass = token_utils.generate_viewing_pass(media, session_key)
+
+        redis = _redis()
+        media_index_key = token_utils.VIEWING_PASS_MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
+        session_index_key = token_utils.VIEWING_PASS_SESSION_SET_KEY_TEMPLATE.format(
+            session_digest=token_utils._digest(f"session:{session_key}")
+        )
+        expired_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=expired_pass.token).encode()
+        still_valid_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=still_valid_pass.token).encode()
+        newest_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=newest_pass.token).encode()
+
+        for index_key in (media_index_key, session_index_key):
+            members = set(redis.zrange(index_key, 0, -1))
+            self.assertNotIn(expired_key, members)
+            self.assertEqual(members, {still_valid_key, newest_key})
+
+        # Revoking the session still invalidates every remaining valid pass.
+        token_utils.revoke_session_tokens(_SessionWithKey(session_key))
+        with patch.object(token_utils.time, "time", return_value=1065.0):
+            self.assertIsNone(token_utils.validate_viewing_pass(still_valid_pass.token, media, session_key))
+            self.assertIsNone(token_utils.validate_viewing_pass(newest_pass.token, media, session_key))
+
     def test_validate_viewing_pass_fails_closed_when_redis_is_down(self):
         media = _Media(uid_hex="vp-closed", password="")
         viewing_pass = token_utils.generate_viewing_pass(media, SESSION)

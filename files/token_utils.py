@@ -158,6 +158,8 @@ def generate_viewing_pass(media, session_key: str) -> ViewingPass:
     max_age = max(1, int(_get_viewing_pass_max_age()))
     effective_ttl = min(idle_ttl, max_age)
 
+    now = time.time()
+    expires_at = now + max_age
     payload = json.dumps(
         {
             "media": media.uid_hex,
@@ -166,7 +168,7 @@ def generate_viewing_pass(media, session_key: str) -> ViewingPass:
             "session": session_digest,
             "viewing_code": viewing_code,
             "created_at": datetime.now(UTC).isoformat(),
-            "expires_at": time.time() + max_age,
+            "expires_at": expires_at,
         }
     )
 
@@ -175,7 +177,14 @@ def generate_viewing_pass(media, session_key: str) -> ViewingPass:
     session_set_key = VIEWING_PASS_SESSION_SET_KEY_TEMPLATE.format(session_digest=session_digest)
 
     if not restricted_media_redis.store_viewing_pass(
-        pass_key, media_set_key, session_set_key, payload, effective_ttl, max_age
+        pass_key,
+        media_set_key,
+        session_set_key,
+        payload,
+        effective_ttl,
+        max_age,
+        now=now,
+        expires_at=expires_at,
     ):
         raise ConnectionError("viewing pass storage is unavailable")
 
@@ -341,12 +350,28 @@ def revoke_session_tokens(session) -> int:
     session_key = getattr(session, "session_key", None)
     if session_key:
         session_set_key = VIEWING_PASS_SESSION_SET_KEY_TEMPLATE.format(session_digest=_digest(f"session:{session_key}"))
-        deleted += restricted_media_redis.invalidate_tokens(session_set_key, _INVALIDATE_LUA)
+        deleted += restricted_media_redis.invalidate_tokens(session_set_key, _INVALIDATE_VIEWING_LUA)
     return deleted
 
 
 _INVALIDATE_LUA = """
 local keys = redis.call('SMEMBERS', KEYS[1])
+local count = 0
+for _, key in ipairs(keys) do
+    count = count + redis.call('DEL', key)
+end
+redis.call('DEL', KEYS[1])
+return count
+"""
+
+_INVALIDATE_VIEWING_LUA = """
+local key_type = redis.call('TYPE', KEYS[1])['ok']
+local keys = {}
+if key_type == 'zset' then
+    keys = redis.call('ZRANGE', KEYS[1], 0, -1)
+elseif key_type == 'set' then
+    keys = redis.call('SMEMBERS', KEYS[1])
+end
 local count = 0
 for _, key in ipairs(keys) do
     count = count + redis.call('DEL', key)
@@ -369,7 +394,7 @@ def invalidate_media_tokens(media_id: str) -> int:
     viewing_set_key = VIEWING_PASS_MEDIA_SET_KEY_TEMPLATE.format(media_id=media_id)
 
     count = restricted_media_redis.invalidate_tokens(media_set_key, _INVALIDATE_LUA)
-    count += restricted_media_redis.invalidate_tokens(viewing_set_key, _INVALIDATE_LUA)
+    count += restricted_media_redis.invalidate_tokens(viewing_set_key, _INVALIDATE_VIEWING_LUA)
 
     if count:
         logger.info("Invalidated %d token(s) for a media item", count)

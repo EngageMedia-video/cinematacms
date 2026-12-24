@@ -41,6 +41,9 @@ export function VideoPlayerByPageLink(props) {
 	const [previewSprite, setPreviewSprite] = useState({});
 	const [analyticsMedia, setAnalyticsMedia] = useState(null);
 	const [loading, setLoading] = useState(false);
+	const [passFailed, setPassFailed] = useState(false);
+	const [retryCount, setRetryCount] = useState(0);
+	const [viewingPassExpiresIn, setViewingPassExpiresIn] = useState(null);
 
 	// Keep cache data "fresh" for one day.
 	const browserCache = new BrowserCache(site.id, 86400);
@@ -91,14 +94,19 @@ export function VideoPlayerByPageLink(props) {
 	}
 
 	useEffect(() => {
+		let cancelled = false;
 		const fetchData = async () => {
+			setPassFailed(false);
 			const data = await fetch(apiRequestUrl)
 				.then((response) => response.json())
 				.then(async (data) => {
+					if (cancelled) return data;
 					setLoading(true);
 
 					let srcUrl, k;
 					let hlsInfo = data.hls_info;
+					let didPassFail = false;
+					let nextPassExpiresIn = null;
 
 					if (hasHlsInfo(hlsInfo) && videoId) {
 						const passAccessToken =
@@ -108,10 +116,15 @@ export function VideoPlayerByPageLink(props) {
 						try {
 							const viewingPass = await requestViewingPass(videoId, { accessToken: passAccessToken });
 							hlsInfo = applyViewingPassToHlsInfo(hlsInfo, viewingPass.pass);
+							nextPassExpiresIn = viewingPass.expiresIn ?? null;
 						} catch {
-							// Leave hlsInfo unmodified if the viewing-pass request fails.
+							// Drop unauthenticated HLS from both initial sources and quality options.
+							hlsInfo = {};
+							didPassFail = true;
 						}
 					}
+
+					if (cancelled) return data;
 
 					const videoSources = [];
 					let videoPoster = null;
@@ -214,6 +227,8 @@ export function VideoPlayerByPageLink(props) {
 
 					setErrorType(errorType);
 					setErrorMessage(errorMessage);
+					setPassFailed(didPassFail && 0 === videoSources.length);
+					setViewingPassExpiresIn(nextPassExpiresIn);
 					setVideoPoster(videoPoster);
 					setVideoSources(videoSources);
 					setVideoResolutions(videoInfo);
@@ -257,7 +272,10 @@ export function VideoPlayerByPageLink(props) {
 		};
 
 		fetchData();
-	}, []);
+		return () => {
+			cancelled = true;
+		};
+	}, [retryCount]);
 
 	if (loading) {
 		return null;
@@ -280,7 +298,35 @@ export function VideoPlayerByPageLink(props) {
 				hasNextLink={false}
 				hasPreviousLink={false}
 				errorMessage={errorMessage}
+				viewingPassExpiresIn={viewingPassExpiresIn}
+				onRefreshViewingPass={
+					videoId
+						? async () => {
+								const accessToken =
+									typeof MediaCMS !== 'undefined' && MediaCMS.access_token
+										? MediaCMS.access_token
+										: restrictedToken;
+								const viewingPass = await requestViewingPass(videoId, { accessToken });
+								setViewingPassExpiresIn(viewingPass.expiresIn ?? null);
+								return viewingPass.pass;
+							}
+						: undefined
+				}
 			/>
+		</div>
+	) : passFailed ? (
+		<div className="video-player">
+			<div className="error-container">
+				<div className="error-container-inner">
+					<span className="icon-wrap">
+						<i className="material-icons">error_outline</i>
+					</span>
+					<span className="msg-wrap">Unable to start video playback.</span>
+					<button type="button" onClick={() => setRetryCount((count) => count + 1)}>
+						Retry
+					</button>
+				</div>
+			</div>
 		</div>
 	) : null;
 }

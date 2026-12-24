@@ -260,5 +260,38 @@ describe('VideoViewer viewing pass across quality switches', () => {
 		expect(fakePlayer.props.info['480'].url).toEqual([
 			'http://localhost/media/hls/a/v1/media-2/stream.m3u8?v=v1&pass=vp-99',
 		]);
+		expect(typeof fakePlayer.props.onRefreshViewingPass).toBe('function');
+	});
+
+	it('requests a fresh viewing pass when the player reloads a resolution', async () => {
+		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+			ok: true,
+			json: async () => ({ pass: 'vp-refreshed', viewing_code: 'REF12345', expires_in: 900 }),
+		});
+		const container = document.body.appendChild(document.createElement('div'));
+		render(
+			<VideoViewer
+				data={{
+					...MEDIA,
+					hls_info: {
+						master_file: '/media/hls/a/v1/master.m3u8?v=v1&pass=vp-99',
+						'720_playlist': '/media/hls/a/v1/media-1/stream.m3u8?v=v1&pass=vp-99',
+					},
+				}}
+				siteUrl="https://cinemata.test/"
+				inEmbed={false}
+				fullscreenContainerRef={{ current: container }}
+			/>,
+			{ container }
+		);
+
+		const nextPass = await fakePlayer.props.onRefreshViewingPass();
+
+		expect(fetchSpy).toHaveBeenCalledWith(
+			'/api/v1/media/a/viewing-pass',
+			expect.objectContaining({ method: 'POST', credentials: 'same-origin' })
+		);
+		expect(nextPass).toBe('vp-refreshed');
+		fetchSpy.mockRestore();
 	});
 });

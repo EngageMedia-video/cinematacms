@@ -128,6 +128,23 @@ function normalizeCommunityImpactSubmitError(error) {
 
 const MediaPageStoreData = {};
 
+function hasEncodingSources(encodingsInfo) {
+	if (!encodingsInfo || 'object' !== typeof encodingsInfo) {
+		return false;
+	}
+	return Object.values(encodingsInfo).some((resolution) => {
+		if (!resolution || 'object' !== typeof resolution) {
+			return false;
+		}
+		if ('string' === typeof resolution.url && resolution.url.trim() !== '') {
+			return true;
+		}
+		return Object.values(resolution).some(
+			(encoding) => encoding && 'string' === typeof encoding.url && encoding.url.trim() !== ''
+		);
+	});
+}
+
 function initialMediaState() {
 	return {
 		likedMedia: false,
@@ -400,6 +417,10 @@ class MediaPageStore extends EventEmitter {
 						) {
 							return;
 						}
+						if ('viewingPassFailed' === MediaPageStoreData[this.id].loadErrorType) {
+							MediaPageStoreData[this.id].loadErrorType = null;
+							MediaPageStoreData[this.id].loadErrorMessage = null;
+						}
 						const enrichedData = hasHlsInfo(rawData.hls_info)
 							? { ...rawData, hls_info: applyViewingPassToHlsInfo(rawData.hls_info, viewingPass.pass) }
 							: rawData;
@@ -412,7 +433,14 @@ class MediaPageStore extends EventEmitter {
 						) {
 							return;
 						}
-						this.finalizeMediaData(rawData, null);
+						const hadHls = hasHlsInfo(rawData.hls_info);
+						const fallbackData = hadHls ? { ...rawData, hls_info: {} } : rawData;
+						if (hadHls && !hasEncodingSources(fallbackData.encodings_info)) {
+							MediaPageStoreData[this.id].loadErrorType = 'viewingPassFailed';
+							MediaPageStoreData[this.id].loadErrorMessage =
+								'Unable to start video playback. Please reload the page to try again.';
+						}
+						this.finalizeMediaData(fallbackData, null);
 					});
 				return;
 			}
@@ -456,6 +484,17 @@ class MediaPageStore extends EventEmitter {
 
 		if (this.mediacms_config.member.can.readComment) {
 			this.loadComments();
+		}
+	}
+
+	setViewingPass(viewingPass) {
+		MediaPageStoreData[this.id].viewingPass = viewingPass || null;
+		const currentData = MediaPageStoreData[this.id].data;
+		if (viewingPass?.pass && currentData && hasHlsInfo(currentData.hls_info)) {
+			MediaPageStoreData[this.id].data = {
+				...currentData,
+				hls_info: applyViewingPassToHlsInfo(currentData.hls_info, viewingPass.pass),
+			};
 		}
 	}
 

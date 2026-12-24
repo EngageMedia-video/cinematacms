@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { HeroSection } from './HeroSection';
+
+const heroMockCallbacks = vi.hoisted(() => ({ onRefreshViewingPass: null }));
 
 vi.mock('./HeroVideoPlayer', () => ({
 	default: function HeroVideoPlayerMock({
@@ -11,7 +13,9 @@ vi.mock('./HeroVideoPlayer', () => ({
 		videoInfo = {},
 		enableAutoplay,
 		analyticsMedia = null,
+		onRefreshViewingPass = null,
 	}) {
+		heroMockCallbacks.onRefreshViewingPass = onRefreshViewingPass;
 		return (
 			<div
 				data-testid="hero-video-player"
@@ -21,6 +25,7 @@ vi.mock('./HeroVideoPlayer', () => ({
 				data-sources={JSON.stringify(sources)}
 				data-video-info={JSON.stringify(videoInfo)}
 				data-enable-autoplay={String(enableAutoplay)}
+				data-has-refresh={String(typeof onRefreshViewingPass === 'function')}
 			/>
 		);
 	},
@@ -449,6 +454,33 @@ describe('HeroSection', () => {
 			720: {
 				format: ['hls', 'h264'],
 				url: ['/media/hls/720.m3u8?v=123&pass=hero-vp-1', '/media/video-720.mp4?v=123'],
+			},
+		});
+		expect(player.dataset.hasRefresh).toBe('true');
+
+		fetchSpy.mockResolvedValueOnce({
+			ok: true,
+			json: async () => ({ pass: 'hero-vp-2', viewing_code: 'H7K2M9P4', expires_in: 900 }),
+		});
+		let refreshed;
+		await act(async () => {
+			refreshed = await heroMockCallbacks.onRefreshViewingPass();
+		});
+		expect(refreshed).toBe('hero-vp-2');
+		expect(fetchSpy).toHaveBeenLastCalledWith(
+			'/api/v1/media/featured-token/viewing-pass',
+			expect.objectContaining({ method: 'POST', credentials: 'same-origin' })
+		);
+		await waitFor(() => {
+			expect(JSON.parse(player.dataset.sources)).toEqual([
+				{ src: '/media/hls/master.m3u8?v=123&pass=hero-vp-2', type: 'application/x-mpegURL' },
+			]);
+		});
+		expect(JSON.parse(player.dataset.videoInfo)).toMatchObject({
+			Auto: { format: ['hls'], url: ['/media/hls/master.m3u8?v=123&pass=hero-vp-2'] },
+			720: {
+				format: ['hls', 'h264'],
+				url: ['/media/hls/720.m3u8?v=123&pass=hero-vp-2', '/media/video-720.mp4?v=123'],
 			},
 		});
 	});

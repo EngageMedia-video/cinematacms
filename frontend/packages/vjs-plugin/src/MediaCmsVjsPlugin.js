@@ -6,6 +6,31 @@ import { isIOSDevice } from './utils/deviceDetection.js';
 
 let Plugin = null;
 
+function isHlsSourceUrl(url) {
+	if ('string' !== typeof url || !url.trim()) {
+		return false;
+	}
+	const pathPart = url.split(/[?#]/, 1)[0].toLowerCase();
+	return pathPart.includes('/media/hls/') || pathPart.endsWith('.m3u8');
+}
+
+function replaceViewingPassInUrl(url, viewingPass) {
+	if (!viewingPass || !isHlsSourceUrl(url)) {
+		return url;
+	}
+	const isAbsolute = /^[a-z][a-z\d+.-]*:\/\//i.test(url);
+	try {
+		const base =
+			'undefined' !== typeof window && window.location?.origin ? window.location.origin : 'http://localhost';
+		const parsed = new URL(url, base);
+		parsed.searchParams.set('pass', viewingPass);
+		return isAbsolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+	} catch {
+		const separator = url.includes('?') ? '&' : '?';
+		return `${url}${separator}pass=${encodeURIComponent(viewingPass)}`;
+	}
+}
+
 function generatePlugin(/*videojs*/) {
 	const SEEK_STEP_SECONDS = 5;
 	const SEEK_END_PADDING_SECONDS = 0.1;
@@ -2010,6 +2035,16 @@ function generatePlugin(/*videojs*/) {
 			this.hadStartedOnResolutionChange = false;
 
 			this.isChangingResolution = false;
+			this.onRefreshViewingPass =
+				'function' === typeof options.onRefreshViewingPass ? options.onRefreshViewingPass : null;
+			this.viewingPassExpiresIn =
+				'number' === typeof options.viewingPassExpiresIn && options.viewingPassExpiresIn > 0
+					? options.viewingPassExpiresIn
+					: null;
+			this.lastHlsActivityAt = Date.now();
+			this.isRecoveringViewingPass = false;
+			this.lastPassRecoveryAt = 0;
+			this.resolutionChangeSeq = 0;
 
 			this.videoNativeDimensions = options.nativeDimensions;
 
@@ -2138,6 +2173,7 @@ function generatePlugin(/*videojs*/) {
 
 			this.on(player, ['ended'], this.onEnded);
 			this.on(player, ['volumechange'], this.onVolumeChange);
+			this.on(player, ['play'], this.onPlayAttempt);
 			this.on(player, ['playing', 'pause'], this.onPlayToggle);
 
 			this.on(player, ['timeupdate'], this.onTimeUpdateChange);
@@ -2771,11 +2807,128 @@ function generatePlugin(/*videojs*/) {
 			}
 		}
 
+		currentHlsSource() {
+			const active =
+				('function' === typeof this.player.currentSrc ? this.player.currentSrc() : null) ||
+				('function' === typeof this.player.src ? this.player.src() : null);
+			if ('string' === typeof active && isHlsSourceUrl(active)) {
+				return active;
+			}
+			const selected = this.videoResolutions?.[this.state?.theSelectedQuality]?.src;
+			if (Array.isArray(selected)) {
+				const hls = selected.find((url) => isHlsSourceUrl(url));
+				if (hls) {
+					return hls;
+				}
+			}
+			return null;
+		}
+
+		isViewingPassExpired() {
+			return Boolean(
+				this.viewingPassExpiresIn &&
+					this.viewingPassExpiresIn > 0 &&
+					Date.now() - (this.lastHlsActivityAt || 0) >= this.viewingPassExpiresIn * 1000
+			);
+		}
+
+		recoverViewingPass({ resume = true, clearError = false } = {}) {
+			if ('function' !== typeof this.onRefreshViewingPass || this.isRecoveringViewingPass) {
+				return false;
+			}
+			const currentSrc = this.currentHlsSource();
+			if (!currentSrc) {
+				return false;
+			}
+
+			const seq = (this.resolutionChangeSeq || 0) + 1;
+			this.resolutionChangeSeq = seq;
+			this.isRecoveringViewingPass = true;
+			this.lastPassRecoveryAt = Date.now();
+
+			const currentTime = this.player.currentTime();
+			const duration = this.player.duration();
+
+			Promise.resolve()
+				.then(() => this.onRefreshViewingPass())
+				.then(
+					(newPass) => {
+						this.isRecoveringViewingPass = false;
+						if (seq !== this.resolutionChangeSeq || this.player.isDisposed?.()) {
+							return;
+						}
+						if ('string' === typeof newPass && newPass.trim()) {
+							this.lastHlsActivityAt = Date.now();
+							this.updateHlsViewingPass(newPass);
+							if (clearError && 'function' === typeof this.player.error) {
+								this.player.error(null);
+							}
+							this.isChangingResolution = true;
+							this.wasPlayingOnResolutionChange = Boolean(resume);
+							this.hadStartedOnResolutionChange = true;
+							this.player.trigger('sourceswitchstart');
+							const refreshedSrc = replaceViewingPassInUrl(currentSrc, newPass);
+							this.applyVideoResolutionSources([{ src: refreshedSrc }], currentTime, duration);
+							return;
+						}
+						if (clearError) {
+							if (!this.player.paused()) {
+								this.player.pause();
+							}
+							this.player.techCall_('reset');
+						}
+					},
+					() => {
+						this.isRecoveringViewingPass = false;
+						if (clearError && !this.player.isDisposed?.()) {
+							if (!this.player.paused()) {
+								this.player.pause();
+							}
+							this.player.techCall_('reset');
+						}
+					}
+				);
+
+			return true;
+		}
+
+		onPlayAttempt() {
+			if (!this.isChangingResolution && !this.isRecoveringViewingPass && this.isViewingPassExpired()) {
+				this.recoverViewingPass({ resume: true, clearError: false });
+			}
+		}
+
+		updateHlsViewingPass(viewingPass) {
+			if (!viewingPass || !this.videoResolutions) {
+				return;
+			}
+			Object.keys(this.videoResolutions).forEach((key) => {
+				const entry = this.videoResolutions[key];
+				if (!entry || !Array.isArray(entry.src)) {
+					return;
+				}
+				entry.src = entry.src.map((url) => replaceViewingPassInUrl(url, viewingPass));
+			});
+		}
+
+		applyVideoResolutionSources(sources, currentTime, duration) {
+			this.player.src(sources); // @note: Load all sources (with provided order).
+			this.player.techCall_('reset');
+			// video.js applies this position on the new source's `canplay`, possibly after playback resumes.
+			this.sourceSwitchPositionRestored = new Promise((resolve) => this.player.one('seeked', resolve));
+			this.player.currentTime(currentTime);
+			this.player.duration(duration);
+			this.player.playbackRate(this.state.theSelectedPlaybackSpeed);
+		}
+
 		changeVideoResolution() {
+			const seq = (this.resolutionChangeSeq || 0) + 1;
+			this.resolutionChangeSeq = seq;
 			this.isChangingResolution = true;
 			// Listeners such as analytics ignore the pause, seek and resume this reload causes.
 			this.player.trigger('sourceswitchstart');
 
+			const selectedQuality = this.state.theSelectedQuality;
 			const sources = [];
 			const currentTime = this.player.currentTime();
 			const duration = this.player.duration();
@@ -2792,20 +2945,43 @@ function generatePlugin(/*videojs*/) {
             }*/
 
 			let i = 0;
-			while (i < this.videoResolutions[this.state.theSelectedQuality].src.length) {
+			while (i < this.videoResolutions[selectedQuality].src.length) {
 				sources.push({
-					src: this.videoResolutions[this.state.theSelectedQuality].src[i],
+					src: this.videoResolutions[selectedQuality].src[i],
 				});
 				i += 1;
 			}
 
-			this.player.src(sources); // @note: Load all sources (with provided order).
-			this.player.techCall_('reset');
-			// video.js applies this position on the new source's `canplay`, possibly after playback resumes.
-			this.sourceSwitchPositionRestored = new Promise((resolve) => this.player.one('seeked', resolve));
-			this.player.currentTime(currentTime);
-			this.player.duration(duration);
-			this.player.playbackRate(this.state.theSelectedPlaybackSpeed);
+			const needsPassRefresh =
+				'function' === typeof this.onRefreshViewingPass && sources.some((source) => isHlsSourceUrl(source.src));
+			if (!needsPassRefresh) {
+				this.applyVideoResolutionSources(sources, currentTime, duration);
+				return;
+			}
+
+			Promise.resolve()
+				.then(() => this.onRefreshViewingPass())
+				.then(
+					(newPass) => {
+						if (seq !== this.resolutionChangeSeq || this.player.isDisposed?.()) {
+							return;
+						}
+						if ('string' === typeof newPass && newPass.trim()) {
+							this.lastHlsActivityAt = Date.now();
+							this.updateHlsViewingPass(newPass);
+							const refreshedSources = this.videoResolutions[selectedQuality].src.map((src) => ({ src }));
+							this.applyVideoResolutionSources(refreshedSources, currentTime, duration);
+							return;
+						}
+						this.applyVideoResolutionSources(sources, currentTime, duration);
+					},
+					() => {
+						if (seq !== this.resolutionChangeSeq || this.player.isDisposed?.()) {
+							return;
+						}
+						this.applyVideoResolutionSources(sources, currentTime, duration);
+					}
+				);
 		}
 
 		changePlaybackSpeed() {
@@ -2939,6 +3115,15 @@ function generatePlugin(/*videojs*/) {
 		}
 
 		onError(e) {
+			const passRecoveryCooldownMs = 5000;
+			if (
+				'function' === typeof this.onRefreshViewingPass &&
+				!this.isRecoveringViewingPass &&
+				Date.now() - (this.lastPassRecoveryAt || 0) >= passRecoveryCooldownMs &&
+				this.recoverViewingPass({ resume: true, clearError: true })
+			) {
+				return;
+			}
 			if (!this.player.paused()) {
 				this.player.pause();
 			}
@@ -2987,6 +3172,9 @@ function generatePlugin(/*videojs*/) {
 			const ct = this.player.currentTime();
 			this.updateTimeDiff = ct - this.updateTime;
 			this.updateTime = ct;
+			if (!this.player.paused?.()) {
+				this.lastHlsActivityAt = Date.now();
+			}
 		}
 
 		/**

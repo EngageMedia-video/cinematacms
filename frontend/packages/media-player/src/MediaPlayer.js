@@ -73,6 +73,8 @@ const defaults = {
 			default: null,
 			languages: [],
 		},
+		viewingPassExpiresIn: null,
+		onRefreshViewingPass: null,
 		// Default VHS options for device-aware adaptive bitrate
 		vhsOptions: {
 			bandwidth: 1_500_000, // Default to mid-tier bandwidth
@@ -151,6 +153,9 @@ function filterPlayerOptions(domPlayer, opt) {
 	}
 
 	opt.previewSprite = 'object' === typeof opt.previewSprite ? opt.previewSprite : {};
+	opt.viewingPassExpiresIn =
+		'number' === typeof opt.viewingPassExpiresIn && opt.viewingPassExpiresIn > 0 ? opt.viewingPassExpiresIn : null;
+	opt.onRefreshViewingPass = 'function' === typeof opt.onRefreshViewingPass ? opt.onRefreshViewingPass : null;
 
 	// Handle VHS options for device-aware adaptive bitrate
 	if (opt.vhsOptions && opt.vhsOptions instanceof Object) {

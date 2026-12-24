@@ -70,6 +70,7 @@ describe('VideoPlayer', () => {
 
 	it('loads a minute ahead and keeps each film key', async () => {
 		const onPlayerInit = vi.fn();
+		const onRefreshViewingPass = vi.fn().mockResolvedValue('vp-next');
 		const { unmount } = render(
 			<div>
 				<VideoPlayer
@@ -84,6 +85,7 @@ describe('VideoPlayer', () => {
 					hasNextLink={false}
 					hasPreviousLink={false}
 					onPlayerInitCallback={onPlayerInit}
+					onRefreshViewingPass={onRefreshViewingPass}
 				/>
 			</div>
 		);
@@ -92,6 +94,7 @@ describe('VideoPlayer', () => {
 
 		expect(player.options_.html5.vhs.cacheEncryptionKeys).toBe(true);
 		expect(videojs.Vhs.GOAL_BUFFER_LENGTH).toBe(60);
+		expect(player.mediaCmsVjsPlugin().onRefreshViewingPass).toBe(onRefreshViewingPass);
 		unmount();
 	});
 });
