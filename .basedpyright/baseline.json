@@ -8256,14 +8256,6 @@
             {
                 "code": "reportCallIssue",
                 "range": {
-                    "startColumn": 16,
-                    "endColumn": 96,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportCallIssue",
-                "range": {
                     "startColumn": 12,
                     "endColumn": 57,
                     "lineCount": 1

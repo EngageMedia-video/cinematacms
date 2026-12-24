@@ -43,6 +43,7 @@ rules. The wiki helps contributors find those sources.
 - [🗣️ Language Setup and Configuration](admin-guides/languages.md)
 - [Encoding chunk cleanup](admin-guides/encoding-chunk-cleanup.md)
 - [Mark lost encodes failed after a broker purge](admin-guides/fail-lost-encodes.md)
+- [Repackage existing films as encrypted HLS](admin-guides/hls-repackaging.md)
 - [🚩 Feature Flags Management](features/feature_flags.md)
 
 ## 🎨 Customization
