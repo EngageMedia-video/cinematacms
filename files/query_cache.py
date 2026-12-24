@@ -168,18 +168,23 @@ def get_media_detail_cache_key(friendly_token: str, user_id: int | None = None, 
     return f"{CACHE_KEY_PREFIX}:media_detail:{friendly_token}:{user_part}:{origin_part}:v{version}"
 
 
-def get_playlist_detail_cache_key(friendly_token: str, user_id: int | None = None, origin: str | None = None) -> str:
+def get_playlist_detail_cache_key(
+    friendly_token: str, user_id: int | None = None, origin: str | None = None, sees_every_entry: bool = False
+) -> str:
     """
     Generate cache key for playlist detail endpoint with versioning.
 
     Args:
         friendly_token: Playlist friendly token
         user_id: Optional user ID for personalized content
+        sees_every_entry: Whether the viewer's role shows them every entry, so a role change applies at once
 
     Returns:
         str: Cache key with version token
     """
     user_part = user_id if user_id else "anon"
+    if sees_every_entry:
+        user_part = f"{user_part}:editor"
     version = _get_cache_version("playlist", friendly_token)
     origin_part = _origin_cache_part(origin)
     return f"{CACHE_KEY_PREFIX}:playlist_detail:{friendly_token}:{user_part}:{origin_part}:v{version}"

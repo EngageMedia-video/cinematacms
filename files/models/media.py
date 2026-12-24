@@ -390,7 +390,7 @@ class Media(models.Model):
     allow_whisper_transcribe = models.BooleanField("Transcribe auto-detected language", default=False)
     allow_whisper_transcribe_and_translate = models.BooleanField("Translate to English", default=False)
     # The columns save() compares against their value at load time.
-    _ORIGINAL_FIELDS = frozenset({"thumbnail_time", "uploaded_poster", "state", "password", "is_encrypted"})
+    _ORIGINAL_FIELDS = frozenset({"thumbnail_time", "uploaded_poster", "state", "password", "is_encrypted", "user_id"})
     # The stored value of each recorded _ORIGINAL_FIELDS column. Replaced, never
     # changed in place, so a copy of an instance keeps its own record. Class-level
     # defaults cover an instance unpickled without running __init__.

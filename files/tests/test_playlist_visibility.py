@@ -1,6 +1,7 @@
 """Playlist covers and counts follow the media each viewer can see (#876)."""
 
 import json
+from typing import Any
 from unittest.mock import patch
 
 from django.conf import settings
@@ -93,6 +94,39 @@ class PlaylistViewerVisibilityTests(TestCase):
 
         self._assert_viewer_sees(film_owner, own_unlisted, [own_unlisted.friendly_token, own_restricted.friendly_token])
         self._assert_viewer_sees(self.viewer, None, [])
+
+    def test_a_role_change_applies_to_the_next_visit(self):
+        unlisted = self._media("role", "unlisted")
+        self._add(unlisted)
+        editor = create_test_user(username="pl_vis_role", is_editor=True)
+        self._assert_viewer_sees(editor, unlisted, [unlisted.friendly_token])
+
+        editor.is_editor = False
+        editor.save()
+        self._assert_viewer_sees(editor, None, [])
+
+        editor.is_editor = True
+        editor.save()
+        self._assert_viewer_sees(editor, unlisted, [unlisted.friendly_token])
+
+    def test_a_change_of_film_owner_applies_to_the_next_visit(self):
+        previous, new = create_test_user(username="pl_vis_prev"), create_test_user(username="pl_vis_new")
+        entries: Any = PlaylistMedia
+        for update_fields in (None, ["user"], ["user_id"]):
+            with self.subTest(update_fields=update_fields):
+                entries.objects.filter(playlist=self.playlist).delete()
+                film = create_test_media(previous, state="unlisted", thumbnail="original/thumbnails/user/p/f.jpg")
+                self._add(film)
+                self._assert_viewer_sees(previous, film, [film.friendly_token])
+                self._assert_viewer_sees(new, None, [])
+
+                film = Media.objects.get(pk=film.pk)
+                film.user = new
+                with self.captureOnCommitCallbacks(execute=True):
+                    film.save(update_fields=update_fields)
+
+                self._assert_viewer_sees(previous, None, [])
+                self._assert_viewer_sees(new, film, [film.friendly_token])
 
     def test_restricted_only_playlist_has_no_cover_for_its_owner(self):
         restricted = self._media("only-restricted", "restricted")
