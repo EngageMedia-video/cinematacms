@@ -3,6 +3,7 @@
 Lints, tests and pre-commit hooks enforce the mechanical rules. This file holds
 what they cannot check.
 
+- Read `CONTEXT.md` for canonical domain terminology before introducing or renaming product concepts.
 - Uncommitted changes you did not make belong to the contributor. Leave them.
 - The work is done when `make agent-check` passes and the checks for each area
   you changed pass. Report a check you could not run as not run.
