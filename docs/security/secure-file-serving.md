@@ -132,8 +132,16 @@ User Request → Django (Authentication/Authorization) → X-Accel-Redirect → 
 A correct password gives the visitor an access token for that film. File requests check the token, never the password:
 
 1. **Session**: The token is stored in the visitor's Django session after the password is accepted
-2. **Query Parameter**: The token can be passed as `?token=`. Playlists for restricted films add it to each video segment address
+2. **Query Parameter**: The token can be passed as `?token=`
 3. **Privileged Access**: The owner, editors, managers and curators need no password
+
+### Viewing Passes for HLS Playback
+
+Every HLS playlist (`.m3u8`) and its pieces under `hls/` require a short-lived viewing pass (`?pass=`), bound to the viewer's Django session, regardless of the media's visibility (`public`, `unlisted`, `restricted`, or `private`):
+
+1. **Issuance**: The player requests a viewing pass from `POST /api/v1/media/<friendly_token>/viewing-pass` after media access permission is verified. Each pass carries a short `viewing_code` stored in Redis alongside the pass metadata.
+2. **Manifest Rewriting**: Django rewrites every `.m3u8` manifest to append `?pass=` to all relative sub-playlist, segment, init-map, and key URIs.
+3. **Expiry and Revocation**: A pass expires after `VIEWING_PASS_TTL` seconds idle (default 15 minutes, extended on use) and at most `VIEWING_PASS_MAX_AGE` seconds (default 4 hours). Logging out or invalidating a media item's tokens revokes its viewing passes.
 
 ### Requests From Other Sites
 
@@ -145,8 +153,8 @@ Django does not see a request that a shared cache such as Cloudflare answers, so
 
 Django sets `Cache-Control` on every media response, and nginx passes it on:
 
-- **Public and unlisted media, and site images**: `public, max-age=604800`. Browsers and Cloudflare may keep the file for 7 days, for signed-in viewers too. A film that becomes private can stay in those caches until then, unless they are cleared.
-- **Private and restricted media, and refused requests**: `private, no-store`. No cache may keep the file.
+- **Public and unlisted non-HLS media, and site images**: `public, max-age=604800`. Browsers and Cloudflare may keep the file for 7 days, for signed-in viewers too. A film that becomes private can stay in those caches until then, unless they are cleared.
+- **HLS playlists and pieces, private and restricted media, and refused requests**: `private, no-store`. No cache may keep the file.
 
 A response that a shared cache may store never carries a cookie. `SharedCacheCookieMiddleware` drops any that the session or CSRF middleware set.
 

@@ -311,6 +311,7 @@ def _edit_media_page_config(request, form, media, licenses_dict, video_extension
     }
 
 
+@ensure_csrf_cookie
 def view_media(request):
     template = resolve_template(request, "media")
     friendly_token = request.GET.get("m", "").strip()
@@ -952,6 +953,7 @@ def _embed_access_token(request, media):
     return token
 
 
+@ensure_csrf_cookie
 @xframe_options_exempt
 @csp_replace({"frame-ancestors": None})
 @csp_replace({"frame-ancestors": None}, REPORT_ONLY=True)

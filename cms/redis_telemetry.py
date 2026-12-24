@@ -157,6 +157,49 @@ class RestrictedMediaRedisAdapter:
             )
         )
 
+    def store_viewing_pass(
+        self,
+        pass_key: str,
+        media_set_key: str,
+        session_set_key: str,
+        payload: str,
+        ttl: int,
+        set_ttl: int,
+    ) -> bool:
+        def callback(redis: Any) -> bool:
+            pipe = redis.pipeline()
+            pipe.setex(pass_key, ttl, payload)
+            pipe.sadd(media_set_key, pass_key)
+            pipe.expire(media_set_key, set_ttl)
+            pipe.sadd(session_set_key, pass_key)
+            pipe.expire(session_set_key, set_ttl)
+            pipe.execute()
+            return True
+
+        return bool(
+            self._run(
+                "restricted_media_token",
+                "write",
+                callback,
+                fallback=False,
+                classify=lambda _: "success",
+                dependency_required=True,
+            )
+        )
+
+    def refresh_viewing_pass(self, pass_key: str, ttl: int) -> bool:
+        # Media and session tracking sets already live for the full max_age of their newest pass,
+        # so refreshing one pass must not shorten a set shared with a newer pass.
+        return bool(
+            self._run(
+                "restricted_media_token",
+                "write",
+                lambda redis: (redis.expire(pass_key, ttl), True)[1],
+                fallback=False,
+                classify=lambda _: "success",
+            )
+        )
+
     def take_token(self, access_key: str) -> Any:
         """Read and delete one token in a single transaction, so it can be used only once."""
 

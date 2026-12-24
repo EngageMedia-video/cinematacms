@@ -16,6 +16,8 @@ import json
 import logging
 import re
 import secrets
+import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -34,6 +36,14 @@ TOKEN_KEY_PREFIX = getattr(settings, "MEDIA_TOKEN_KEY_PREFIX", "cinemata_media_t
 
 def _get_token_ttl():
     return getattr(settings, "RESTRICTED_MEDIA_TOKEN_TTL", 3600)
+
+
+def _get_viewing_pass_ttl():
+    return getattr(settings, "VIEWING_PASS_TTL", 900)
+
+
+def _get_viewing_pass_max_age():
+    return getattr(settings, "VIEWING_PASS_MAX_AGE", 14400)
 
 
 def _get_brute_force_max_attempts():
@@ -55,10 +65,17 @@ def _get_media_window():
 # Redis key templates
 ACCESS_KEY_TEMPLATE = f"{TOKEN_KEY_PREFIX}:access:{{token}}"
 MEDIA_SET_KEY_TEMPLATE = f"{TOKEN_KEY_PREFIX}:media:{{media_id}}"
+VIEWING_PASS_KEY_TEMPLATE = f"{TOKEN_KEY_PREFIX}:viewing:{{token}}"
+VIEWING_PASS_MEDIA_SET_KEY_TEMPLATE = f"{TOKEN_KEY_PREFIX}:viewing_media:{{media_id}}"
+VIEWING_PASS_SESSION_SET_KEY_TEMPLATE = f"{TOKEN_KEY_PREFIX}:viewing_session:{{session_digest}}"
 RATE_LIMIT_KEY_TEMPLATE = f"{TOKEN_KEY_PREFIX}:pw_attempts:{{ip}}:{{friendly_token}}"
 MEDIA_RATE_LIMIT_KEY_TEMPLATE = f"{TOKEN_KEY_PREFIX}:pw_attempts_media:{{friendly_token}}"
 
 SESSION_TOKEN_KEY_PREFIX = "media_token_"
+VIEWING_PASS_QUERY_PARAM = "pass"
+VIEWING_CODE_LENGTH = 8
+# Excludes 0/O and 1/I/L so viewing codes stay legible in watermarks.
+_VIEWING_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 # Regex for URI="..." attributes in M3U8 tags
 _URI_ATTR_RE = re.compile(r'(URI=")([^"]+)(")')
@@ -112,6 +129,97 @@ def _matches_media(data: dict, media) -> bool:
 
 PAGE_PURPOSE = "page"
 EMBED_PURPOSE = "embed"
+VIEWING_PURPOSE = "viewing"
+
+
+@dataclass(frozen=True)
+class ViewingPass:
+    """Short-lived per-viewing HLS pass tied to one browser session."""
+
+    token: str
+    viewing_code: str
+    expires_in: int
+
+
+def generate_viewing_code() -> str:
+    """Generate a short human-readable code that identifies one viewing."""
+    return "".join(secrets.choice(_VIEWING_CODE_ALPHABET) for _ in range(VIEWING_CODE_LENGTH))
+
+
+def generate_viewing_pass(media, session_key: str) -> ViewingPass:
+    """Issue a short-lived viewing pass for one media item, bound to one browser session."""
+    if not session_key:
+        raise ValueError("a viewing pass needs a session")
+
+    token = secrets.token_urlsafe(32)
+    viewing_code = generate_viewing_code()
+    session_digest = _digest(f"session:{session_key}")
+    idle_ttl = max(1, int(_get_viewing_pass_ttl()))
+    max_age = max(1, int(_get_viewing_pass_max_age()))
+    effective_ttl = min(idle_ttl, max_age)
+
+    payload = json.dumps(
+        {
+            "media": media.uid_hex,
+            "password_version": _password_version(media),
+            "purpose": VIEWING_PURPOSE,
+            "session": session_digest,
+            "viewing_code": viewing_code,
+            "created_at": datetime.now(UTC).isoformat(),
+            "expires_at": time.time() + max_age,
+        }
+    )
+
+    pass_key = VIEWING_PASS_KEY_TEMPLATE.format(token=token)
+    media_set_key = VIEWING_PASS_MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
+    session_set_key = VIEWING_PASS_SESSION_SET_KEY_TEMPLATE.format(session_digest=session_digest)
+
+    if not restricted_media_redis.store_viewing_pass(
+        pass_key, media_set_key, session_set_key, payload, effective_ttl, max_age
+    ):
+        raise ConnectionError("viewing pass storage is unavailable")
+
+    return ViewingPass(token=token, viewing_code=viewing_code, expires_in=effective_ttl)
+
+
+def validate_viewing_pass(token: str | None, media, session_key: str | None) -> dict | None:
+    """Validate a viewing pass for this media and session, returning its payload or None.
+
+    A valid pass extends its idle TTL up to its maximum lifetime. Raises
+    AuthenticationDependencyUnavailable if Redis is unavailable.
+    """
+    if not token:
+        return None
+
+    pass_key = VIEWING_PASS_KEY_TEMPLATE.format(token=token)
+
+    try:
+        data = _load_payload(restricted_media_redis.get_token(pass_key))
+    except AuthenticationDependencyUnavailable:
+        record_authentication_failure("restricted_media", "media_token", "dependency_unavailable")
+        raise
+
+    now = time.time()
+    expires_at = data.get("expires_at") if data is not None else None
+    remaining_max = (expires_at - now) if isinstance(expires_at, (int, float)) else 0.0
+    session_digest = _digest(f"session:{session_key}") if session_key else ""
+
+    valid = (
+        data is not None
+        and bool(session_key)
+        and data.get("purpose") == VIEWING_PURPOSE
+        and _matches_media(data, media)
+        and hmac.compare_digest(str(data.get("session", "")), session_digest)
+        and remaining_max > 0
+    )
+    if not valid:
+        record_authentication_failure("restricted_media", "media_token", "invalid_token")
+        return None
+
+    refresh_ttl = min(max(1, int(_get_viewing_pass_ttl())), max(1, int(remaining_max)))
+    # Best effort: the pass is already valid, so a failed renewal does not refuse it.
+    restricted_media_redis.refresh_viewing_pass(pass_key, refresh_ttl)
+    return data
 
 
 def generate_token(media, session_key: str) -> str:
@@ -223,15 +331,18 @@ def exchange_token(token: str, media, session_key: str) -> str | None:
 
 
 def revoke_session_tokens(session) -> int:
-    """Delete every restricted-media token held by a session. Returns the number deleted."""
+    """Delete every restricted-media token and viewing pass held by a session."""
     access_keys = [
         ACCESS_KEY_TEMPLATE.format(token=value)
         for key, value in session.items()
         if key.startswith(SESSION_TOKEN_KEY_PREFIX) and isinstance(value, str) and value
     ]
-    if not access_keys:
-        return 0
-    return restricted_media_redis.delete_tokens(access_keys)
+    deleted = restricted_media_redis.delete_tokens(access_keys) if access_keys else 0
+    session_key = getattr(session, "session_key", None)
+    if session_key:
+        session_set_key = VIEWING_PASS_SESSION_SET_KEY_TEMPLATE.format(session_digest=_digest(f"session:{session_key}"))
+        deleted += restricted_media_redis.invalidate_tokens(session_set_key, _INVALIDATE_LUA)
+    return deleted
 
 
 _INVALIDATE_LUA = """
@@ -246,7 +357,7 @@ return count
 
 
 def invalidate_media_tokens(media_id: str) -> int:
-    """Invalidate all active tokens for a media item atomically via Lua script.
+    """Invalidate all active restricted tokens and viewing passes for a media item.
 
     Uses a Redis Lua script to ensure no race condition between reading the
     token set and deleting the keys — a concurrent generate_token() cannot
@@ -255,8 +366,10 @@ def invalidate_media_tokens(media_id: str) -> int:
     Returns the number of tokens invalidated.
     """
     media_set_key = MEDIA_SET_KEY_TEMPLATE.format(media_id=media_id)
+    viewing_set_key = VIEWING_PASS_MEDIA_SET_KEY_TEMPLATE.format(media_id=media_id)
 
     count = restricted_media_redis.invalidate_tokens(media_set_key, _INVALIDATE_LUA)
+    count += restricted_media_redis.invalidate_tokens(viewing_set_key, _INVALIDATE_LUA)
 
     if count:
         logger.info("Invalidated %d token(s) for a media item", count)
@@ -387,21 +500,21 @@ def authenticate_restricted_media(media, password, ip, get_session_key):
 # --- HLS manifest rewriting ---
 
 
-def _append_token_to_uri(uri: str, token: str) -> str:
-    """Append ?token= (or &token=) to a URI.
+def _append_token_to_uri(uri: str, token: str, param: str = "token") -> str:
+    """Append ?<param>= (or &<param>=) to a URI.
 
     Skips absolute URIs (those with a scheme or netloc) to avoid leaking
-    the bearer token to third-party hosts referenced in HLS manifests.
+    the token to third-party hosts referenced in HLS manifests.
     """
     parts = urlsplit(uri)
     if parts.scheme or parts.netloc:
         return uri
     separator = "&" if "?" in uri else "?"
-    return f"{uri}{separator}token={token}"
+    return f"{uri}{separator}{param}={token}"
 
 
-def rewrite_m3u8(content: str, token: str) -> str:
-    """Rewrite an M3U8 manifest to inject token into all URIs.
+def rewrite_m3u8(content: str, token: str, *, param: str = "token") -> str:
+    """Rewrite an M3U8 manifest to inject a token query parameter into all URIs.
 
     Handles:
     - Bare segment/playlist URIs (lines not starting with #)
@@ -417,13 +530,13 @@ def rewrite_m3u8(content: str, token: str) -> str:
             # Rewrite URI="..." attributes in tags
             if 'URI="' in stripped:
                 line = _URI_ATTR_RE.sub(
-                    lambda m: m.group(1) + _append_token_to_uri(m.group(2), token) + m.group(3),
+                    lambda m: m.group(1) + _append_token_to_uri(m.group(2), token, param) + m.group(3),
                     line,
                 )
             result.append(line)
         else:
             # Bare URI line (segment or playlist reference)
-            result.append(_append_token_to_uri(stripped, token))
+            result.append(_append_token_to_uri(stripped, token, param))
 
     return "\n".join(result)
 

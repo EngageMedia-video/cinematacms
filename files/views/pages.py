@@ -261,6 +261,7 @@ def _get_home_initial_data(request):
         return _home_featured_envelope([]), []
 
 
+@ensure_csrf_cookie
 def index(request):
     template = resolve_template(request, "home")
     context = {}

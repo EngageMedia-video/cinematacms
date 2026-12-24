@@ -65,6 +65,7 @@
         "media_create",
         "media_detail",
         "restricted_media_token",
+        "viewing_pass",
         "moderation_media",
         "moderation_film_impact",
         "self_uploads_list",
@@ -1326,6 +1327,15 @@
         "operation": "restricted_media_token"
       },
       {
+        "id": "media.api.viewing_pass",
+        "route": "/api/v1/media/<opaque>/viewing-pass",
+        "methods": [
+          "POST"
+        ],
+        "route_group": "media_api",
+        "operation": "viewing_pass"
+      },
+      {
         "id": "moderation.api.media",
         "route": "/api/v1/manage_media",
         "methods": [
@@ -1652,6 +1662,7 @@
           "media_create",
           "media_detail",
           "restricted_media_token",
+          "viewing_pass",
           "moderation_media",
           "moderation_film_impact",
           "self_uploads_list",

@@ -12,6 +12,11 @@ import PageStore from '../../pages/_PageStore.js';
 import { getRequest, postRequest } from '../../functions';
 
 import { formatInnerLink, formatMediaLink } from '../../functions/formatInnerLink';
+import {
+	applyViewingPassToHlsInfo,
+	hasHlsInfo,
+	requestViewingPass,
+} from '../../../../features/shared/utils/viewingPass';
 
 import {
 	orderedSupportedVideoFormats,
@@ -89,14 +94,28 @@ export function VideoPlayerByPageLink(props) {
 		const fetchData = async () => {
 			const data = await fetch(apiRequestUrl)
 				.then((response) => response.json())
-				.then((data) => {
+				.then(async (data) => {
 					setLoading(true);
 
 					let srcUrl, k;
+					let hlsInfo = data.hls_info;
+
+					if (hasHlsInfo(hlsInfo) && videoId) {
+						const passAccessToken =
+							typeof MediaCMS !== 'undefined' && MediaCMS.access_token
+								? MediaCMS.access_token
+								: restrictedToken;
+						try {
+							const viewingPass = await requestViewingPass(videoId, { accessToken: passAccessToken });
+							hlsInfo = applyViewingPassToHlsInfo(hlsInfo, viewingPass.pass);
+						} catch {
+							// Leave hlsInfo unmodified if the viewing-pass request fails.
+						}
+					}
 
 					const videoSources = [];
 					let videoPoster = null;
-					let videoInfo = videoAvailableCodecsAndResolutions(data.encodings_info, data.hls_info);
+					let videoInfo = videoAvailableCodecsAndResolutions(data.encodings_info, hlsInfo);
 
 					let errorType = null;
 					let errorMessage = null;

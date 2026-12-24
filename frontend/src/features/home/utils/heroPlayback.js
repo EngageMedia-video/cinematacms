@@ -21,6 +21,32 @@ function getMediaTokenFromUrl(url) {
 	}
 }
 
+export function getHeroMediaToken(media) {
+	if (!media) return '';
+
+	if (media.friendly_token) {
+		return media.friendly_token;
+	}
+
+	const urlToken = getMediaTokenFromUrl(media.url || media.link);
+	if (urlToken) {
+		return urlToken;
+	}
+
+	if (media.api_url) {
+		const match = String(media.api_url).match(/\/api\/v1\/media\/([^/?#]+)/);
+		if (match) {
+			try {
+				return decodeURIComponent(match[1]);
+			} catch {
+				return match[1];
+			}
+		}
+	}
+
+	return media.uid || media.id || '';
+}
+
 export function getHeroDetailUrl(media) {
 	if (!media) return '';
 

@@ -1,8 +1,26 @@
-import { Component, Suspense, createContext, lazy, use, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+	Component,
+	Suspense,
+	createContext,
+	lazy,
+	use,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useFeaturedMedia } from '../hooks/useFeaturedMedia';
 import { normalizeMediaList, getMediaDurationLabel } from '../utils/mediaList';
-import { getHeroDetailUrl, hasPlaybackPayload, mergeHeroDetail, getHeroPlayback } from '../utils/heroPlayback';
+import {
+	getHeroDetailUrl,
+	getHeroMediaToken,
+	hasPlaybackPayload,
+	mergeHeroDetail,
+	getHeroPlayback,
+} from '../utils/heroPlayback';
+import { applyViewingPassToHlsInfo, hasHlsInfo, requestViewingPass } from '../../shared/utils/viewingPass';
 import { HOME_QUERY_KEYS } from '../queryClient';
 import { cn } from '../../shared/utils/classNames';
 import { HeroMediaCard, HeroMediaCardSkeleton } from './HeroMediaCard';
@@ -209,12 +227,26 @@ function HeroPosterButton({ src, title, onActivate }) {
 
 function Player() {
 	const ctx = use(HeroContext);
-	const [activatedPlayerKey, setActivatedPlayerKey] = useState(null);
+	const [activatedPlayer, setActivatedPlayer] = useState(null);
+	const [activatingPass, setActivatingPass] = useState(false);
+	const activationSeqRef = useRef(0);
+	const abortRef = useRef(null);
 	const media = ctx?.media;
 	const playableMedia = media ? (media.hero_playback ?? media) : null;
 	const duration = getMediaDurationLabel(playableMedia ?? media);
 	const poster = playableMedia?.poster_url || media?.thumbnail_url;
-	const playback = useMemo(() => getHeroPlayback(playableMedia), [playableMedia]);
+	const basePlayback = useMemo(() => getHeroPlayback(playableMedia), [playableMedia]);
+	const playerKey = basePlayback.sources[0]?.src ?? poster ?? media?.friendly_token;
+	const isActivated = activatedPlayer?.key === playerKey;
+	const activePass = isActivated ? activatedPlayer.pass : null;
+	const playbackMedia = useMemo(() => {
+		if (!playableMedia || !activePass) return playableMedia;
+		return {
+			...playableMedia,
+			hls_info: applyViewingPassToHlsInfo(playableMedia.hls_info, activePass),
+		};
+	}, [playableMedia, activePass]);
+	const playback = useMemo(() => getHeroPlayback(playbackMedia), [playbackMedia]);
 	const subtitlesSource = playableMedia?.subtitles_info;
 	const subtitles = useMemo(
 		() =>
@@ -226,11 +258,44 @@ function Player() {
 		[subtitlesSource]
 	);
 	const subtitlesPayload = useMemo(() => ({ languages: subtitles }), [subtitles]);
-	const playerKey = playback.sources[0]?.src ?? poster ?? media?.friendly_token;
-	const isActivated = activatedPlayerKey === playerKey;
+
+	useEffect(() => {
+		return () => {
+			abortRef.current?.abort();
+		};
+	}, []);
 
 	if (!ctx || !media) return null;
 	const { isDesktopLayout, desktopMetrics, isHeroDetailError, retryHeroDetail } = ctx;
+
+	async function handleActivate() {
+		window.CinemataAnalytics?.markNavigationIntent();
+		if (!hasHlsInfo(playableMedia?.hls_info)) {
+			setActivatedPlayer({ key: playerKey, pass: null });
+			return;
+		}
+		const friendlyToken = getHeroMediaToken(media);
+		if (!friendlyToken || activatingPass) {
+			return;
+		}
+		abortRef.current?.abort();
+		const controller = new AbortController();
+		abortRef.current = controller;
+		const seq = ++activationSeqRef.current;
+		setActivatingPass(true);
+		try {
+			const viewingPass = await requestViewingPass(friendlyToken, { signal: controller.signal });
+			if (activationSeqRef.current === seq) {
+				setActivatedPlayer({ key: playerKey, pass: viewingPass.pass });
+			}
+		} catch {
+			// Leave the poster button active so the visitor can retry.
+		} finally {
+			if (activationSeqRef.current === seq) {
+				setActivatingPass(false);
+			}
+		}
+	}
 
 	return (
 		<div className={cn(PLAYER_AREA, isDesktopLayout ? PLAYER_AREA_DESKTOP : '')}>
@@ -270,10 +335,7 @@ function Player() {
 					<HeroPosterButton
 						src={poster}
 						title={media.title || 'featured video'}
-						onActivate={() => {
-							window.CinemataAnalytics?.markNavigationIntent();
-							setActivatedPlayerKey(playerKey);
-						}}
+						onActivate={handleActivate}
 					/>
 				) : (
 					<>

@@ -225,3 +225,40 @@ describe('VideoViewer seek preview', () => {
 		);
 	});
 });
+
+describe('VideoViewer viewing pass across quality switches', () => {
+	afterEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it('preserves the viewing pass query parameter on initial sources and every resolution option', () => {
+		const container = document.body.appendChild(document.createElement('div'));
+		render(
+			<VideoViewer
+				data={{
+					...MEDIA,
+					hls_info: {
+						master_file: '/media/hls/a/v1/master.m3u8?v=v1&pass=vp-99',
+						'720_playlist': '/media/hls/a/v1/media-1/stream.m3u8?v=v1&pass=vp-99',
+						'480_playlist': '/media/hls/a/v1/media-2/stream.m3u8?v=v1&pass=vp-99',
+					},
+				}}
+				siteUrl="https://cinemata.test/"
+				inEmbed={false}
+				fullscreenContainerRef={{ current: container }}
+			/>,
+			{ container }
+		);
+
+		expect(fakePlayer.props.sources).toEqual([
+			{ src: 'http://localhost/media/hls/a/v1/master.m3u8?v=v1&pass=vp-99' },
+		]);
+		expect(fakePlayer.props.info.Auto.url).toEqual(['http://localhost/media/hls/a/v1/master.m3u8?v=v1&pass=vp-99']);
+		expect(fakePlayer.props.info['720'].url).toEqual([
+			'http://localhost/media/hls/a/v1/media-1/stream.m3u8?v=v1&pass=vp-99',
+		]);
+		expect(fakePlayer.props.info['480'].url).toEqual([
+			'http://localhost/media/hls/a/v1/media-2/stream.m3u8?v=v1&pass=vp-99',
+		]);
+	});
+});

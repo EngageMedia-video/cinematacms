@@ -53,11 +53,17 @@ from ..query_cache import (
     set_cached_result,
 )
 from ..secure_media_views import (
+    LIMITED_FILE_CACHE_CONTROL,
     check_media_access_permission,
     comes_from_another_site,
     get_valid_restricted_token,
 )
-from ..serializers import MediaSearchSerializer, MediaSerializer, SingleMediaSerializer
+from ..serializers import (
+    MediaSearchSerializer,
+    MediaSerializer,
+    SingleMediaSerializer,
+    ViewingPassResponseSerializer,
+)
 from ..stop_words import STOP_WORDS
 from ..tasks import save_user_action
 from .pages import _attach_hero_playback_to_first_featured_item, _build_featured_queryset
@@ -674,6 +680,52 @@ class MediaPasswordView(APIView):
         if request.data.get("embed") is True:
             payload["embed_token"] = generate_embed_token(media)
         return payload
+
+
+class MediaViewingPassView(APIView):
+    """Issue a short-lived viewing pass, bound to the viewer's session, for any accessible media."""
+
+    permission_classes = (permissions.AllowAny,)
+    parser_classes = (JSONParser,)
+
+    @extend_schema(request=None, responses=ViewingPassResponseSerializer)
+    def post(self, request, friendly_token):
+        from files.token_utils import ensure_session_key, generate_viewing_pass
+
+        if comes_from_another_site(request):
+            return Response(
+                {"detail": "Access denied."},
+                status=status.HTTP_403_FORBIDDEN,
+                headers={"Cache-Control": LIMITED_FILE_CACHE_CONTROL},
+            )
+
+        friendly_token = clean_friendly_token(friendly_token)
+        media = Media.objects.select_related("user").filter(friendly_token=friendly_token).first()
+        if media is None:
+            return Response(
+                {"detail": "media not found"},
+                status=status.HTTP_404_NOT_FOUND,
+                headers={"Cache-Control": LIMITED_FILE_CACHE_CONTROL},
+            )
+
+        if not check_media_access_permission(request, media):
+            return Response(
+                {"detail": "Access denied."},
+                status=status.HTTP_403_FORBIDDEN,
+                headers={"Cache-Control": LIMITED_FILE_CACHE_CONTROL},
+            )
+
+        session_key = ensure_session_key(request)
+        viewing_pass = generate_viewing_pass(media, session_key)
+        return Response(
+            {
+                "pass": viewing_pass.token,
+                "viewing_code": viewing_pass.viewing_code,
+                "expires_in": viewing_pass.expires_in,
+            },
+            status=status.HTTP_200_OK,
+            headers={"Cache-Control": LIMITED_FILE_CACHE_CONTROL},
+        )
 
 
 class MediaSearch(APIView):

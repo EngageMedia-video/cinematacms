@@ -54,6 +54,7 @@ from .media_api import MediaKeyView as MediaKeyView
 from .media_api import MediaList as MediaList
 from .media_api import MediaPasswordView as MediaPasswordView
 from .media_api import MediaSearch as MediaSearch
+from .media_api import MediaViewingPassView as MediaViewingPassView
 from .media_api import UserActions as UserActions
 from .pages import FEATURED_PLAYLIST_API_PATH as FEATURED_PLAYLIST_API_PATH
 from .pages import HOME_INITIAL_LIMIT as HOME_INITIAL_LIMIT

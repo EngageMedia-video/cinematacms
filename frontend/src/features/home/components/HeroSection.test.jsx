@@ -402,8 +402,11 @@ describe('HeroSection', () => {
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});
 
-	it('prefers the HLS master source from hero_playback like the legacy home player', async () => {
-		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => ({}) });
+	it('prefers the HLS master source from hero_playback and attaches a viewing pass on activation', async () => {
+		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+			ok: true,
+			json: async () => ({ pass: 'hero-vp-1', viewing_code: 'H7K2M9P3', expires_in: 900 }),
+		});
 
 		renderHero(
 			[
@@ -430,16 +433,22 @@ describe('HeroSection', () => {
 			<HeroSection.Player />
 		);
 
-		const player = await activateHeroPlayer();
+		// No viewing pass is requested until the visitor activates playback
 		expect(fetchSpy).not.toHaveBeenCalled();
+
+		const player = await activateHeroPlayer();
+		expect(fetchSpy).toHaveBeenCalledWith(
+			'/api/v1/media/featured-token/viewing-pass',
+			expect.objectContaining({ method: 'POST', credentials: 'same-origin' })
+		);
 		expect(JSON.parse(player.dataset.sources)).toEqual([
-			{ src: '/media/hls/master.m3u8?v=123', type: 'application/x-mpegURL' },
+			{ src: '/media/hls/master.m3u8?v=123&pass=hero-vp-1', type: 'application/x-mpegURL' },
 		]);
 		expect(JSON.parse(player.dataset.videoInfo)).toMatchObject({
-			Auto: { format: ['hls'], url: ['/media/hls/master.m3u8?v=123'] },
+			Auto: { format: ['hls'], url: ['/media/hls/master.m3u8?v=123&pass=hero-vp-1'] },
 			720: {
 				format: ['hls', 'h264'],
-				url: ['/media/hls/720.m3u8?v=123', '/media/video-720.mp4?v=123'],
+				url: ['/media/hls/720.m3u8?v=123&pass=hero-vp-1', '/media/video-720.mp4?v=123'],
 			},
 		});
 	});

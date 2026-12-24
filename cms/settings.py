@@ -642,6 +642,10 @@ MEDIA_TOKEN_KEY_PREFIX = "cinemata_media_token"
 # A token is bound to the browser session that unlocked the media. Each use
 # extends its life by this many seconds, so it lapses after an hour idle.
 RESTRICTED_MEDIA_TOKEN_TTL = 3600  # 1 hour
+# Per-viewing HLS pass, bound to the viewer's session. Idle TTL is extended on
+# each valid playlist or segment request up to VIEWING_PASS_MAX_AGE.
+VIEWING_PASS_TTL = 900  # 15 minutes
+VIEWING_PASS_MAX_AGE = 14400  # 4 hours
 
 # Password brute-force protection
 PASSWORD_BRUTE_FORCE_MAX_ATTEMPTS = 5
