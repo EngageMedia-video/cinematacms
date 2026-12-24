@@ -385,7 +385,10 @@ class Media(models.Model):
     # keep track if media file has changed
     company = models.CharField("Production Company", max_length=300, blank=True, null=True)
     website = models.CharField("Website", max_length=300, blank=True, null=True)
-    allow_download = models.BooleanField(default=True, help_text="Whether the  original media file can be downloaded")
+    allow_download = models.BooleanField(
+        default=False,  # pyright: ignore[reportArgumentType]
+        help_text="Whether the  original media file can be downloaded",
+    )
     year_produced = models.IntegerField(help_text="Year media was produced", blank=True, null=True)
     allow_whisper_transcribe = models.BooleanField("Transcribe auto-detected language", default=False)
     allow_whisper_transcribe_and_translate = models.BooleanField("Translate to English", default=False)
@@ -1499,6 +1502,11 @@ class Media(models.Model):
         if not self.hls_file:
             return None
         return os.path.basename(os.path.dirname(self.hls_file))
+
+    @property
+    def has_stream(self):
+        """Whether the packaged stream exists, so that the film plays without its encoded copies."""
+        return bool(self.hls_file) and os.path.exists(self.hls_file_path)  # pyright: ignore[reportArgumentType]
 
     @cached_property
     def hls_info(self):

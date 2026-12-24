@@ -41,7 +41,7 @@ export function createDefaultSingleUploadState() {
 		},
 
 		// Final settings
-		allowDownload: true,
+		allowDownload: false,
 		enableComments: true,
 		isEncrypted: false,
 		mediaStatus: getAddMediaConfig().defaultMediaStatus || 'public',

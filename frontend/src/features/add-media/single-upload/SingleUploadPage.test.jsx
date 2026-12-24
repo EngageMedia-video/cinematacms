@@ -142,11 +142,11 @@ describe('SingleUploadPage', () => {
 		expect(document.querySelector('input[name="year_produced"]')).toHaveValue('2024');
 	});
 
-	it('enables comments and downloads by default', () => {
+	it('enables comments and leaves downloads off by default', () => {
 		renderUploadedPage();
 
 		expect(screen.getByRole('checkbox', { name: 'Enable Comments' })).toBeChecked();
-		expect(screen.getByRole('checkbox', { name: 'Allow Download' })).toBeChecked();
+		expect(screen.getByRole('checkbox', { name: 'Allow Download' })).not.toBeChecked();
 	});
 
 	it('keeps admin settings hidden for non-admin uploads and submits no reported times', async () => {
@@ -268,6 +268,7 @@ describe('SingleUploadPage', () => {
 		const thumbnail = new File(['poster'], 'poster.png', { type: 'image/png' });
 		fireEvent.change(screen.getByLabelText('Choose thumbnail image'), { target: { files: [thumbnail] } });
 
+		await user.click(screen.getByRole('checkbox', { name: 'Allow Download' }));
 		await user.click(screen.getByRole('button', { name: 'Share Media' }));
 		await user.click(screen.getByRole('button', { name: 'Yes, Proceed' }));
 
@@ -419,6 +420,7 @@ describe('SingleUploadPage', () => {
 		await user.click(screen.getByLabelText('Documentary'));
 		await user.click(screen.getByLabelText('Culture'));
 
+		await user.click(screen.getByRole('checkbox', { name: 'Allow Download' }));
 		await user.click(screen.getByRole('button', { name: 'Share Media' }));
 		await user.click(screen.getByRole('button', { name: 'Yes, Proceed' }));
 		await user.click(screen.getByRole('button', { name: 'Yes, Submit' }));

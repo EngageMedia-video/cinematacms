@@ -87,7 +87,7 @@ describe('useBulkUploadStore', () => {
 	it('provides sensible default metadata', () => {
 		const meta = createDefaultMetadata();
 		expect(meta.enable_comments).toBe(true);
-		expect(meta.allow_download).toBe(true);
+		expect(meta.allow_download).toBe(false);
 		expect(meta.state).toBe('public');
 		expect(meta.category).toEqual([]);
 	});

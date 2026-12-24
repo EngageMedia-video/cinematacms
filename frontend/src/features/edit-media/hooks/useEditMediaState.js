@@ -31,7 +31,7 @@ function createEditMediaState(config) {
 		noLicense: media.noLicense ?? true,
 		selectedLicenseId: initialLicenseId,
 		selectedLicenseFields: firstLicenseFields(licenses, initialLicenseId),
-		allowDownload: media.allowDownload ?? true,
+		allowDownload: media.allowDownload ?? false,
 		enableComments: media.enableComments ?? true,
 		isEncrypted: media.isEncrypted ?? false,
 		mediaStatus: media.mediaStatus || 'private',

@@ -60,4 +60,29 @@ describe('FinalSettingsSection', () => {
 		expect(editState.setExpireEnabled).toHaveBeenCalledWith(false);
 		expect(editState.setMediaStatus).toHaveBeenCalledWith('private');
 	});
+
+	describe('with a Creative Commons license', () => {
+		const licensed = { noLicense: false, selectedLicenseId: '1' };
+
+		it('notes that downloads are off and still lets the owner keep both settings', () => {
+			const editState = createEditState({ ...licensed, allowDownload: false });
+			renderSection(editState);
+
+			expect(screen.getByRole('status')).toHaveTextContent(/Creative Commons license/);
+			fireEvent.click(screen.getByRole('checkbox', { name: 'Allow Download' }));
+			expect(editState.setAllowDownload).toHaveBeenCalledWith(true);
+		});
+
+		it('says nothing while downloads are on', () => {
+			renderSection(createEditState({ ...licensed, allowDownload: true }));
+
+			expect(screen.queryByRole('status')).not.toBeInTheDocument();
+		});
+	});
+
+	it('says nothing about downloads for a film with all rights reserved', () => {
+		renderSection(createEditState({ noLicense: true, selectedLicenseId: '1', allowDownload: false }));
+
+		expect(screen.queryByRole('status')).not.toBeInTheDocument();
+	});
 });

@@ -23,7 +23,13 @@ from .cache_utils import (
     get_permission_cache_key,
     set_cached_permission,
 )
-from .methods import is_curator, is_mediacms_editor, is_mediacms_manager
+from .methods import (
+    is_curator,
+    is_mediacms_editor,
+    is_mediacms_manager,
+    user_can_get_copies,
+    user_can_get_upload,
+)
 from .models import Encoding, Media, Subtitle
 
 media_path_cache = owned_cache.bind("media_path")
@@ -37,6 +43,22 @@ logger = logging.getLogger(__name__)
 # The film itself: its stream, its other sizes and the upload. Images in these directories do not count.
 FILM_PATHS = ("hls/", "encoded/", "original/user/")
 IMAGE_EXTENSIONS = (".gif", ".jpg", ".jpeg", ".png", ".webp")
+
+
+def has_download_setting(media: Media, file_path: str) -> bool:
+    """Tell whether the download setting covers this file: a film's upload or one of its encoded copies."""
+    if file_path.startswith("encoded/"):
+        return not file_path.lower().endswith(IMAGE_EXTENSIONS)
+    return file_path.startswith("original/user/") and media.media_type == "video"
+
+
+def user_can_get_file(user, media: Media, file_path: str) -> bool:
+    """Apply the download setting to a file of a media item that the user may already see."""
+    if not has_download_setting(media, file_path):
+        return True
+    if file_path.startswith("encoded/"):
+        return user_can_get_copies(user, media)
+    return user_can_get_upload(user, media)
 
 
 def comes_from_another_site(request) -> bool:
@@ -442,7 +464,7 @@ class SecureMediaView(View):
 
         logger.debug(f"Found media: {media.friendly_token} (state: {media.state})")
 
-        if not self._check_access_permission(request, media):
+        if not self._check_access_permission(request, media) or not user_can_get_file(request.user, media, file_path):
             logger.warning(f"Access denied for media: {media.friendly_token} (user: {request.user})")
             resp = HttpResponseForbidden("Access denied")
             # Prevent browsers from caching a forbidden response
@@ -457,7 +479,10 @@ class SecureMediaView(View):
             return self._serve_rewritten_manifest(request, file_path, token=valid_token, head_request=head_request)
 
         response = self._serve_file(file_path, head_request)
-        is_open = media.state in ("public", "unlisted")
+        # A file that the download setting may hold back from the next viewer is not open either
+        is_open = media.state in ("public", "unlisted") and (
+            media.allow_download or not has_download_setting(media, file_path)
+        )
         response["Cache-Control"] = OPEN_FILE_CACHE_CONTROL if is_open else LIMITED_FILE_CACHE_CONTROL
 
         # Add Referrer-Policy for restricted media

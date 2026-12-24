@@ -24,8 +24,8 @@ class SecureMediaPathTests(TestCase):
         self.addCleanup(settings_override.disable)
 
         self.owner = create_test_user(username="alice")
-        self.private = create_test_media(self.owner, state="private")
-        self.public = create_test_media(self.owner, state="public")
+        self.private = create_test_media(self.owner, state="private", allow_download=True)
+        self.public = create_test_media(self.owner, state="public", allow_download=True)
 
     def write(self, path):
         file = self.root / path
@@ -123,7 +123,7 @@ class SecureMediaPathTests(TestCase):
         # A public film with the same filename elsewhere, and one whose name ends the same way
         self.store(self.public, "original/user/bob/aa.secret.mp4")
         self.assertStatus(secret, 403)
-        other = create_test_media(self.owner, state="public")
+        other = create_test_media(self.owner, state="public", allow_download=True)
         self.store(other, "original/user/alice/bb.aa.secret.mp4")
         self.assertStatus(secret, 403)
         # A leftover file with no row must not borrow the public film's access
@@ -215,7 +215,7 @@ class SecureMediaPathTests(TestCase):
                 self.assertStatus(self.write(path), 404)
 
     def test_a_wrong_token_never_opens_a_restricted_film(self):
-        film = create_test_media(self.owner, state="restricted")
+        film = create_test_media(self.owner, state="restricted", allow_download=True)
         path = self.store(film, "original/user/alice/aa.film.mp4")
         token = issue_client_token(self.client, film)
         session = self.client.session
@@ -244,7 +244,7 @@ class SecureMediaPathTests(TestCase):
             ("private", limited_label),
             ("restricted", limited_label),
         ):
-            film = create_test_media(self.owner, state=state)
+            film = create_test_media(self.owner, state=state, allow_download=True)
             path = self.store(film, f"original/user/alice/{state}.mp4")
             self.client.force_login(self.owner)
             for direct in (True, False):

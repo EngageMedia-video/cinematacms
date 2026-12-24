@@ -17,6 +17,8 @@ from .methods import (
     can_view_private_impact_organiser,
     community_impact_viewer_flags,
     user_can_delete_comment,
+    user_can_get_copies,
+    user_can_get_upload,
     user_can_manage_media,
 )
 from .models import (
@@ -140,6 +142,17 @@ class MediaSerializer(serializers.ModelSerializer):
         )
 
 
+def encodings_for_viewer(media, viewer):
+    """The encoded copies of a film, without their addresses when the viewer is not sent the files."""
+    encodings_info = media.encodings_info
+    if user_can_get_copies(viewer, media):
+        return encodings_info
+    return {
+        resolution: {codec: {**info, "url": None} for codec, info in codecs.items()}
+        for resolution, codecs in encodings_info.items()
+    }
+
+
 class HeroPlaybackSerializer(serializers.ModelSerializer):
     poster_url = serializers.SerializerMethodField()
     sprites_url = serializers.SerializerMethodField()
@@ -178,7 +191,8 @@ class HeroPlaybackSerializer(serializers.ModelSerializer):
         return self._absolute_url(obj.preview_url)
 
     def get_encodings_info(self, obj):
-        return self._absolute_encoding_urls(obj.encodings_info)
+        # The homepage keeps one answer for all visitors, so it is built for a visitor without a role.
+        return self._absolute_encoding_urls(encodings_for_viewer(obj, None))
 
     def get_hls_info(self, obj):
         return {key: self._absolute_url(url) for key, url in obj.hls_info.items()}
@@ -402,6 +416,17 @@ class SingleMediaSerializer(serializers.ModelSerializer):
     page_measurement_token = serializers.SerializerMethodField()
     audience_group = serializers.SerializerMethodField()
     user_can_manage_media = serializers.SerializerMethodField()
+    encodings_info = serializers.SerializerMethodField()
+    original_media_url = serializers.SerializerMethodField()
+
+    def _viewer(self):
+        return getattr(self.context.get("request"), "user", None)
+
+    def get_encodings_info(self, obj) -> dict:
+        return encodings_for_viewer(obj, self._viewer())
+
+    def get_original_media_url(self, obj) -> str | None:
+        return obj.original_media_url if user_can_get_upload(self._viewer(), obj) else None
 
     def get_analytics_revision(self, obj):
         from django.conf import settings

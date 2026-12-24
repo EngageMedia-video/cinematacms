@@ -130,6 +130,17 @@ describe('videoAvailableCodecsAndResolutions', () => {
 		expect(result.Auto).toBeUndefined();
 		expect(Object.keys(result)).toEqual(['720']);
 	});
+
+	it('offers only the stream when the copies come without an address', () => {
+		const encodings = { 720: { h264: { url: null, status: 'success', progress: 100 } } };
+		const result = videoAvailableCodecsAndResolutions(
+			encodings,
+			{ '720_playlist': '/media/hls/uid/stream.m3u8' },
+			[]
+		);
+
+		expect(result['720'].format).toEqual(['hls']);
+	});
 });
 
 describe('selectDefaultResolution', () => {
