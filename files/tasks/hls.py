@@ -39,8 +39,33 @@ HLS_TIMEOUT_RETRY_DELAY = 60
 HLS_TIMEOUT_RETRY_KEY_TIMEOUT = HLS_LOCK_TIMEOUT * 2
 
 
+def h264_renditions(media):
+    """The finished MP4 renditions that create_hls packages."""
+    return media.encodings.filter(profile__extension="mp4", status="success", chunk=False, profile__codec="h264")
+
+
+def output_is_encrypted(output_dir):
+    """Whether a playlist in an HLS output directory names an encryption key."""
+    for root, _directories, filenames in os.walk(output_dir):
+        for filename in filenames:
+            if not filename.endswith(".m3u8"):
+                continue
+            try:
+                with open(os.path.join(root, filename), encoding="utf-8") as stream:
+                    if "#EXT-X-KEY" in stream.read():
+                        return True
+            except OSError:
+                continue
+    return False
+
+
 @task(name="create_hls", queue="long_tasks")
-def create_hls(friendly_token, follow_up=False):
+def create_hls(friendly_token, follow_up=False, encrypt=False):
+    """Package a film's H.264 renditions as HLS.
+
+    encrypt=True also turns encryption on for the film. The setting is saved together with the
+    encrypted output, so a run that fails leaves the film unencrypted with its previous stream.
+    """
     if not hasattr(settings, "MP4HLS_COMMAND"):
         logger.error("Bento4 mp4hls command is missing from configuration")
         record_domain_outcome("hls", "failed", "configuration_error")
@@ -61,7 +86,7 @@ def create_hls(friendly_token, follow_up=False):
 
     p = media.uid.hex
     uid_dir = os.path.join(settings.HLS_DIR, p)
-    encodings = media.encodings.filter(profile__extension="mp4", status="success", chunk=False, profile__codec="h264")
+    encodings = h264_renditions(media)
     if not encodings:
         record_domain_outcome("hls", "skipped", "no_h264_encoding")
         return True
@@ -100,6 +125,8 @@ def create_hls(friendly_token, follow_up=False):
             logger.info("media %s deleted before create_hls started", friendly_token)
             record_domain_outcome("hls", "failed", "media_not_found")
             return False
+        if encrypt:
+            media.is_encrypted = True
 
         version = produce_friendly_token()
         output_dir = os.path.join(uid_dir, version)
@@ -155,7 +182,10 @@ def create_hls(friendly_token, follow_up=False):
                     friendly_token,
                     HLS_TIMEOUT_RETRY_DELAY,
                 )
-                create_hls.apply_async(args=[friendly_token], countdown=HLS_TIMEOUT_RETRY_DELAY)
+                retry_kwargs = {"kwargs": {"encrypt": True}} if encrypt else {}
+                create_hls.apply_async(  # pyright: ignore[reportCallIssue]
+                    args=[friendly_token], countdown=HLS_TIMEOUT_RETRY_DELAY, **retry_kwargs
+                )
                 record_domain_outcome("hls", "retried", "subprocess_timeout")
             else:
                 hls_coordination_cache.delete(timeout_retry_key)
@@ -187,22 +217,7 @@ def create_hls(friendly_token, follow_up=False):
             return True
 
         if media.is_encrypted:
-            playlists = [
-                os.path.join(root, filename)
-                for root, _directories, filenames in os.walk(output_dir)
-                for filename in filenames
-                if filename.endswith(".m3u8")
-            ]
-            encrypted = False
-            for playlist in playlists:
-                try:
-                    with open(playlist, encoding="utf-8") as stream:
-                        if "#EXT-X-KEY" in stream.read():
-                            encrypted = True
-                            break
-                except OSError:
-                    continue
-            if not encrypted:
+            if not output_is_encrypted(output_dir):
                 logger.error("mp4hls produced an unencrypted playlist for encrypted media %s", friendly_token)
                 shutil.rmtree(output_dir, ignore_errors=True)
                 record_domain_outcome("hls", "failed", "encryption_bypass")
@@ -223,6 +238,10 @@ def create_hls(friendly_token, follow_up=False):
         if new_encryption_key:
             media.encryption_key = new_encryption_key
             update_fields.append("encryption_key")
+        if encrypt:
+            update_fields.append("is_encrypted")
+            # save() repackages a film whose encryption setting changed, which this run just did.
+            media.mark_as_stored("is_encrypted")
         media.save(update_fields=update_fields)
 
         # Remove stale output: never delete the directory hls_file currently
