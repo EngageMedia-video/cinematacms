@@ -16,5 +16,5 @@ Third-party framing via `/embed` is therefore permitted for public and unlisted 
 ## Consequences
 
 - Public and unlisted films remain embeddable on any website through Cinemata's `/embed` iframe.
-- Restricted and private films can be watched only on Cinemata's own origin.
+- Third-party browser framing of restricted and private films is blocked via `frame-ancestors 'self'` (standalone HTTP clients remain governed by server-side access checks).
 - Third-party browser scripts cannot read Cinemata API responses, playlists, or keys across origins.

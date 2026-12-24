@@ -4,9 +4,11 @@ status: accepted
 
 # HLS segment pacing uses a per-pass Redis token bucket in Django
 
-Every `/media/` request already runs through Django's `SecureMediaView` before nginx serves the file via `X-Accel-Redirect`, and Bento4 `mp4hls` packages HLS streams in 4-second segments (`--segment-duration=4`). Pacing each Viewing pass therefore runs in `SecureMediaView` against a per-pass token bucket in the existing Redis instance, with no new proxy between nginx and media storage.
+Status note: accepted decision awaiting implementation.
 
-Only HLS media segments (`.ts`, `.m4s`, and segment `.mp4` chunks under `hls/`) consume tokens. Playlists (`.m3u8`), encryption keys, thumbnails, and subtitles do not consume tokens, so manifest refreshes, key fetches, and subtitle loads never stall. Each pass starts with a 15-segment (~60 seconds) burst allowance and refills at 2x real time (1 segment every 2 seconds) so normal playback, 2x playback speed, seeking, and quality switching remain smooth while bulk fetching is bounded to roughly half the film's duration.
+Every `/media/` request already runs through Django's `SecureMediaView` before nginx serves the file via `X-Accel-Redirect`, and Bento4 `mp4hls` packages HLS streams in 4-second segments (`--segment-duration=4`). Pacing each Viewing pass will therefore run in `SecureMediaView` against a per-pass token bucket in the existing Redis instance, with no new proxy between nginx and media storage.
+
+Pacing applies to every HLS media segment request (`.ts`, `.m4s`, and segment `.mp4` chunks under `hls/`) that carries a Viewing pass and reaches `SecureMediaView`. Because pass-bearing segment requests bypass CDN edge caching (`Cache-Control: private, no-store` plus the Cloudflare pass-bypass rule), paced public, unlisted, restricted, and private streams all pass through the bucket; any unauthenticated legacy copies cached at the edge prior to rollout are cleared when the CDN rules deploy. Playlists (`.m3u8`), encryption keys, thumbnails, and subtitles do not consume tokens, so manifest refreshes, key fetches, and subtitle loads never stall. Each pass starts with a 15-segment (~60 seconds) burst allowance and refills at 2x real time (1 segment every 2 seconds) so normal playback, 2x playback speed, seeking, and quality switching remain smooth while bulk fetching is bounded to roughly half the film's duration.
 
 When a pass's Segment budget is empty, `SecureMediaView` returns `429 Too Many Requests` with a `Retry-After` header and increments a per-pass throttle counter in Redis for downstream revocation checks. If Redis is unavailable, pacing fails closed, matching Viewing pass validation.
 
