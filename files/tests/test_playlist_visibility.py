@@ -71,25 +71,34 @@ class PlaylistViewerVisibilityTests(TestCase):
         self._add(restricted, unlisted, private, public)
 
         # Restricted thumbnails need a per-media token, so they never supply
-        # a cover even though signed-in viewers see the item in the list.
+        # a cover even though the owner sees the item in the list.
+        everything_open = [restricted.friendly_token, unlisted.friendly_token, public.friendly_token]
         cases = [
             ("anonymous", None, public, [public.friendly_token]),
-            (
-                "signed in",
-                self.viewer,
-                unlisted,
-                [restricted.friendly_token, unlisted.friendly_token, public.friendly_token],
-            ),
+            ("signed in", self.viewer, public, [public.friendly_token]),
+            ("playlist owner", self.owner, unlisted, everything_open),
+            ("editor", create_test_user(username="pl_vis_editor", is_editor=True), unlisted, everything_open),
         ]
         for label, viewer, cover, tokens in cases:
             with self.subTest(viewer=label):
                 self._assert_viewer_sees(viewer, cover, tokens)
 
-    def test_restricted_only_playlist_has_no_cover_for_signed_in_viewers(self):
+    def test_film_owner_sees_their_own_films_on_another_users_playlist(self):
+        film_owner = create_test_user(username="pl_vis_film_owner")
+        thumbnail = f"original/thumbnails/user/{film_owner.username}/own.jpg"
+        own_unlisted = create_test_media(film_owner, state="unlisted", thumbnail=thumbnail)
+        own_restricted = create_test_media(film_owner, state="restricted", thumbnail=thumbnail)
+        other_unlisted = self._media("other-unlisted", "unlisted")
+        self._add(own_unlisted, own_restricted, other_unlisted)
+
+        self._assert_viewer_sees(film_owner, own_unlisted, [own_unlisted.friendly_token, own_restricted.friendly_token])
+        self._assert_viewer_sees(self.viewer, None, [])
+
+    def test_restricted_only_playlist_has_no_cover_for_its_owner(self):
         restricted = self._media("only-restricted", "restricted")
         self._add(restricted)
 
-        self._assert_viewer_sees(self.viewer, None, [restricted.friendly_token])
+        self._assert_viewer_sees(self.owner, None, [restricted.friendly_token])
 
     def test_cover_skips_items_without_a_thumbnail(self):
         pending = self._media("pending", "public", with_thumbnail=False)

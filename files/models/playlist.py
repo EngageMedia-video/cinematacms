@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils.functional import cached_property
 
 from .. import helpers
+from ..methods import is_mediacms_editor
 from ..query_cache import (
     invalidate_media_cache,
     invalidate_playlist_cache,
@@ -39,15 +40,20 @@ class Playlist(models.Model):
     def visible_playlist_media(self, user):
         """Return the PlaylistMedia rows `user` may see, in playlist order.
 
-        Anonymous viewers see Listed media. Signed-in viewers see every media
-        that is not private, as `helpers.can_user_see_video_in_playlist`
-        allows. Rows are kept when media leaves the listings, so listing it
-        again restores it in place.
+        Anonymous viewers see Listed media. Signed-in viewers see public media,
+        and their own unlisted and restricted media. The playlist owner and
+        editors, who manage the entries, see every item that is not private.
+        Rows are kept when media leaves the listings, so listing it again
+        restores it in place.
         """
         playlist_media = self.playlistmedia_set.all()
-        if user is not None and user.is_authenticated:
-            return playlist_media.exclude(media__state="private")
-        return playlist_media.filter(listed_q("media"))
+        if user is None or not user.is_authenticated:
+            return playlist_media.filter(listed_q("media"))
+        playlist_media = playlist_media.exclude(media__state="private")
+        if user == self.user or is_mediacms_editor(user):
+            return playlist_media
+        # listed-predicate-ok: a signed-in viewer also sees public media that is not Listed
+        return playlist_media.filter(Q(media__state="public") | Q(media__user=user))
 
     def visible_media_count(self, user):
         return self.visible_playlist_media(user).count()

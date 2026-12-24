@@ -66,10 +66,10 @@ The system implements a comprehensive permission model:
 
 ### Important Note: File Access vs. Playlist Visibility
 
-There is an intentional distinction between **direct file access** and **playlist visibility** for unlisted media:
+There is an intentional distinction between **direct file access** and **playlist visibility**:
 
 - **Direct File Access**: Unlisted media files can be accessed by anyone who knows the direct URL
-- **Playlist Visibility**: Unlisted media only appears in playlists for authenticated users
+- **Playlist Visibility**: Unlisted and restricted media appear in a playlist only for the playlist owner, the media's owner, editors and managers
 
 This design allows for "link-only" sharing where content creators can share unlisted videos via direct links without requiring recipients to create accounts, while still maintaining privacy in public playlist listings.
 

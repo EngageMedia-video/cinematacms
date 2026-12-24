@@ -966,8 +966,9 @@ def is_advanced_user(user):
 
 def can_user_see_video_in_playlist(user, media):
     """
-    Check if user can see a video thumbnail/metadata in a playlist.
-    This is different from video playback access.
+    Check if a user who manages a playlist may add, move or remove a video on it.
+    This is different from video playback access, and from which entries other
+    viewers see; `Playlist.visible_playlist_media` decides that.
     """
     if not media:
         return False
@@ -980,7 +981,7 @@ def can_user_see_video_in_playlist(user, media):
     if media.state == "private":
         return False
 
-    # Unlisted and Restricted videos - authenticated users can see thumbnails
+    # Unlisted and Restricted videos - whoever manages the playlist
     if media.state in ["unlisted", "restricted"]:
         return user.is_authenticated
 

@@ -17,12 +17,11 @@ const meta = {
 			media_friendly_token: 'xK2m9Qa1',
 			media_owner_name: 'Likhang Mulat',
 			media_owner_url: '/user/likhang-mulat/about',
-			media_poster_url: '',
 		},
 		docs: {
 			description: {
 				component:
-					"Stands in for the player on a restricted film. It shows the poster behind a dark overlay, with the password dialog open on top, and reads the film and its uploader from the media page's `MediaCMS` global. The poster styles live in the media page stylesheet, so this preview shows the player area and the dialog only.",
+					"Stands in for the player on a restricted film. It shows a dark overlay with the password dialog open on top, and reads the film and its uploader from the media page's `MediaCMS` global. The overlay styles live in the media page stylesheet, so this preview shows the player area and the dialog only.",
 			},
 		},
 	},

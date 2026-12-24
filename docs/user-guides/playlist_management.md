@@ -11,7 +11,7 @@ This document provides comprehensive instructions for creating and managing play
 **Enhanced Playlist Access** introduces powerful new capabilities:
 
 - **Trusted Users** can add unlisted and restricted videos to their playlists
-- **All authenticated users** can see thumbnails of unlisted/restricted videos in any playlist  
+- **Unlisted and restricted videos** in a playlist appear only to the playlist owner, the video's owner, editors and managers
 - **Advanced privacy controls** while maintaining security
 - **Improved content organization** for content creators
 
@@ -96,11 +96,10 @@ Follow these steps after uploading your video:
 
 #### 🚫 Anonymous Visitors
 - Can only see **Public** videos in any playlist
-- Must sign in to see unlisted/restricted content
 
 #### 🔐 Authenticated Users  
-- Can see **Public, Unlisted, and Restricted** video thumbnails
-- Can view all playlists, but may need passwords for restricted content
+- Can see **Public** videos, and their own Unlisted and Restricted videos
+- Can view all playlists
 - Cannot see Private videos
 
 #### ⭐ Advanced Users (Own Playlists)
@@ -139,19 +138,19 @@ Follow these steps after uploading your video:
 - **Playlist visibility** shows what videos are in a collection
 - **Video access** controls whether you can actually watch the content
 - **Password protection** is maintained for restricted videos
-- **Authentication requirements** are preserved for unlisted videos
+- **Unlisted videos** still open for anyone who has their link
 
 ### Best Practices for Content Creators
 
 #### Using Restricted Videos in Playlists
 - Add password-protected videos to playlists for better organization
-- Viewers will see the video exists but need the password to watch
-- Useful for premium content, works-in-progress, or sensitive material
+- Other viewers do not see these videos in the playlist
+- To share one, send its link and password directly
 
 #### Using Unlisted Videos in Playlists  
 - Great for organizing content not meant for public discovery
-- Viewers must be logged in to see these videos in playlists
-- Perfect for member-only content or limited distribution
+- Other viewers do not see these videos in the playlist
+- To share one, send its link directly
 
 ---
 
@@ -179,8 +178,8 @@ Follow these steps after uploading your video:
 ### Q: I'm a regular user. Why can't I add an unlisted video to my playlist?
 **A:** Only Trusted Users and above can add unlisted/restricted videos to playlists. Contact [curators@cinemata.org](mailto:curators@cinemata.org) to learn about becoming a Trusted User.
 
-### Q: I can see a restricted video in a playlist but can't play it. Why?
-**A:** The video requires a password for playback. Contact the video owner for access credentials.
+### Q: Why do other people see fewer videos in my playlist than I do?
+**A:** Unlisted and restricted videos appear only to you, the video's owner, editors and managers. Send the video's link to share it.
 
 ### Q: Can I make my entire playlist private?
 **A:** Playlists themselves follow standard privacy rules, but individual videos maintain their own privacy settings within the playlist.
