@@ -1,6 +1,7 @@
 """Repackage existing films as AES-128 encrypted HLS."""
 
 import logging
+import math
 import os
 import time
 
@@ -10,9 +11,26 @@ from django.core.management.base import BaseCommand, CommandError
 from cms.error_tracking import capture_unexpected_exception
 from files.models import Media
 from files.tasks import create_hls
-from files.tasks.hls import h264_renditions, output_is_encrypted
+from files.tasks.hls import h264_renditions
 
 logger = logging.getLogger(__name__)
+
+
+def is_encrypted_playlist(master_path):
+    """Whether every rendition that a master playlist names is encrypted.
+
+    Only named renditions count: an interrupted run can leave other output beside a published stream.
+    """
+    try:
+        with open(master_path, encoding="utf-8") as master:
+            renditions = [line.strip() for line in master if line.strip() and not line.startswith("#")]
+        for rendition in renditions:
+            with open(os.path.join(os.path.dirname(master_path), rendition), encoding="utf-8") as playlist:
+                if "#EXT-X-KEY" not in playlist.read():
+                    return False
+    except OSError, UnicodeDecodeError:
+        return False
+    return bool(renditions)
 
 
 def has_encrypted_stream(film):
@@ -21,10 +39,7 @@ def has_encrypted_stream(film):
     The playlist is read because the setting alone can be on while the stream is still clear.
     """
     return bool(
-        film.is_encrypted
-        and film.encryption_key
-        and film.hls_file
-        and output_is_encrypted(os.path.dirname(film.hls_file_path))
+        film.is_encrypted and film.encryption_key and film.hls_file and is_encrypted_playlist(film.hls_file_path)
     )
 
 
@@ -44,6 +59,8 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        if not math.isfinite(options["sleep"]) or options["sleep"] < 0:
+            raise CommandError("--sleep must be zero or a positive number of seconds")
         if options["apply"] and not os.path.exists(settings.MP4HLS_COMMAND):
             raise CommandError(f"mp4hls was not found at {settings.MP4HLS_COMMAND}. Check MP4HLS_COMMAND.")
         films = Media.objects.filter(media_type="video").order_by("pk")

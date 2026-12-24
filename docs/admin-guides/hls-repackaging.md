@@ -23,8 +23,13 @@ uv run python manage.py repackage_hls --apply --limit 200 --sleep 2
 ```
 
 Run it as the user that runs the Celery workers, so that they can replace the
-files later. The command packages one film at a time in its own process, not on a
-Celery worker.
+files later. The command packages one film at a time in its own process.
+
+There is one exception. When `mp4hls` runs longer than 10 minutes on a film, the
+command reports the film as failed and goes on, and a Celery worker tries that
+film again up to two times. Such a retry can run beside the command or after it
+ends, and `--sleep` and `--limit` do not apply to it. Check the `long_tasks` queue
+before you assume that packaging has stopped.
 
 Options:
 
@@ -63,10 +68,14 @@ at that moment also fails. Run the command again for both.
 
 ## Before a large run
 
-- Keep free space for a second copy of the largest film's stream. The old stream
-  is deleted once the new one is saved.
+- Keep free space for a second copy of the largest film's stream, and for one more
+  for each retry that a worker runs at the same time. The old stream is deleted
+  once the new one is saved.
 - A viewer who is watching a film while it is repackaged has to reload the page,
   because the old segments are gone. Run it off-peak.
 - An edit page that was open before the film was repackaged still has the setting
   off. Saving it turns encryption off again for that film. Run the command again
   later to find such films.
+- Do not save a film's page in Django admin if it was open before the film was
+  repackaged. The page also holds the path of the old stream, which is deleted, so
+  the film stops playing. Reload the page first. To recover, run the command again.

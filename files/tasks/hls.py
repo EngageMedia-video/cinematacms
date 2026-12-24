@@ -44,21 +44,6 @@ def h264_renditions(media):
     return media.encodings.filter(profile__extension="mp4", status="success", chunk=False, profile__codec="h264")
 
 
-def output_is_encrypted(output_dir):
-    """Whether a playlist in an HLS output directory names an encryption key."""
-    for root, _directories, filenames in os.walk(output_dir):
-        for filename in filenames:
-            if not filename.endswith(".m3u8"):
-                continue
-            try:
-                with open(os.path.join(root, filename), encoding="utf-8") as stream:
-                    if "#EXT-X-KEY" in stream.read():
-                        return True
-            except OSError:
-                continue
-    return False
-
-
 @task(name="create_hls", queue="long_tasks")
 def create_hls(friendly_token, follow_up=False, encrypt=False):
     """Package a film's H.264 renditions as HLS.
@@ -217,7 +202,22 @@ def create_hls(friendly_token, follow_up=False, encrypt=False):
             return True
 
         if media.is_encrypted:
-            if not output_is_encrypted(output_dir):
+            playlists = [
+                os.path.join(root, filename)
+                for root, _directories, filenames in os.walk(output_dir)
+                for filename in filenames
+                if filename.endswith(".m3u8")
+            ]
+            encrypted = False
+            for playlist in playlists:
+                try:
+                    with open(playlist, encoding="utf-8") as stream:
+                        if "#EXT-X-KEY" in stream.read():
+                            encrypted = True
+                            break
+                except OSError:
+                    continue
+            if not encrypted:
                 logger.error("mp4hls produced an unencrypted playlist for encrypted media %s", friendly_token)
                 shutil.rmtree(output_dir, ignore_errors=True)
                 record_domain_outcome("hls", "failed", "encryption_bypass")

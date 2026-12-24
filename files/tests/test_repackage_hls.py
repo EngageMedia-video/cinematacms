@@ -243,3 +243,35 @@ class RepackageHlsCommandTests(TestCase):
 
         self.assertEqual(retry.call_args.kwargs["args"], [film.friendly_token])
         self.assertEqual(retry.call_args.kwargs["kwargs"], {"encrypt": True})
+
+    def test_leftover_encrypted_output_does_not_hide_a_clear_published_stream(self):
+        film = self.make_film()
+        film_dir = os.path.join(self.tmpdir.name, "hls", film.uid.hex)
+        with open(os.path.join(film_dir, "master.m3u8"), "w", encoding="utf-8") as playlist:
+            playlist.write("#EXTM3U\nmedia-1/stream.m3u8\n")
+        os.makedirs(os.path.join(film_dir, "media-1"))
+        with open(os.path.join(film_dir, "media-1", "stream.m3u8"), "w", encoding="utf-8") as playlist:
+            playlist.write("#EXTM3U\nsegment-0.ts\n")
+        os.makedirs(os.path.join(film_dir, "interrupted", "media-1"))
+        with open(os.path.join(film_dir, "interrupted", "media-1", "stream.m3u8"), "w", encoding="utf-8") as playlist:
+            playlist.write(f'#EXTM3U\n{KEY_TAG},URI="/key"\nsegment-0.ts\n')
+        Media.objects.filter(pk=film.pk).update(
+            hls_file=f"hls/{film.uid.hex}/master.m3u8", is_encrypted=True, encryption_key="0123456789abcdef" * 2
+        )
+
+        self.run_command("--apply")
+
+        self.assertEqual(self.mp4hls.call_count, 1)
+        self.assert_encrypted(film)
+
+    def test_invalid_sleep_is_refused_before_any_film_is_touched(self):
+        self.make_film()
+
+        for seconds in ("-1", "nan", "inf"):
+            with (
+                self.subTest(seconds=seconds),
+                self.assertRaisesMessage(CommandError, "--sleep"),  # pyright: ignore[reportOptionalContextManager]
+            ):
+                self.run_command("--apply", f"--sleep={seconds}")
+
+        self.mp4hls.assert_not_called()
