@@ -2165,16 +2165,6 @@ $widerLayoutVersion: true; // @todo: Choose dynamically the layout version, base
 	overflow: hidden;
 }
 
-.restricted-media-poster-img {
-	position: absolute;
-	inset: 0;
-	width: 100%;
-	height: 100%;
-	object-fit: cover;
-	filter: blur(8px);
-	transform: scale(1.05);
-}
-
 .restricted-media-poster-overlay {
 	position: absolute;
 	inset: 0;

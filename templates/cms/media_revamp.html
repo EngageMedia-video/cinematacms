@@ -25,7 +25,7 @@
 {% if media_object.state != "private" %}
     {% if media_object.media_type == "video" %}
 
-    <meta property="og:image" content="{{FRONTEND_HOST}}{{media_object.poster_url}}">
+    {% if can_see_artwork %}<meta property="og:image" content="{{FRONTEND_HOST}}{{media_object.poster_url}}">{% endif %}
 
     <meta name="twitter:card" content="summary_large_image">
 
@@ -36,9 +36,9 @@
         "name": "{{media_object.title}}",
         "url": "{{FRONTEND_HOST}}{{media_object.get_absolute_url}}",
         "description": "{% if media_object.summary %}{{media_object.summary}}{% else %}{{media_object.description}}{% endif %}",
-        "thumbnailUrl": [
+        {% if can_see_artwork %}"thumbnailUrl": [
             "{{FRONTEND_HOST}}{{media_object.poster_url}}"
-        ],
+        ],{% endif %}
         "uploadDate": "{{media_object.add_date}}",
         "dateModified": "{{media_object.edit_date}}",
         "embedUrl": "{{FRONTEND_HOST}}/embed?m={{media}}",
@@ -52,7 +52,7 @@
 
     {% elif media_object.media_type == "audio" %}
 
-    <meta property="og:image" content="{{FRONTEND_HOST}}{{media_object.poster_url}}">
+    {% if can_see_artwork %}<meta property="og:image" content="{{FRONTEND_HOST}}{{media_object.poster_url}}">{% endif %}
 
     <meta name="twitter:card" content="summary_large_image">
 
@@ -75,7 +75,7 @@
 
     {% elif media_object.media_type == "image" %}
 
-    <meta property="og:image" content="{{FRONTEND_HOST}}{{media_object.original_media_url}}">
+    {% if can_see_artwork %}<meta property="og:image" content="{{FRONTEND_HOST}}{{media_object.original_media_url}}">{% endif %}
 
     <meta name="twitter:card" content="summary_large_image">
 
@@ -146,7 +146,6 @@
                 MediaCMS.media_friendly_token = "{{ media_object.friendly_token|escapejs }}";
                 MediaCMS.media_owner_name = "{{ media_object.user.name|default:media_object.user.username|escapejs }}";
                 MediaCMS.media_owner_url = "/user/{{ media_object.user.username|escapejs }}";
-                MediaCMS.media_poster_url = "{{ media_object.poster_url|escapejs }}";
             </script>
             <noscript>
                 <div class="user-action-form-wrap">

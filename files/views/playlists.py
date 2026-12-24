@@ -17,6 +17,7 @@ from cms.openapi import paginated
 from cms.permissions import IsAuthorizedToAdd, IsUserOrEditor
 from events.service import emit
 
+from ..methods import is_mediacms_editor
 from ..models import Media, Playlist, PlaylistMedia
 from ..query_cache import (
     PLAYLIST_DETAIL_TIMEOUT,
@@ -124,7 +125,12 @@ class PlaylistDetail(APIView):
     def get(self, request, friendly_token, format=None):
         # Try cache first
         user_id = request.user.id if request.user.is_authenticated else None
-        cache_key = get_playlist_detail_cache_key(friendly_token, user_id, origin=get_request_cache_origin(request))
+        cache_key = get_playlist_detail_cache_key(
+            friendly_token,
+            user_id,
+            origin=get_request_cache_origin(request),
+            sees_every_entry=is_mediacms_editor(request.user),
+        )
         cached_result = get_cached_result(cache_key)
         if cached_result is not None:
             return Response(cached_result)

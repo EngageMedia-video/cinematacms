@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils.functional import cached_property
 
 from .. import helpers
+from ..methods import is_mediacms_editor
 from ..query_cache import (
     invalidate_media_cache,
     invalidate_playlist_cache,
@@ -39,15 +40,20 @@ class Playlist(models.Model):
     def visible_playlist_media(self, user):
         """Return the PlaylistMedia rows `user` may see, in playlist order.
 
-        Anonymous viewers see Listed media. Signed-in viewers see every media
-        that is not private, as `helpers.can_user_see_video_in_playlist`
-        allows. Rows are kept when media leaves the listings, so listing it
-        again restores it in place.
+        Anonymous viewers see Listed media. Signed-in viewers see public media,
+        and their own unlisted and restricted media. The playlist owner and
+        editors, who manage the entries, see every item that is not private.
+        Rows are kept when media leaves the listings, so listing it again
+        restores it in place.
         """
         playlist_media = self.playlistmedia_set.all()
-        if user is not None and user.is_authenticated:
-            return playlist_media.exclude(media__state="private")
-        return playlist_media.filter(listed_q("media"))
+        if user is None or not user.is_authenticated:
+            return playlist_media.filter(listed_q("media"))
+        playlist_media = playlist_media.exclude(media__state="private")
+        if user == self.user or is_mediacms_editor(user):
+            return playlist_media
+        # listed-predicate-ok: a signed-in viewer also sees public media that is not Listed
+        return playlist_media.filter(Q(media__state="public") | Q(media__user=user))
 
     def visible_media_count(self, user):
         return self.visible_playlist_media(user).count()
@@ -266,7 +272,7 @@ def _invalidate_playlist_entry(entry):
 
 def _invalidate_playlists_after_media_write(instance, created, update_fields):
     """Invalidate cached playlists that contain this media when its
-    visibility state changes.
+    visibility state or its owner changes.
 
     Playlist payloads (visible items, count, and cover) depend on every state,
     so any transition invalidates them. The composite holds Listed media only
@@ -277,6 +283,7 @@ def _invalidate_playlists_after_media_write(instance, created, update_fields):
     """
     if created:
         return
+    _invalidate_playlists_after_owner_change(instance, update_fields)
     # Same rule as the hooks in Media.save(): a scoped save that does not write
     # state leaves the stored state unchanged, whatever the instance holds (#841).
     if update_fields is not None and "state" not in update_fields:
@@ -290,6 +297,21 @@ def _invalidate_playlists_after_media_write(instance, created, update_fields):
     new_state = instance.state
     transaction.on_commit(
         lambda: invalidate_playlists_after_state_change(original_states, new_state),
+        using=instance._state.db,
+    )
+
+
+def _invalidate_playlists_after_owner_change(instance, update_fields):
+    """Invalidate cached playlists that contain this media when it gets another owner, who sees it there."""
+    if update_fields is not None and not {"user", "user_id"} & set(update_fields):
+        return
+    original_owner = instance._original("user_id")
+    if original_owner is None or original_owner == instance.user_id:
+        return
+    instance.mark_as_stored("user_id")
+    media_ids = {instance.pk}
+    transaction.on_commit(
+        lambda: invalidate_playlists_containing(media_ids, composite_media_ids=set()),
         using=instance._state.db,
     )
 

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from django.conf import settings
 from django.contrib.postgres.search import SearchQuery, SearchRank
 from django.db import transaction
-from django.db.models import Case, F, Q, When
+from django.db.models import Case, F, Q, QuerySet, When
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -889,6 +889,22 @@ class MediaSearch(APIView):
             return paginator.get_paginated_response(serializer.data)
 
 
+def _exclude_closed_media(request, media):
+    """Drop the media that this request may no longer open from a list of the viewer's past actions.
+
+    Public and unlisted media are open to anyone with the link, and editors and
+    owners keep theirs, so only the rest needs the access check, which reads
+    the session's passes.
+    """
+    if is_mediacms_editor(request.user):
+        return media
+    gated = Media.objects.filter(pk__in=media.values("pk"), state__in=("private", "restricted")).select_related("user")
+    if request.user.is_authenticated:
+        gated = gated.exclude(user=request.user)
+    closed = [item.pk for item in gated if not check_media_access_permission(request, item)]
+    return media.exclude(pk__in=closed)
+
+
 class UserActions(APIView):
     parser_classes = (JSONParser,)
 
@@ -911,6 +927,8 @@ class UserActions(APIView):
                     )
                     .order_by("-mediaactions__action_date")
                 )
+        if isinstance(media, QuerySet):
+            media = _exclude_closed_media(request, media)
 
         pagination_class = api_settings.DEFAULT_PAGINATION_CLASS
         paginator = pagination_class()

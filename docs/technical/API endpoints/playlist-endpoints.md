@@ -63,8 +63,8 @@ Retrieve detailed information about a specific playlist.
 **🆕 Enhanced Access Control:** The playlist content returned depends on the viewer's authentication status and role:
 
 - **Anonymous users**: See only public videos
-- **Authenticated users**: See public, unlisted, and restricted video thumbnails
-- **Advanced users viewing their own playlists**: See all non-private videos
+- **Authenticated users**: See public videos, and their own unlisted and restricted videos
+- **The playlist owner, editors and managers**: See every video that is not private
 
 `media_count` counts only the videos this viewer sees. `thumbnail_url` is the thumbnail of the first public or unlisted video this viewer sees that has a thumbnail, or `null` when there is none. A video still waiting for its thumbnail is skipped. Restricted videos never supply it, because their thumbnails require a per-video token. Membership and order are kept when a video becomes private, so making it public again restores it.
 
@@ -127,11 +127,11 @@ Returns full details of the playlist including list of media items based on user
 
 ### Video Visibility Rules
 
-| Video State | Anonymous Users | Authenticated Users | Advanced Users (Own Playlist) |
+| Video State | Anonymous Users | Authenticated Users | Playlist Owner, Editors and Managers |
 |-------------|----------------|-------------------|---------------------------|
 | **Public** | ✅ Visible | ✅ Visible | ✅ Visible |
-| **Unlisted** | ❌ Hidden | ✅ Visible* | ✅ Visible |
-| **Restricted** | ❌ Hidden | ✅ Visible* | ✅ Visible |
+| **Unlisted** | ❌ Hidden | Only the video's owner | ✅ Visible |
+| **Restricted** | ❌ Hidden | Only the video's owner | ✅ Visible* |
 | **Private** | ❌ Hidden | ❌ Hidden | ❌ Hidden |
 
 *Thumbnail visible, but password required for playback if restricted
@@ -285,7 +285,7 @@ The Enhanced Playlist Access feature maintains strict security principles:
 
 **✅ What's Enhanced:**
 - Trusted users can organize unlisted/restricted content in playlists
-- Authenticated users can see thumbnails of all non-private videos
+- Unlisted and restricted videos appear only to the playlist owner, the video's owner, editors and managers
 - Playlist visibility doesn't grant video playback access
 
 ### User Roles Defined

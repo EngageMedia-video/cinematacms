@@ -37,9 +37,7 @@ PAGE_KEYS = {
     "search": frozenset(),
     "profile": frozenset({"profileId"}),
     "media": frozenset({"mediaId"}),
-    "restricted_media": frozenset(
-        {"mediaId", "media_friendly_token", "media_owner_name", "media_owner_url", "media_poster_url"}
-    ),
+    "restricted_media": frozenset({"mediaId", "media_friendly_token", "media_owner_name", "media_owner_url"}),
     "upload": frozenset({"addMediaPage"}),
     "edit_media": frozenset({"editMediaPage"}),
     "playlist": frozenset({"playlistId"}),

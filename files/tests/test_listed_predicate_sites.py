@@ -55,8 +55,7 @@ class ListedPlaylistTests(TestCase):
         self.assertEqual(self.playlist.media_count, 1)
 
     def test_owner_still_sees_public_media_that_is_not_listed(self):
-        # Signed-in viewers see every non-private item, as before; only the
-        # anonymous listing applies the Listed rule.
+        # Only the anonymous listing applies the Listed rule.
         visible = self.playlist.visible_playlist_media(self.owner).values_list("media_id", flat=True)
 
         self.assertCountEqual(visible, [self.listed.pk, *(m.pk for m in self.hidden.values())])

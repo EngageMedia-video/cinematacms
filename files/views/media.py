@@ -42,7 +42,7 @@ from ..methods import (
     user_can_manage_media,
 )
 from ..models import Category, License, Media, Subtitle
-from ..secure_media_views import get_valid_restricted_token
+from ..secure_media_views import check_media_access_permission, get_valid_restricted_token
 from ..storage_usage import schedule_refresh_media_storage_usage
 from ..tasks import save_user_action
 
@@ -328,8 +328,6 @@ def view_media(request):
         and (media.user_id == request.user.id or is_mediacms_editor(request.user) or is_mediacms_manager(request.user))
     ):
         return HttpResponse("Unauthorized", status=401)
-    user_or_session = get_user_or_session(request)
-    save_user_action.delay(user_or_session, friendly_token=friendly_token, action="watch")
     context = {}
     context["media"] = friendly_token
     context["media_object"] = media
@@ -394,10 +392,16 @@ def view_media(request):
                 can_see_restricted_media = True
 
     context["can_see_restricted_media"] = can_see_restricted_media
+    # Private media was refused above, so only a restricted film can still be locked here.
+    unlocked = media.state != "restricted" or can_see_restricted_media
+    context["can_see_artwork"] = unlocked
     context["wrong_password_provided"] = wrong_password_provided
     context["rate_limited"] = rate_limited
     context["media_access_token"] = media_access_token
     context["is_media_allowed_type"] = is_media_allowed_type(media)
+
+    if unlocked:
+        _record_watch(request, friendly_token)
 
     if media.state in {"public", "unlisted"} or can_see_restricted_media:
         from cms.analytics import allow_media_analytics
@@ -409,6 +413,11 @@ def view_media(request):
         response["Referrer-Policy"] = "no-referrer"
         response["Cache-Control"] = "no-store"
     return response
+
+
+def _record_watch(request, friendly_token):
+    user_or_session = get_user_or_session(request)
+    save_user_action.delay(user_or_session, friendly_token=friendly_token, action="watch")
 
 
 #########################
@@ -852,6 +861,10 @@ def edit_subtitle(request):
         return HttpResponseRedirect("/")
 
     if not (request.user == subtitle.user or is_mediacms_editor(request.user) or is_mediacms_manager(request.user)):
+        return HttpResponseRedirect("/")
+
+    # The film's owner may have changed its visibility since the subtitle was added.
+    if not check_media_access_permission(request, subtitle.media):
         return HttpResponseRedirect("/")
 
     from cms.analytics import allow_workflow_analytics
