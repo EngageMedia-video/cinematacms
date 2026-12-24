@@ -1,11 +1,13 @@
 import { FieldGroup } from '../../add-media/single-upload/components/FieldGroup';
-import { Text } from '../../shared/components';
+import { Text, TextAlert } from '../../shared/components';
 import { CheckboxButton } from '../../shared/components/CheckboxButton';
 import { RadioButton } from '../../shared/components/RadioButton';
 import { TextField } from '../../shared/components/TextField';
 import { VisibilityExpirationField } from '../../shared/components/UploadMedia';
 
 export function FinalSettingsSection({ config, editState }) {
+	const hasOpenLicense = !editState.noLicense && Boolean(editState.selectedLicenseId);
+
 	return (
 		<FieldGroup title="Final Settings">
 			<div className="flex flex-col gap-5">
@@ -24,6 +26,13 @@ export function FinalSettingsSection({ config, editState }) {
 				>
 					Allow Download
 				</CheckboxButton>
+
+				{hasOpenLicense && !editState.allowDownload ? (
+					<TextAlert role="status" className="text-text-warning" iconName="infoYellow">
+						This film has a Creative Commons license, which lets people copy and share it, but downloads are
+						off. You can keep both settings.
+					</TextAlert>
+				) : null}
 
 				<div className="border-b border-b-border" />
 

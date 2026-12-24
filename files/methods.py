@@ -298,6 +298,22 @@ def user_can_manage_media(user, media):
     return bool(media.user_id == user.id or is_mediacms_editor(user) or is_mediacms_manager(user))
 
 
+def user_can_get_upload(user, media):
+    """Return whether ``user`` is sent the file that was uploaded.
+
+    Images, PDFs and audio have no other version to show, so everyone who may open them gets it.
+    """
+    return bool(media.allow_download or media.media_type != "video" or user_can_manage_media(user, media))
+
+
+def user_can_get_copies(user, media):
+    """Return whether ``user`` is sent the encoded copies of a film.
+
+    A film without a stream plays from its copies, whatever its download setting says.
+    """
+    return bool(media.allow_download or user_can_manage_media(user, media) or not media.has_stream)
+
+
 def user_can_delete_comment(user, comment):
     """Return whether ``user`` may delete ``comment``.
 

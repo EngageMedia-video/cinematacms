@@ -3602,7 +3602,8 @@ components:
           type: string
           readOnly: true
         encodings_info:
-          type: string
+          type: object
+          additionalProperties: {}
           readOnly: true
         encoding_status:
           allOf:
@@ -3625,6 +3626,7 @@ components:
           description: Featured by the user
         original_media_url:
           type: string
+          nullable: true
           readOnly: true
         size:
           type: string

@@ -25,7 +25,7 @@ export function EnableCommentsCheckbox({ checked = true, onChange, name = 'enabl
 	);
 }
 
-export function AllowDownloadCheckbox({ checked = true, onChange, name = 'allow_download' }) {
+export function AllowDownloadCheckbox({ checked = false, onChange, name = 'allow_download' }) {
 	return (
 		<CheckboxButton name={name} checked={checked} onChange={(event) => onChange?.(event.target.checked)}>
 			Allow Download

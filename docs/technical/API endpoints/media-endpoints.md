@@ -196,6 +196,8 @@ Returns detailed information about the requested media item.
 }
 ```
 
+**Download setting:** With `allow_download` off, `original_media_url` of a video and every `url` in `encodings_info` are `null` for everyone except the owner, editors, managers and superusers, and `/media/` answers 403 for those files. The film plays from `hls_info`. A film without a stream keeps the addresses in `encodings_info`, so that it still plays. New films start with `allow_download` off.
+
 ## 🔹 `PUT /api/v1/media/{friendly_token}`
 
 **Description:** Update metadata for a specific media item identified by its friendly token.  

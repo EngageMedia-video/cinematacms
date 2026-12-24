@@ -13,7 +13,7 @@ describe('useSingleUploadStore', () => {
 	it('provides default single-upload form state', () => {
 		const state = createDefaultSingleUploadState();
 
-		expect(state.allowDownload).toBe(true);
+		expect(state.allowDownload).toBe(false);
 		expect(state.mediaStatus).toBe('public');
 		expect(state.noLicense).toBe(true);
 		expect(state.selectedThumbnailFile).toBeNull();

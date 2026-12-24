@@ -32,7 +32,7 @@ export function createDefaultMetadata() {
 		custom_license: '1',
 		no_license: true,
 		enable_comments: true,
-		allow_download: true,
+		allow_download: false,
 		state: getAddMediaConfig().defaultMediaStatus || 'public',
 		password: '',
 		expireEnabled: false,
