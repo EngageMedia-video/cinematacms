@@ -743,6 +743,43 @@ class ViewingPassTest(TestCase):
         self.assertEqual(redis.zcard(session_index_key), 1)
         self.assertEqual(redis.zcard(media_index_key), 1)
 
+    @override_settings(VIEWING_PASS_TTL=60, VIEWING_PASS_MAX_AGE=3600, VIEWING_PASS_MAX_PER_SESSION=2)
+    def test_idle_expired_passes_are_pruned_before_cap_without_evicting_active_passes(self):
+        media = _Media(uid_hex="vp-media-idle-cap", password="")
+        session_key = "vp-idle-cap-session"
+        token_utils.invalidate_media_tokens(media.uid_hex)
+        token_utils.revoke_session_tokens(_SessionWithKey(session_key))
+
+        with patch.object(token_utils.time, "time", return_value=1000.0):
+            active_older = token_utils.generate_viewing_pass(media, session_key)
+        with patch.object(token_utils.time, "time", return_value=1010.0):
+            idle_expired = token_utils.generate_viewing_pass(media, session_key)
+
+        redis = _redis()
+        active_older_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=active_older.token).encode()
+        idle_expired_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=idle_expired.token)
+        # Simulate idle TTL expiration while its max-age score is still in the future.
+        redis.delete(idle_expired_key)
+
+        with patch.object(token_utils.time, "time", return_value=1020.0):
+            newest = token_utils.generate_viewing_pass(media, session_key)
+
+        session_index_key = token_utils.VIEWING_PASS_SESSION_SET_KEY_TEMPLATE.format(
+            session_digest=token_utils._digest(f"session:{session_key}")
+        )
+        media_index_key = token_utils.VIEWING_PASS_MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
+        newest_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=newest.token).encode()
+
+        # The idle-expired pass was pruned before checking the cap, so active_older survives with its max-age score.
+        self.assertEqual(set(redis.zrange(session_index_key, 0, -1)), {active_older_key, newest_key})
+        self.assertEqual(set(redis.zrange(media_index_key, 0, -1)), {active_older_key, newest_key})
+        self.assertEqual(redis.zscore(session_index_key, active_older_key), 4600.0)
+        self.assertEqual(redis.zscore(media_index_key, active_older_key), 4600.0)
+
+        with patch.object(token_utils.time, "time", return_value=1020.0):
+            self.assertIsNotNone(token_utils.validate_viewing_pass(active_older.token, media, session_key))
+            self.assertIsNotNone(token_utils.validate_viewing_pass(newest.token, media, session_key))
+
     def test_visibility_state_change_invalidates_prior_pass_without_redis_delete(self):
         from types import SimpleNamespace
 

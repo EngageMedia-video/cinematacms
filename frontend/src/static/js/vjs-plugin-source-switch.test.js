@@ -601,4 +601,132 @@ describe('quality change source reload', () => {
 			expect(player.pause).toHaveBeenCalledTimes(1);
 		}
 	});
+
+	it('does not let the previous source loadeddata consume restoration while a quality pass refresh is pending', async () => {
+		let resolvePass;
+		const pendingPass = new Promise((resolve) => (resolvePass = resolve));
+		const events = [];
+		const handlers = {};
+		const player = {
+			trigger: vi.fn((name) => events.push(name)),
+			on: vi.fn(),
+			off: vi.fn(),
+			one: vi.fn((name, callback) => {
+				handlers[name] = callback;
+			}),
+			play: vi.fn(() => {
+				events.push('play()');
+				return Promise.resolve();
+			}),
+			pause: vi.fn(() => events.push('pause()')),
+			paused: () => false,
+			hasStarted: () => true,
+			addClass: vi.fn(),
+			removeClass: vi.fn(),
+			currentTime: () => 45,
+			duration: () => 120,
+			src: vi.fn(() => events.push('src()')),
+			techCall_: vi.fn(),
+			playbackRate: () => {},
+			isDisposed: () => false,
+			tech_: {},
+		};
+		const plugin = Object.assign(Object.create(MediaCmsVjsPlugin.prototype), {
+			player,
+			state: { theSelectedQuality: '720', theSelectedPlaybackSpeed: 1 },
+			videoResolutions: { 720: { src: ['/media/hls/a/v1/media-1/stream.m3u8?pass=vp-old'] } },
+			onRefreshViewingPass: vi.fn(() => pendingPass),
+			onBandwidthUpdate: null,
+			onHlsRetryPlaylist: null,
+			changeVideoSubtitle: vi.fn(),
+			updateVideoElementPosition: () => {},
+			isChangingResolution: false,
+			pendingQualityChange: null,
+			resolutionChangeSeq: 0,
+			player_: player,
+		});
+
+		plugin.changeVideoResolution();
+		// Before pass resolves, source switch is not armed yet and previous loadeddata must not consume it.
+		expect(events).toEqual([]);
+		plugin.onVideoDataLoad();
+		expect(events).toEqual([]);
+		expect(plugin.changeVideoSubtitle).not.toHaveBeenCalled();
+
+		// Once pass resolves, sourceswitchstart fires right before src(), and the new loadeddata restores playback.
+		resolvePass('vp-fresh');
+		await settle();
+		expect(events).toEqual(['sourceswitchstart', 'src()']);
+
+		plugin.onVideoDataLoad();
+		handlers.seeked();
+		await settle();
+		expect(events).toEqual(['sourceswitchstart', 'src()', 'play()', 'sourceswitchend']);
+		expect(plugin.changeVideoSubtitle).toHaveBeenCalledTimes(1);
+	});
+
+	it('loads the pending requested quality when error recovery supersedes a pending quality change', async () => {
+		let resolveQualityPass;
+		const pendingQualityPass = new Promise((resolve) => (resolveQualityPass = resolve));
+		let resolveRecoveryPass;
+		const pendingRecoveryPass = new Promise((resolve) => (resolveRecoveryPass = resolve));
+		const src = vi.fn();
+		const error = vi.fn();
+		const player = {
+			trigger: vi.fn(),
+			on: vi.fn(),
+			off: vi.fn(),
+			one: vi.fn(),
+			error,
+			play: vi.fn(() => Promise.resolve()),
+			pause: vi.fn(),
+			paused: () => false,
+			hasStarted: () => true,
+			addClass: vi.fn(),
+			removeClass: vi.fn(),
+			currentSrc: () => '/media/hls/a/v1/master.m3u8?pass=vp-old',
+			currentTime: () => 60,
+			duration: () => 180,
+			src,
+			techCall_: vi.fn(),
+			playbackRate: () => {},
+			isDisposed: () => false,
+			tech_: {},
+		};
+		const onRefreshViewingPass = vi
+			.fn()
+			.mockImplementationOnce(() => pendingQualityPass)
+			.mockImplementationOnce(() => pendingRecoveryPass);
+		const plugin = Object.assign(Object.create(MediaCmsVjsPlugin.prototype), {
+			player,
+			state: { theSelectedQuality: '720', theSelectedPlaybackSpeed: 1 },
+			videoResolutions: {
+				Auto: { src: ['/media/hls/a/v1/master.m3u8?pass=vp-old'] },
+				720: { src: ['/media/hls/a/v1/media-1/stream.m3u8?pass=vp-old'] },
+			},
+			onRefreshViewingPass,
+			isChangingResolution: false,
+			pendingQualityChange: null,
+			isRecoveringViewingPass: false,
+			activeRecoverySeq: 0,
+			lastPassRecoveryAt: 0,
+			resolutionChangeSeq: 0,
+			player_: player,
+		});
+
+		// Start switching to 720p, then old source errors before quality pass resolves.
+		plugin.changeVideoResolution();
+		plugin.onError();
+		resolveRecoveryPass('vp-recovered');
+		await settle();
+
+		expect(error).toHaveBeenCalledWith(null);
+		expect(src).toHaveBeenCalledTimes(1);
+		expect(src).toHaveBeenCalledWith([{ src: '/media/hls/a/v1/media-1/stream.m3u8?pass=vp-recovered' }]);
+
+		// Late settlement of the superseded quality-change request does nothing.
+		resolveQualityPass('vp-stale-quality');
+		await settle();
+		expect(src).toHaveBeenCalledTimes(1);
+	});
 });

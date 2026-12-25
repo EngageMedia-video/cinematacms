@@ -330,18 +330,23 @@ class NginxConfigTests(unittest.TestCase):
             ("GET /embed?m=film&token=abc HTTP/1.1", "GET /embed HTTP/1.1"),
             ("GET /embed?m=film&token=abc", "GET /embed"),
             ("GET /api/v1/keys/film/?%74oken=abc HTTP/1.1", "GET /api/v1/keys/film/ HTTP/1.1"),
+            ("GET /api/v1/keys/film?pass=vp-secret HTTP/1.1", "GET /api/v1/keys/film HTTP/1.1"),
+            ("GET /api/v1/keys/film/?v=1&pass=vp-secret HTTP/1.1", "GET /api/v1/keys/film/ HTTP/1.1"),
+            ("GET /api/v1/keys/film?%70ass=vp-secret HTTP/1.1", "GET /api/v1/keys/film HTTP/1.1"),
             ("GET /embed?m=film&t%6Fken=abc HTTP/1.1", "GET /embed HTTP/1.1"),
             ("GET /%6dedia/hls/a/b.ts?%74oken=abc HTTP/1.1", "GET /%6dedia/hls/a/b.ts HTTP/1.1"),
             ("GET http://films.example/media/a?%74oken=abc HTTP/1.1", "GET http://films.example/media/a HTTP/1.1"),
             ("GET /search?q=caf%C3%A9&page=2 HTTP/1.1", "GET /search?q=caf%C3%A9&page=2 HTTP/1.1"),
             ("GET /view?m=film HTTP/1.1", "GET /view?m=film HTTP/1.1"),
             ("GET /api/v1/manage_media?tokens=a,b HTTP/1.1", "GET /api/v1/manage_media?tokens=a,b HTTP/1.1"),
+            ("GET /search?passes=1 HTTP/1.1", "GET /search?passes=1 HTTP/1.1"),
         ):
             with self.subTest(request=request):
                 self.assertEqual(logged("request", "cinematacms_logged_request", request), expected)
         for referrer, expected in (
             ("https://films.example/embed?m=film&token=abc", "https://films.example/embed"),
             ("https://films.example/embed?m=film&%74oken=abc", "https://films.example/embed"),
+            ("https://films.example/view?m=film&pass=vp-secret", "https://films.example/view"),
             ("https://films.example/view?m=film, https://films.example/embed?token=abc", "https://films.example/view"),
             ("https://films.example/view?m=film", "https://films.example/view?m=film"),
         ):

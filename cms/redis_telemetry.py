@@ -60,6 +60,13 @@ for i = 2, 3 do
     redis.call('EXPIRE', KEYS[i], set_ttl)
 end
 if max_per_session > 0 then
+    local existing = redis.call('ZRANGE', KEYS[3], 0, -1)
+    for _, key in ipairs(existing) do
+        if key ~= KEYS[1] and redis.call('EXISTS', key) == 0 then
+            redis.call('ZREM', KEYS[3], key)
+            redis.call('ZREM', KEYS[2], key)
+        end
+    end
     local count = redis.call('ZCARD', KEYS[3])
     if count > max_per_session then
         local excess = count - max_per_session
