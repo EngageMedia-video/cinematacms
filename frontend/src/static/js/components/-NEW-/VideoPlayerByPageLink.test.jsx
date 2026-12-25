@@ -124,4 +124,43 @@ describe('VideoPlayerByPageLink viewing pass fallback and retry', () => {
 			'https://cinemata.test/media/hls/u2/v1/media-1/stream.m3u8?v=1&pass=vp-retry-ok',
 		]);
 	});
+
+	it('shows the Retry action when the metadata request rejects or fails and recovers on retry', async () => {
+		const mediaPayload = {
+			uid: 'u3',
+			title: 'Recovered Film',
+			media_type: 'video',
+			state: 'public',
+			hls_info: {
+				master_file: '/media/hls/u3/v1/master.m3u8?v=1',
+			},
+			encodings_info: {},
+			subtitles_info: [],
+		};
+
+		vi.spyOn(globalThis, 'fetch')
+			.mockRejectedValueOnce(new Error('network error'))
+			.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ detail: 'Unavailable' }) })
+			.mockResolvedValueOnce({ ok: true, json: async () => mediaPayload })
+			.mockResolvedValueOnce({
+				ok: true,
+				json: async () => ({ pass: 'vp-meta-ok', viewing_code: 'META1234', expires_in: 900 }),
+			});
+
+		render(<VideoPlayerByPageLink pageLink="/view?m=film-meta" />);
+
+		const firstRetry = await screen.findByRole('button', { name: 'Retry' });
+		fireEvent.click(firstRetry);
+
+		const secondRetry = await screen.findByRole('button', { name: 'Retry' });
+		fireEvent.click(secondRetry);
+
+		await waitFor(() => {
+			expect(screen.getByTestId('video-player-mock')).toBeInTheDocument();
+		});
+		expect(videoPlayerSpy.props.sources[0]).toEqual({
+			src: 'https://cinemata.test/media/hls/u3/v1/master.m3u8?v=1&pass=vp-meta-ok',
+		});
+		expect(videoPlayerSpy.props.sources.every((s) => s.src.includes('pass=vp-meta-ok'))).toBe(true);
+	});
 });

@@ -108,7 +108,12 @@ export function VideoPlayerByPageLink(props) {
 		const fetchData = async () => {
 			setPassFailed(false);
 			const data = await fetch(apiRequestUrl)
-				.then((response) => response.json())
+				.then((response) => {
+					if (!response.ok) {
+						throw new Error(`Failed to load media metadata (${response.status})`);
+					}
+					return response.json();
+				})
 				.then(async (data) => {
 					if (cancelled) return data;
 					setLoading(true);
@@ -277,6 +282,11 @@ export function VideoPlayerByPageLink(props) {
 					}
 
 					setLoading(false);
+				})
+				.catch(() => {
+					if (cancelled) return;
+					setLoading(false);
+					setPassFailed(true);
 				});
 			return data;
 		};
