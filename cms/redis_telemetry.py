@@ -42,6 +42,49 @@ for _, key in ipairs(KEYS) do
 end
 """
 
+# Store one viewing pass and index it in sorted sets scored by expiration,
+# pruning expired pass keys as new entries are recorded and bounding active
+# passes per session.
+_STORE_VIEWING_PASS_LUA = """
+redis.call('SETEX', KEYS[1], tonumber(ARGV[1]), ARGV[2])
+local set_ttl = tonumber(ARGV[3])
+local now_ts = tonumber(ARGV[4])
+local expires_at = tonumber(ARGV[5])
+local max_per_session = tonumber(ARGV[6]) or 0
+for i = 2, 3 do
+    if redis.call('TYPE', KEYS[i])['ok'] == 'set' then
+        redis.call('DEL', KEYS[i])
+    end
+    redis.call('ZREMRANGEBYSCORE', KEYS[i], '-inf', now_ts)
+    redis.call('ZADD', KEYS[i], expires_at, KEYS[1])
+    redis.call('EXPIRE', KEYS[i], set_ttl)
+end
+if max_per_session > 0 then
+    local existing = redis.call('ZRANGE', KEYS[3], 0, -1)
+    for _, key in ipairs(existing) do
+        if key ~= KEYS[1] and redis.call('EXISTS', key) == 0 then
+            redis.call('ZREM', KEYS[3], key)
+            redis.call('ZREM', KEYS[2], key)
+        end
+    end
+    local count = redis.call('ZCARD', KEYS[3])
+    if count > max_per_session then
+        local excess = count - max_per_session
+        local candidates = redis.call('ZRANGE', KEYS[3], 0, excess)
+        local removed = 0
+        for _, key in ipairs(candidates) do
+            if key ~= KEYS[1] and removed < excess then
+                redis.call('DEL', key)
+                redis.call('ZREM', KEYS[3], key)
+                redis.call('ZREM', KEYS[2], key)
+                removed = removed + 1
+            end
+        end
+    end
+end
+return 1
+"""
+
 
 class RestrictedMediaRedisAdapter:
     """Record one logical operation around each restricted-media Redis workflow."""
@@ -152,6 +195,63 @@ class RestrictedMediaRedisAdapter:
                 "restricted_media_token",
                 "write",
                 callback,
+                fallback=False,
+                classify=lambda _: "success",
+            )
+        )
+
+    def store_viewing_pass(
+        self,
+        pass_key: str,
+        media_set_key: str,
+        session_set_key: str,
+        payload: str,
+        ttl: int,
+        set_ttl: int,
+        *,
+        now: float | None = None,
+        expires_at: float | None = None,
+        max_per_session: int = 0,
+    ) -> bool:
+        now_ts = time.time() if now is None else float(now)
+        expires_ts = (now_ts + set_ttl) if expires_at is None else float(expires_at)
+
+        def callback(redis: Any) -> bool:
+            return bool(
+                redis.eval(
+                    _STORE_VIEWING_PASS_LUA,
+                    3,
+                    pass_key,
+                    media_set_key,
+                    session_set_key,
+                    ttl,
+                    payload,
+                    set_ttl,
+                    now_ts,
+                    expires_ts,
+                    max(0, int(max_per_session)),
+                )
+            )
+
+        return bool(
+            self._run(
+                "restricted_media_token",
+                "write",
+                callback,
+                fallback=False,
+                classify=lambda _: "success",
+                dependency_required=True,
+            )
+        )
+
+    def refresh_viewing_pass(self, pass_key: str, ttl: int) -> bool:
+        # Media and session tracking sets already live for the full max_age of their newest pass,
+        # so refreshing one pass must not shorten a set shared with a newer pass.
+        return bool(
+            self._run(
+                "restricted_media_token",
+                "write",
+                lambda redis: (redis.expire(pass_key, ttl), True)[1],
                 fallback=False,
                 classify=lambda _: "success",
             )

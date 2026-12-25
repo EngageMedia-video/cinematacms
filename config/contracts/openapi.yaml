@@ -1086,6 +1086,30 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/v1/media/{friendly_token}/viewing-pass:
+    post:
+      operationId: v1_media_viewing_pass_create
+      description: Issue a short-lived viewing pass, bound to the viewer's session,
+        for any accessible media.
+      parameters:
+      - in: path
+        name: friendly_token
+        schema:
+          type: string
+          pattern: ^[\w]+(-[\w]+)*$
+        required: true
+      tags:
+      - v1
+      security:
+      - tokenAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ViewingPassResponse'
+          description: ''
   /api/v1/my_uploads:
     get:
       operationId: v1_my_uploads_retrieve
@@ -4020,6 +4044,22 @@ components:
       - thumbnail_url
       - url
       - username
+    ViewingPassResponse:
+      type: object
+      properties:
+        pass:
+          type: string
+          readOnly: true
+        viewing_code:
+          type: string
+          readOnly: true
+        expires_in:
+          type: integer
+          readOnly: true
+      required:
+      - expires_in
+      - pass
+      - viewing_code
   securitySchemes:
     tokenAuth:
       type: apiKey

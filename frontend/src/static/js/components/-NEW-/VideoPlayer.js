@@ -346,6 +346,8 @@ export function VideoPlayer(props) {
 			subtitles: subtitles,
 			cornerLayers: props.cornerLayers,
 			videoPreviewThumb: props.previewSprite,
+			viewingPassExpiresIn: props.viewingPassExpiresIn,
+			onRefreshViewingPass: props.onRefreshViewingPass,
 
 			vhsOptions: {
 				...(estimatedBandwidth !== null && { bandwidth: estimatedBandwidth }),
@@ -503,6 +505,8 @@ VideoPlayer.propTypes = {
 	analyticsMedia: PropTypes.object,
 	onStateUpdateCallback: PropTypes.func,
 	onUnmountCallback: PropTypes.func,
+	viewingPassExpiresIn: PropTypes.number,
+	onRefreshViewingPass: PropTypes.func,
 	// Element that goes fullscreen instead of the player, so it survives a player swap.
 	fullscreenContainerRef: PropTypes.shape({ current: PropTypes.object }),
 	// New props for device tier detection, debugging, and anti-buffering

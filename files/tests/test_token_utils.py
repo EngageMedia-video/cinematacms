@@ -521,3 +521,280 @@ class ManifestRewriteTest(SimpleTestCase):
         # Tags preserved
         self.assertIn("#EXT-X-VERSION:6", result)
         self.assertIn("BANDWIDTH=3984854", result)
+
+    def test_rewrite_with_custom_query_param(self):
+        content = (
+            "#EXTM3U\n"
+            '#EXT-X-KEY:METHOD=AES-128,URI="/api/v1/keys/abc"\n'
+            '#EXT-X-MAP:URI="init.mp4?v=1"\n'
+            "seg-0.ts\n"
+            "https://cdn.example/external.ts"
+        )
+        result = token_utils.rewrite_m3u8(content, "vp123", param="pass")
+
+        self.assertIn('URI="/api/v1/keys/abc?pass=vp123"', result)
+        self.assertIn('URI="init.mp4?v=1&pass=vp123"', result)
+        self.assertIn("\nseg-0.ts?pass=vp123\n", result)
+        self.assertIn("\nhttps://cdn.example/external.ts", result)
+
+
+class _SessionWithKey(dict):
+    def __init__(self, session_key, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.session_key = session_key
+
+
+class ViewingPassTest(TestCase):
+    """Per-viewing session-bound pass lifecycle, expiry, viewing code, and revocation."""
+
+    def test_generate_issues_unique_pass_and_short_viewing_code(self):
+        media = _Media(uid_hex="vp-media-1", password="")
+        first = token_utils.generate_viewing_pass(media, SESSION)
+        second = token_utils.generate_viewing_pass(media, SESSION)
+
+        self.assertNotEqual(first.token, second.token)
+        self.assertGreater(len(first.token), 20)
+        self.assertEqual(len(first.viewing_code), token_utils.VIEWING_CODE_LENGTH)
+        self.assertTrue(set(first.viewing_code) <= set(token_utils._VIEWING_CODE_ALPHABET))
+        self.assertGreater(first.expires_in, 0)
+
+    def test_generate_requires_a_session(self):
+        with self.assertRaises(ValueError):
+            token_utils.generate_viewing_pass(_Media(), "")
+
+    def test_stored_payload_holds_viewing_code_and_no_raw_session_key(self):
+        media = _Media(uid_hex="vp-media-stored", password="")
+        viewing_pass = token_utils.generate_viewing_pass(media, SESSION)
+
+        stored = str(_redis().get(token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=viewing_pass.token)))
+        self.assertIn(viewing_pass.viewing_code, stored)
+        self.assertNotIn(SESSION, stored)
+
+    def test_validate_returns_payload_with_viewing_code_for_same_session(self):
+        media = _Media(uid_hex="vp-media-valid", password="")
+        viewing_pass = token_utils.generate_viewing_pass(media, SESSION)
+
+        payload = token_utils.validate_viewing_pass(viewing_pass.token, media, SESSION)
+
+        self.assertIsNotNone(payload)
+        assert payload is not None
+        self.assertEqual(payload["viewing_code"], viewing_pass.viewing_code)
+
+    def test_validate_rejects_other_session_missing_session_wrong_media_and_page_tokens(self):
+        media_a = _Media(uid_hex="vp-media-a", password="")
+        media_b = _Media(uid_hex="vp-media-b", password="")
+        viewing_pass = token_utils.generate_viewing_pass(media_a, SESSION)
+        restricted_token = token_utils.generate_token(media_a, SESSION)
+
+        self.assertIsNone(token_utils.validate_viewing_pass(viewing_pass.token, media_a, OTHER_SESSION))
+        self.assertIsNone(token_utils.validate_viewing_pass(viewing_pass.token, media_a, None))
+        self.assertIsNone(token_utils.validate_viewing_pass(viewing_pass.token, media_b, SESSION))
+        self.assertIsNone(token_utils.validate_viewing_pass(restricted_token, media_a, SESSION))
+        self.assertIsNone(token_utils.validate_viewing_pass("", media_a, SESSION))
+        self.assertIsNone(token_utils.validate_viewing_pass(None, media_a, SESSION))
+        # A viewing pass does not unlock restricted media pages on its own
+        self.assertFalse(token_utils.validate_token(viewing_pass.token, media_a, SESSION))
+
+    def test_validate_rejects_expired_pass(self):
+        media = _Media(uid_hex="vp-media-expire", password="")
+        viewing_pass = token_utils.generate_viewing_pass(media, SESSION)
+        _redis().delete(token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=viewing_pass.token))
+
+        self.assertIsNone(token_utils.validate_viewing_pass(viewing_pass.token, media, SESSION))
+
+    @override_settings(VIEWING_PASS_TTL=300, VIEWING_PASS_MAX_AGE=3600)
+    def test_use_extends_idle_ttl_within_max_age(self):
+        media = _Media(uid_hex="vp-media-refresh", password="")
+        viewing_pass = token_utils.generate_viewing_pass(media, SESSION)
+        pass_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=viewing_pass.token)
+        _redis().expire(pass_key, 5)
+
+        self.assertIsNotNone(token_utils.validate_viewing_pass(viewing_pass.token, media, SESSION))
+        self.assertGreater(_redis().ttl(pass_key), 5)
+
+    @override_settings(VIEWING_PASS_TTL=300, VIEWING_PASS_MAX_AGE=60)
+    def test_pass_fails_once_max_age_elapses(self):
+        media = _Media(uid_hex="vp-media-max-age", password="")
+        with patch.object(token_utils.time, "time", return_value=1000.0):
+            viewing_pass = token_utils.generate_viewing_pass(media, SESSION)
+
+        with patch.object(token_utils.time, "time", return_value=1061.0):
+            self.assertIsNone(token_utils.validate_viewing_pass(viewing_pass.token, media, SESSION))
+
+    def test_viewing_pass_follows_restricted_password(self):
+        media = _Media(uid_hex="vp-media-pw", password="pbkdf2_sha256$1$salt$old")
+        viewing_pass = token_utils.generate_viewing_pass(media, SESSION)
+        media.password = "pbkdf2_sha256$1$salt$new"
+
+        self.assertIsNone(token_utils.validate_viewing_pass(viewing_pass.token, media, SESSION))
+
+    def test_invalidate_media_tokens_revokes_viewing_passes_too(self):
+        media_a = _Media(uid_hex="vp-inval-a", password="")
+        media_b = _Media(uid_hex="vp-inval-b", password="")
+        pass_a = token_utils.generate_viewing_pass(media_a, SESSION)
+        pass_b = token_utils.generate_viewing_pass(media_b, SESSION)
+
+        removed = token_utils.invalidate_media_tokens(media_a.uid_hex)
+
+        self.assertEqual(removed, 1)
+        self.assertIsNone(token_utils.validate_viewing_pass(pass_a.token, media_a, SESSION))
+        self.assertIsNotNone(token_utils.validate_viewing_pass(pass_b.token, media_b, SESSION))
+
+    def test_revoke_session_tokens_revokes_viewing_passes_for_that_session(self):
+        media = _Media(uid_hex="vp-logout", password="")
+        my_session = "vp-logout-session-a"
+        other_session = "vp-logout-session-b"
+        token_utils.revoke_session_tokens(_SessionWithKey(my_session))
+        token_utils.revoke_session_tokens(_SessionWithKey(other_session))
+        pass_mine = token_utils.generate_viewing_pass(media, my_session)
+        pass_other = token_utils.generate_viewing_pass(media, other_session)
+
+        removed = token_utils.revoke_session_tokens(_SessionWithKey(my_session))
+
+        self.assertEqual(removed, 1)
+        self.assertIsNone(token_utils.validate_viewing_pass(pass_mine.token, media, my_session))
+        self.assertIsNotNone(token_utils.validate_viewing_pass(pass_other.token, media, other_session))
+
+    @override_settings(VIEWING_PASS_TTL=300, VIEWING_PASS_MAX_AGE=3600)
+    def test_refreshing_an_older_pass_does_not_shorten_shared_tracking_sets(self):
+        media = _Media(uid_hex="vp-media-shared-set", password="")
+        with patch.object(token_utils.time, "time", return_value=1000.0):
+            older = token_utils.generate_viewing_pass(media, SESSION)
+        with patch.object(token_utils.time, "time", return_value=4500.0):
+            token_utils.generate_viewing_pass(media, SESSION)
+
+        media_set_key = token_utils.VIEWING_PASS_MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
+        # Validate the older pass near its max_age (only 100s remaining)
+        with patch.object(token_utils.time, "time", return_value=4500.0):
+            self.assertIsNotNone(token_utils.validate_viewing_pass(older.token, media, SESSION))
+
+        self.assertGreater(_redis().ttl(media_set_key), 3000)
+
+    @override_settings(VIEWING_PASS_TTL=300, VIEWING_PASS_MAX_AGE=60)
+    def test_recording_a_pass_prunes_expired_entries_and_keeps_valid_ones_in_both_indexes(self):
+        media = _Media(uid_hex="vp-media-prune", password="")
+        session_key = "vp-prune-session"
+        token_utils.invalidate_media_tokens(media.uid_hex)
+        token_utils.revoke_session_tokens(_SessionWithKey(session_key))
+
+        with patch.object(token_utils.time, "time", return_value=1000.0):
+            expired_pass = token_utils.generate_viewing_pass(media, session_key)
+        with patch.object(token_utils.time, "time", return_value=1030.0):
+            still_valid_pass = token_utils.generate_viewing_pass(media, session_key)
+        # At t=1065 expired_pass (expires_at=1060) is expired, while still_valid_pass (expires_at=1090) is valid.
+        with patch.object(token_utils.time, "time", return_value=1065.0):
+            newest_pass = token_utils.generate_viewing_pass(media, session_key)
+
+        redis = _redis()
+        media_index_key = token_utils.VIEWING_PASS_MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
+        session_index_key = token_utils.VIEWING_PASS_SESSION_SET_KEY_TEMPLATE.format(
+            session_digest=token_utils._digest(f"session:{session_key}")
+        )
+        expired_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=expired_pass.token).encode()
+        still_valid_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=still_valid_pass.token).encode()
+        newest_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=newest_pass.token).encode()
+
+        for index_key in (media_index_key, session_index_key):
+            members = set(redis.zrange(index_key, 0, -1))
+            self.assertNotIn(expired_key, members)
+            self.assertEqual(members, {still_valid_key, newest_key})
+
+        # Revoking the session still invalidates every remaining valid pass.
+        token_utils.revoke_session_tokens(_SessionWithKey(session_key))
+        with patch.object(token_utils.time, "time", return_value=1065.0):
+            self.assertIsNone(token_utils.validate_viewing_pass(still_valid_pass.token, media, session_key))
+            self.assertIsNone(token_utils.validate_viewing_pass(newest_pass.token, media, session_key))
+
+    @override_settings(VIEWING_PASS_TTL=300, VIEWING_PASS_MAX_AGE=600, VIEWING_PASS_MAX_PER_SESSION=2)
+    def test_per_session_pass_cap_evicts_oldest_and_keeps_newest_even_on_tied_timestamps(self):
+        media = _Media(uid_hex="vp-media-cap", password="")
+        session_key = "vp-cap-session"
+        token_utils.invalidate_media_tokens(media.uid_hex)
+        token_utils.revoke_session_tokens(_SessionWithKey(session_key))
+
+        with patch.object(token_utils.time, "time", return_value=2000.0):
+            first = token_utils.generate_viewing_pass(media, session_key)
+        with patch.object(token_utils.time, "time", return_value=2001.0):
+            second = token_utils.generate_viewing_pass(media, session_key)
+        with patch.object(token_utils.time, "time", return_value=2001.0):
+            third = token_utils.generate_viewing_pass(media, session_key)
+
+        with patch.object(token_utils.time, "time", return_value=2001.0):
+            self.assertIsNone(token_utils.validate_viewing_pass(first.token, media, session_key))
+            self.assertIsNotNone(token_utils.validate_viewing_pass(second.token, media, session_key))
+            self.assertIsNotNone(token_utils.validate_viewing_pass(third.token, media, session_key))
+
+        redis = _redis()
+        session_index_key = token_utils.VIEWING_PASS_SESSION_SET_KEY_TEMPLATE.format(
+            session_digest=token_utils._digest(f"session:{session_key}")
+        )
+        media_index_key = token_utils.VIEWING_PASS_MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
+        self.assertEqual(redis.zcard(session_index_key), 2)
+        self.assertEqual(redis.zcard(media_index_key), 2)
+
+        with (
+            override_settings(VIEWING_PASS_MAX_PER_SESSION=1),
+            patch.object(token_utils.time, "time", return_value=2001.0),
+        ):
+            fourth = token_utils.generate_viewing_pass(media, session_key)
+            self.assertIsNotNone(token_utils.validate_viewing_pass(fourth.token, media, session_key))
+            self.assertIsNone(token_utils.validate_viewing_pass(second.token, media, session_key))
+            self.assertIsNone(token_utils.validate_viewing_pass(third.token, media, session_key))
+        self.assertEqual(redis.zcard(session_index_key), 1)
+        self.assertEqual(redis.zcard(media_index_key), 1)
+
+    @override_settings(VIEWING_PASS_TTL=60, VIEWING_PASS_MAX_AGE=3600, VIEWING_PASS_MAX_PER_SESSION=2)
+    def test_idle_expired_passes_are_pruned_before_cap_without_evicting_active_passes(self):
+        media = _Media(uid_hex="vp-media-idle-cap", password="")
+        session_key = "vp-idle-cap-session"
+        token_utils.invalidate_media_tokens(media.uid_hex)
+        token_utils.revoke_session_tokens(_SessionWithKey(session_key))
+
+        with patch.object(token_utils.time, "time", return_value=1000.0):
+            active_older = token_utils.generate_viewing_pass(media, session_key)
+        with patch.object(token_utils.time, "time", return_value=1010.0):
+            idle_expired = token_utils.generate_viewing_pass(media, session_key)
+
+        redis = _redis()
+        active_older_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=active_older.token).encode()
+        idle_expired_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=idle_expired.token)
+        # Simulate idle TTL expiration while its max-age score is still in the future.
+        redis.delete(idle_expired_key)
+
+        with patch.object(token_utils.time, "time", return_value=1020.0):
+            newest = token_utils.generate_viewing_pass(media, session_key)
+
+        session_index_key = token_utils.VIEWING_PASS_SESSION_SET_KEY_TEMPLATE.format(
+            session_digest=token_utils._digest(f"session:{session_key}")
+        )
+        media_index_key = token_utils.VIEWING_PASS_MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
+        newest_key = token_utils.VIEWING_PASS_KEY_TEMPLATE.format(token=newest.token).encode()
+
+        # The idle-expired pass was pruned before checking the cap, so active_older survives with its max-age score.
+        self.assertEqual(set(redis.zrange(session_index_key, 0, -1)), {active_older_key, newest_key})
+        self.assertEqual(set(redis.zrange(media_index_key, 0, -1)), {active_older_key, newest_key})
+        self.assertEqual(redis.zscore(session_index_key, active_older_key), 4600.0)
+        self.assertEqual(redis.zscore(media_index_key, active_older_key), 4600.0)
+
+        with patch.object(token_utils.time, "time", return_value=1020.0):
+            self.assertIsNotNone(token_utils.validate_viewing_pass(active_older.token, media, session_key))
+            self.assertIsNotNone(token_utils.validate_viewing_pass(newest.token, media, session_key))
+
+    def test_visibility_state_change_invalidates_prior_pass_without_redis_delete(self):
+        from types import SimpleNamespace
+
+        media = SimpleNamespace(uid_hex="vp-state-change", password="", state="public")
+        viewing_pass = token_utils.generate_viewing_pass(media, SESSION)
+        self.assertIsNotNone(token_utils.validate_viewing_pass(viewing_pass.token, media, SESSION))
+
+        # Even if invalidate_media_tokens failed or raced, changing visibility rejects the prior pass.
+        media.state = "unlisted"
+        self.assertIsNone(token_utils.validate_viewing_pass(viewing_pass.token, media, SESSION))
+
+    def test_validate_viewing_pass_fails_closed_when_redis_is_down(self):
+        media = _Media(uid_hex="vp-closed", password="")
+        viewing_pass = token_utils.generate_viewing_pass(media, SESSION)
+
+        with patch.object(token_utils.restricted_media_redis, "_connection", side_effect=Exception("Redis down")):
+            with self.assertRaises(AuthenticationDependencyUnavailable):
+                token_utils.validate_viewing_pass(viewing_pass.token, media, SESSION)

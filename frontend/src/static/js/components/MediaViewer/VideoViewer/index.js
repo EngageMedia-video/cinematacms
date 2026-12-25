@@ -22,6 +22,7 @@ import { addClassname, removeClassname } from '../../../functions/dom.js';
 import { addPageMetadata } from '../../../functions';
 
 import { formatInnerLink, formatMediaLink } from '../../../functions/formatInnerLink';
+import { requestViewingPass } from '../../../../../features/shared/utils/viewingPass';
 
 import UpNextLoaderView from '../../../classes/UpNextLoaderView';
 import PlayerRecommendedMedia from '../../../classes/PlayerRecommendedMedia';
@@ -203,12 +204,15 @@ export default class VideoViewer extends React.PureComponent {
 		this.onClickNext = this.onClickNext.bind(this);
 		this.onClickPrevious = this.onClickPrevious.bind(this);
 		this.onStateUpdate = this.onStateUpdate.bind(this);
+		this.refreshViewingPass = this.refreshViewingPass.bind(this);
 
 		this.onVideoEnd = this.onVideoEnd.bind(this);
 		this.onVideoRestart = this.onVideoRestart.bind(this);
+		this._isMounted = false;
 	}
 
 	componentDidMount() {
+		this._isMounted = true;
 		if (this.videoSources.length) {
 			this.recommendedMedia = this.props.data.related_media.length
 				? new PlayerRecommendedMedia(
@@ -367,6 +371,7 @@ export default class VideoViewer extends React.PureComponent {
 	}
 
 	componentWillUnmount() {
+		this._isMounted = false;
 		clearTimeout(this.transitionTimer);
 		PageStore.removeListener('switched_media_auto_play', this.onUpdateMediaAutoPlay);
 		this.unsetRecommendedMedia();
@@ -787,6 +792,26 @@ export default class VideoViewer extends React.PureComponent {
 		}
 	}
 
+	async refreshViewingPass() {
+		const mediaId = MediaPageStore.get('media-id') || this.props.data?.friendly_token;
+		if (!mediaId) {
+			return null;
+		}
+		const accessToken = typeof MediaCMS !== 'undefined' && MediaCMS.access_token ? MediaCMS.access_token : null;
+		const viewingPass = await requestViewingPass(mediaId, { accessToken });
+		const storeMediaId = MediaPageStore.get('media-id');
+		const propMediaId = this.props.data?.friendly_token;
+		if (
+			!this._isMounted ||
+			(storeMediaId && storeMediaId !== mediaId) ||
+			(propMediaId && propMediaId !== mediaId)
+		) {
+			return null;
+		}
+		MediaPageStore.setViewingPass?.(viewingPass);
+		return viewingPass.pass;
+	}
+
 	render() {
 		let nextLink = null;
 		let previousLink = null;
@@ -853,6 +878,8 @@ export default class VideoViewer extends React.PureComponent {
 										onClickPreviousCallback={this.onClickPrevious}
 										onStateUpdateCallback={this.onStateUpdate}
 										onPlayerInitCallback={this.onPlayerInit}
+										viewingPassExpiresIn={MediaPageStore.get('viewing-pass')?.expiresIn ?? null}
+										onRefreshViewingPass={this.refreshViewingPass}
 										debug={false}
 									/>
 								)}

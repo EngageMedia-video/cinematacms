@@ -8,7 +8,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 
 from files.models import EncodeProfile, Encoding, Language, Media, Subtitle
-from files.tests.helpers import create_test_media, create_test_user, issue_client_token
+from files.tests.helpers import create_test_media, create_test_user, issue_client_token, issue_client_viewing_pass
 
 
 class SecureMediaPathTests(TestCase):
@@ -53,8 +53,14 @@ class SecureMediaPathTests(TestCase):
         Subtitle.objects.create(media=media, language=language, user=self.owner, subtitle_file=path)  # pyright: ignore[reportAttributeAccessIssue]
         return path
 
-    def assertServed(self, path):
-        response = self.client.get(f"/media/{path}")
+    def _media_url(self, path, client=None, media=None):
+        if path.startswith("hls/") and media is not None:
+            vp = issue_client_viewing_pass(client or self.client, media)
+            return f"/media/{path}?pass={vp}"
+        return f"/media/{path}"
+
+    def assertServed(self, path, media=None):
+        response = self.client.get(self._media_url(path, media=media))
         self.assertEqual(response.status_code, 200, path)  # pyright: ignore[reportAttributeAccessIssue]
         self.assertEqual(b"".join(response.streaming_content), path.encode())  # pyright: ignore[reportAttributeAccessIssue]
 
@@ -77,26 +83,28 @@ class SecureMediaPathTests(TestCase):
             self.assertStatus(path, 403)
         self.client.force_login(self.owner)
         for path in paths:
-            self.assertServed(path)
+            self.assertServed(path, media=self.private)
 
     def test_files_of_a_public_film_go_to_everyone(self):
         for path in self.store_every_kind(self.public):
-            self.assertServed(path)
+            self.assertServed(path, media=self.public)
 
     def test_only_the_canonical_address_of_a_file_is_accepted(self):
         paths = self.store_every_kind(self.public)
         separators = ["/", "//", "/./", "/x/../", "/x/%2e%2e/", "/x/%2e./", "%2f", "%252f", "/%2e/", "/%252e/", "%255c"]
         endings = ["/", "/.", "//", "%2f", "/%2e", "%252f", ".jpg", "%00.jpg", "%3f.jpg", ";.jpg"]
+        vp = issue_client_viewing_pass(self.client, self.public)
         for path in paths:
             head, name = path.rsplit("/", 1)
             top, rest = head.split("/", 1)
             variants = [(first, last, "") for first, last in itertools.product(separators, separators)]
             variants += [("/", "/", ending) for ending in endings]
+            suffix = f"?pass={vp}" if path.startswith("hls/") else ""
             for first, last, ending in variants:
                 # Django decodes %2f once before routing, so it is the same request as "/"
                 if {first, last} <= {"/", "%2f"} and not ending:
                     continue
-                self.assertStatus(f"{top}{first}{rest}{last}{name}{ending}", 404)
+                self.assertStatus(f"{top}{first}{rest}{last}{name}{ending}{suffix}", 404)
 
     def test_an_original_is_protected_whatever_its_extension(self):
         for name in ("aa.film.mxf", "aafilm", "aa.film.pdf", "aa.film.mp3"):
@@ -183,11 +191,12 @@ class SecureMediaPathTests(TestCase):
         new_client.force_login(new_owner)
 
         def statuses(client):
-            return {client.get(f"/media/{path}").status_code for path in paths}
+            return {client.get(self._media_url(path, client=client, media=self.private)).status_code for path in paths}
 
         for state in ("private", "restricted"):
             with self.subTest(state=state):
                 Media.objects.filter(pk=self.private.pk).update(state=state, user=self.owner)
+                self.private.refresh_from_db()
                 self.assertEqual((statuses(old_client), statuses(new_client)), ({200}, {403}))
                 Media.objects.filter(pk=self.private.pk).update(user=new_owner)
                 self.assertEqual((statuses(old_client), statuses(new_client)), ({403}, {200}))
@@ -291,7 +300,7 @@ class SecureMediaPathTests(TestCase):
         ):
             for path in films:
                 with self.subTest(headers=headers, path=path):
-                    response = self.client.get(f"/media/{path}", headers=headers)
+                    response = self.client.get(self._media_url(path, media=self.public), headers=headers)
                     self.assertEqual(response.status_code, status)  # pyright: ignore[reportAttributeAccessIssue]
                     if status == 403:
                         self.assertEqual(response["Cache-Control"], "private, no-store")  # pyright: ignore[reportIndexIssue]

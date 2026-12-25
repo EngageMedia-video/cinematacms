@@ -11,6 +11,11 @@ const MediaCMSModels = MediaCMSLib.core.entities;*/
 
 import UrlParse from 'url-parse';
 import { formatInnerLink } from '../../functions/formatInnerLink';
+import {
+	applyViewingPassToHlsInfo,
+	hasHlsInfo,
+	requestViewingPass,
+} from '../../../../features/shared/utils/viewingPass';
 
 import PageStore from '../_PageStore.js';
 
@@ -123,6 +128,23 @@ function normalizeCommunityImpactSubmitError(error) {
 
 const MediaPageStoreData = {};
 
+function hasEncodingSources(encodingsInfo) {
+	if (!encodingsInfo || 'object' !== typeof encodingsInfo) {
+		return false;
+	}
+	return Object.values(encodingsInfo).some((resolution) => {
+		if (!resolution || 'object' !== typeof resolution) {
+			return false;
+		}
+		if ('string' === typeof resolution.url && resolution.url.trim() !== '') {
+			return true;
+		}
+		return Object.values(resolution).some(
+			(encoding) => encoding && 'string' === typeof encoding.url && encoding.url.trim() !== ''
+		);
+	});
+}
+
 function initialMediaState() {
 	return {
 		likedMedia: false,
@@ -133,6 +155,8 @@ function initialMediaState() {
 		likedInSession: false,
 		reportedByViewer: false,
 		reportPending: false,
+		viewingPass: null,
+		loadRequestId: 0,
 		while: {
 			deleteMedia: false,
 			submitCommunityImpact: false,
@@ -376,253 +400,101 @@ class MediaPageStore extends EventEmitter {
 
 	dataResponse(response) {
 		if (response && response.data) {
-			//@ todo: Filter data values.
-			MediaPageStoreData[this.id].data = response.data;
-			MediaPageStoreData[this.id].communityImpacts = response.data.community_impacts || {};
+			const mediaId = MediaPageStoreData[this.id].mediaId;
+			const rawData = response.data;
+			const needsViewingPass = hasHlsInfo(rawData.hls_info) || 'restricted' === rawData.state;
 
-			/* ################################################## */
-			/* ################################################## */
+			if (needsViewingPass && mediaId) {
+				const requestId = ++MediaPageStoreData[this.id].loadRequestId;
+				const accessToken =
+					typeof MediaCMS !== 'undefined' && MediaCMS.access_token ? MediaCMS.access_token : null;
 
-			/*const dataKeys = Object.keys( response.data );
-            const exlcudeKeys = ['duration', 'media_type', 'original_media_url', 'url', 'title', 'description', 'size', 'user', 'user_featured', 'author_name', 'author_profile', 'author_thumbnail', 'thumbnail_url', 'poster_url', 'preview_url', 'add_date', 'edit_date', 'related_media', 'enable_comments', 'allow_download', 'state', 'reported_times', 'is_reviewed', 'views', 'likes', 'dislikes', 'edit_url', 'add_subtitle_url', 'subtitles_info', 'video_height', 'sprites_url', 'thumbnail_time', 'encoding_status', 'encodings_info', 'hls_info', 'ratings_info', 'summary', 'website', 'company', 'license', 'license_info', 'tags_info', 'categories_info', 'topics_info', 'media_country_info', 'media_language_info' ];
-            const pendingKeys = [];
-
-            const taxonomyKeys = [];
-
-            let i = 0;
-            while( i < dataKeys.length ){
-
-                if( -1 < taxonomyKeys.indexOf( dataKeys[i] ) ){
-                    exlcudeKeys.push( dataKeys[i] );
-                }
-
-                if( -1 === exlcudeKeys.indexOf( dataKeys[i] ) ){
-                    pendingKeys.push( dataKeys[i] );
-                }
-
-                i += 1;
-            }
-
-            i = 0;
-            while( i < pendingKeys.length ){
-                console.log( i + 1, pendingKeys[i], response.data[pendingKeys[i]] );
-                i += 1;
-            }
-
-            const mediaArgs = [ MediaPageStoreData[this.id].mediaId, response.data.original_media_url, response.data.title, response.data.description, response.data.size ];
-
-            switch( response.data.media_type ){
-                case 'video':
-                    this._MEDIA = new MediaCMSModels.VideoMedia( ...mediaArgs, response.data.duration, response.data.video_height );
-                    this._MEDIA.setLinks({ page: response.data.url, editPage: response.data.edit_url, editSubtitlePage: response.data.add_subtitle_url });
-                    this._MEDIA.setImages( new MediaCMSModels.VideoMediaImages( response.data.thumbnail_url, response.data.poster_url, response.data.preview_url ) );
-                    this._MEDIA.setState({ visibility: response.data.state, reports: response.data.reported_times, reviewed: response.data.is_reviewed, encoding: response.data.encoding_status });
-                    this._MEDIA.setSubtitles( response.data.subtitles_info.map( subtitle => new MediaCMSModels.Subtitle( subtitle.src, subtitle.srclang, subtitle.label ) ) );
-                    this._MEDIA.setSprites( new MediaCMSModels.VideoMediaSprites( response.data.sprites_url, response.data.thumbnail_time ) );
-                    this._MEDIA.setEncodings(
-                        (() => {
-
-                            let encondings = [];
-
-                            for (const resolution in response.data.encodings_info) {
-
-                                for (const compression in response.data.encodings_info[resolution] ) {
-
-                                    encondings.push( new MediaCMSModels.Encoding(
-                                        response.data.encodings_info[resolution][ compression ].encoding_id,
-                                        response.data.encodings_info[resolution][ compression ].progress,
-                                        response.data.encodings_info[resolution][ compression ].status,
-                                        response.data.encodings_info[resolution][ compression ].url,
-                                        response.data.encodings_info[resolution][ compression ].size,
-                                        parseInt( resolution, 10 ),
-                                        compression
-                                    ));
-                                }
-                            }
-
-                            return encondings;
-                        })()
-                    );
-                    this._MEDIA.setHls( ...(() => {
-
-                        let master;
-                        let hlsSources = [];
-
-                        let tmp = {};
-                        let key;
-
-                        for (key in response.data.hls_info) {
-
-                            if( 'master_file' === key ){
-                                master = response.data.hls_info[key];
-                            }
-                            else{
-                                const t = key.split('_');
-                                tmp[t[0]] = tmp[t[0]] || {};
-                                tmp[t[0]][t[1]] = response.data.hls_info[key];
-                            }
-                        }
-
-                        for (key in tmp) {
-                            hlsSources.push( new MediaCMSModels.HlsSource( parseInt( key, 10 ), tmp[key].iframe, tmp[key].playlist ) );
-                        }
-
-                        return [ master, hlsSources ];
-                    })() );
-                    this._MEDIA.setRatings( response.data.ratings_info.map( rating => new MediaCMSModels.Rating( rating.category_id, rating.category_title, rating.score ) ) );
-                    break;
-                case 'audio':
-                    this._MEDIA = new MediaCMSModels.AudioMedia( ...mediaArgs, response.data.duration );
-                    this._MEDIA.setLinks({ page: response.data.url, editPage: response.data.edit_url });
-                    this._MEDIA.setImages( new MediaCMSModels.MediaImages( response.data.thumbnail_url, response.data.poster_url ) );
-                    this._MEDIA.setState({ visibility: response.data.state, reports: response.data.reported_times, reviewed: response.data.is_reviewed });
-                    break;
-                case 'image':
-                    this._MEDIA = new MediaCMSModels.ImageMedia( ...mediaArgs );
-                    this._MEDIA.setLinks({ page: response.data.url, editPage: response.data.edit_url });
-                    this._MEDIA.setImages( new MediaCMSModels.MediaImages( response.data.thumbnail_url, response.data.poster_url ) );
-                    this._MEDIA.setState({ visibility: response.data.state, reports: response.data.reported_times, reviewed: response.data.is_reviewed });
-                    break;
-                case 'pdf':
-                    this._MEDIA = new MediaCMSModels.PdfMedia( ...mediaArgs );
-                    this._MEDIA.setLinks({ page: response.data.url, editPage: response.data.edit_url });
-                    this._MEDIA.setImages( new MediaCMSModels.MediaImages( response.data.thumbnail_url, response.data.poster_url ) );
-                    this._MEDIA.setState({ visibility: response.data.state, reports: response.data.reported_times, reviewed: response.data.is_reviewed });
-                    break;
-            }
-
-            const mediaMeta = {};
-
-            if( void 0 !== response.data.summary && response.data.summary ){
-                mediaMeta.summary = response.data.summary;
-            }
-
-            if( void 0 !== response.data.company && response.data.company ){
-                mediaMeta.company = response.data.company;
-            }
-
-            if( void 0 !== response.data.website && response.data.website ){
-                mediaMeta.website = response.data.website;
-            }
-
-            if( void 0 !== response.data.license_info && response.data.license_info && Object.keys( response.data.license_info ).length ){
-                mediaMeta.license = new MediaCMSModels.License(
-                    void 0 !== response.data.license_info.title ? response.data.license_info.title : void 0,
-                    void 0 !== response.data.license_info.url ? response.data.license_info.url : void 0,
-                    void 0 !== response.data.license_info.thumbnail ? response.data.license_info.thumbnail : void 0
-                );
-            }
-            else if( void 0 !== response.data.license && response.data.license){
-                mediaMeta.license = new MediaCMSModels.License( response.data.license );
-            }
-
-            if( Object.keys( mediaMeta ).length ){
-                this._MEDIA.setMeta( mediaMeta );
-            }
-
-            const taxonomies = [];
-
-            if( void 0 !== response.data.tags_info && response.data.tags_info && response.data.tags_info.length ){
-                taxonomies.push( new MediaCMSModels.MediaTaxonomy( new MediaCMSModels.Taxonomy( 'tag' ), response.data.tags_info.map( item => new MediaCMSModels.TaxonomyItem( item.title, item.url ) ) ) );
-            }
-
-            if( void 0 !== response.data.categories_info && response.data.categories_info && response.data.categories_info.length ){
-                taxonomies.push( new MediaCMSModels.MediaTaxonomy( new MediaCMSModels.Taxonomy( 'category' ), response.data.categories_info.map( item => new MediaCMSModels.TaxonomyItem( item.title, item.url ) ) ) );
-            }
-
-            if( void 0 !== response.data.topics_info && response.data.topics_info && response.data.topics_info.length ){
-                taxonomies.push( new MediaCMSModels.MediaTaxonomy( new MediaCMSModels.Taxonomy( 'topic' ), response.data.topics_info.map( item => new MediaCMSModels.TaxonomyItem( item.title, item.url ) ) ) );
-            }
-
-            if( void 0 !== response.data.media_language_info && response.data.media_language_info && response.data.media_language_info.length ){
-                taxonomies.push( new MediaCMSModels.MediaTaxonomy( new MediaCMSModels.Taxonomy( 'language' ), response.data.media_language_info.map( item => new MediaCMSModels.TaxonomyItem( item.title, item.url ) ) ) );
-            }
-
-            if( void 0 !== response.data.media_country_info && response.data.media_country_info && response.data.media_country_info.length ){
-                taxonomies.push( new MediaCMSModels.MediaTaxonomy( new MediaCMSModels.Taxonomy( 'country' ), response.data.media_country_info.map( item => new MediaCMSModels.TaxonomyItem( item.title, item.url ) ) ) );
-            }
-
-            if( Object.keys( taxonomies ).length ){
-                this._MEDIA.setTaxonomies( taxonomies );
-            }
-
-            this._MEDIA.setAuthor( new MediaCMSModels.MediaAuthor( response.data.user, response.data.user_featured, response.data.author_name, response.data.author_profile, response.data.author_thumbnail ) );
-            this._MEDIA.setDates( new MediaCMSModels.MediaDates( response.data.add_date, response.data.edit_date ) );
-
-            this._MEDIA.setRelated(
-                response.data.related_media.map(
-                    related => {
-
-                        let ins;
-
-                        switch( related.media_type ){
-                            case 'video':
-                                ins = new MediaCMSModels.RelatedVideo( related.friendly_token, related.url, related.title );
-                                break;
-                            case 'audio':
-                                ins = new MediaCMSModels.RelatedAudio( related.friendly_token, related.url, related.title );
-                                break;
-                            case 'image':
-                                ins = new MediaCMSModels.RelatedImage( related.friendly_token, related.url, related.title );
-                                break;
-                            case 'pdf':
-                                ins = new MediaCMSModels.RelatedPdf( related.friendly_token, related.url, related.title );
-                                break;
-                        }
-
-                        ins.setAuthor( new MediaCMSModels.RelatedAuthor( related.author_name, related.author_profile, related.author_thumbnail ) );
-
-                        return ins;
-                    }
-                )
-            );
-
-            this._MEDIA.setAllowedActions( { download: response.data.allow_download, comment: response.data.enable_comments } );
-
-            this._MEDIA.setStatistics({ views: response.data.views, likes: response.data.likes, dislikes: response.data.dislikes });
-
-            // console.log( response.data );
-            console.log( this._MEDIA );*/
-
-			/* ################################################## */
-			/* ################################################## */
-
-			// data.reported_times counts every viewer's report, so it must not block this viewer.
-			MediaPageStoreData[this.id].reportedByViewer = true === response.data.user_has_reported;
-			MediaPageStoreData[this.id].reportPending = false;
-
-			// Initialize like/dislike state from the API so that returning
-			// visitors see the correct counter and cannot re-submit actions.
-			if (response.data.user_has_liked) {
-				MediaPageStoreData[this.id].likedMedia = true;
-			} else {
-				MediaPageStoreData[this.id].likedMedia = false;
-			}
-			if (response.data.user_has_disliked) {
-				MediaPageStoreData[this.id].dislikedMedia = true;
-			} else {
-				MediaPageStoreData[this.id].dislikedMedia = false;
+				requestViewingPass(mediaId, { accessToken })
+					.then((viewingPass) => {
+						if (
+							MediaPageStoreData[this.id].mediaId !== mediaId ||
+							MediaPageStoreData[this.id].loadRequestId !== requestId
+						) {
+							return;
+						}
+						if ('viewingPassFailed' === MediaPageStoreData[this.id].loadErrorType) {
+							MediaPageStoreData[this.id].loadErrorType = null;
+							MediaPageStoreData[this.id].loadErrorMessage = null;
+						}
+						const enrichedData = hasHlsInfo(rawData.hls_info)
+							? { ...rawData, hls_info: applyViewingPassToHlsInfo(rawData.hls_info, viewingPass.pass) }
+							: rawData;
+						this.finalizeMediaData(enrichedData, viewingPass);
+					})
+					.catch(() => {
+						if (
+							MediaPageStoreData[this.id].mediaId !== mediaId ||
+							MediaPageStoreData[this.id].loadRequestId !== requestId
+						) {
+							return;
+						}
+						const hadHls = hasHlsInfo(rawData.hls_info);
+						const fallbackData = hadHls ? { ...rawData, hls_info: {} } : rawData;
+						if (hadHls && !hasEncodingSources(fallbackData.encodings_info)) {
+							MediaPageStoreData[this.id].loadErrorType = 'viewingPassFailed';
+							MediaPageStoreData[this.id].loadErrorMessage =
+								'Unable to start video playback. Please reload the page to try again.';
+						}
+						this.finalizeMediaData(fallbackData, null);
+					});
+				return;
 			}
 
-			switch (this.get('media-type')) {
-				case 'video':
-				case 'audio':
-				case 'image':
-					this.emit('loaded_' + this.get('media-type') + '_data');
-					break;
-			}
-
-			this.emit('loaded_media_data');
-		} else {
-			// @todo: ......
+			this.finalizeMediaData(rawData, null);
+			return;
 		}
-
-		// this.loadPlaylistData();
 
 		this.loadPlaylists();
 
 		if (this.mediacms_config.member.can.readComment) {
 			this.loadComments();
+		}
+	}
+
+	finalizeMediaData(mediaData, viewingPass) {
+		MediaPageStoreData[this.id].data = mediaData;
+		MediaPageStoreData[this.id].communityImpacts = mediaData.community_impacts || {};
+		MediaPageStoreData[this.id].viewingPass = viewingPass;
+
+		// data.reported_times counts every viewer's report, so it must not block this viewer.
+		MediaPageStoreData[this.id].reportedByViewer = true === mediaData.user_has_reported;
+		MediaPageStoreData[this.id].reportPending = false;
+
+		// Initialize like/dislike state from the API so that returning
+		// visitors see the correct counter and cannot re-submit actions.
+		MediaPageStoreData[this.id].likedMedia = Boolean(mediaData.user_has_liked);
+		MediaPageStoreData[this.id].dislikedMedia = Boolean(mediaData.user_has_disliked);
+
+		switch (this.get('media-type')) {
+			case 'video':
+			case 'audio':
+			case 'image':
+				this.emit('loaded_' + this.get('media-type') + '_data');
+				break;
+		}
+
+		this.emit('loaded_media_data');
+
+		this.loadPlaylists();
+
+		if (this.mediacms_config.member.can.readComment) {
+			this.loadComments();
+		}
+	}
+
+	setViewingPass(viewingPass) {
+		MediaPageStoreData[this.id].viewingPass = viewingPass || null;
+		const currentData = MediaPageStoreData[this.id].data;
+		if (viewingPass?.pass && currentData && hasHlsInfo(currentData.hls_info)) {
+			MediaPageStoreData[this.id].data = {
+				...currentData,
+				hls_info: applyViewingPassToHlsInfo(currentData.hls_info, viewingPass.pass),
+			};
 		}
 	}
 
@@ -971,6 +843,12 @@ class MediaPageStore extends EventEmitter {
 				break;
 			case 'media-id':
 				r = MediaPageStoreData[this.id].mediaId;
+				break;
+			case 'viewing-pass':
+				r = MediaPageStoreData[this.id].viewingPass || null;
+				break;
+			case 'viewing-code':
+				r = MediaPageStoreData[this.id].viewingPass?.viewingCode || null;
 				break;
 			case 'media-url':
 				r =

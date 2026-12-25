@@ -26,6 +26,8 @@ export default function HeroVideoPlayer({
 	subtitles = {},
 	className = DEFAULT_PLAYER_CLASS,
 	enableAutoplay = false,
+	viewingPassExpiresIn = null,
+	onRefreshViewingPass,
 }) {
 	const site = getSiteSettings();
 
@@ -53,6 +55,8 @@ export default function HeroVideoPlayer({
 					hasNextLink={false}
 					hasPreviousLink={false}
 					errorMessage={null}
+					viewingPassExpiresIn={viewingPassExpiresIn}
+					onRefreshViewingPass={onRefreshViewingPass}
 					debug={false}
 				/>
 			</div>

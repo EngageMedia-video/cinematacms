@@ -449,12 +449,30 @@ class SecureMediaView(View):
             resp["Cache-Control"] = LIMITED_FILE_CACHE_CONTROL
             return resp
 
-        # Server-side manifest rewriting for restricted HLS content.
-        # Use the validated token so that an invalid query-string token
-        # can never be injected into rewritten manifest URIs.
-        if media.state == "restricted" and file_path.endswith(".m3u8"):
-            valid_token = get_valid_restricted_token(request, media)
-            return self._serve_rewritten_manifest(request, file_path, token=valid_token, head_request=head_request)
+        # HLS playlists and pieces require a valid session-bound viewing pass for every state.
+        if file_path.startswith("hls/"):
+            from files.token_utils import VIEWING_PASS_QUERY_PARAM, validate_viewing_pass
+
+            viewing_pass = request.GET.get(VIEWING_PASS_QUERY_PARAM)
+            if not validate_viewing_pass(viewing_pass, media, request.session.session_key):
+                logger.warning("Viewing pass denied for media: %s (user: %s)", media.friendly_token, request.user)
+                resp = HttpResponseForbidden(b"Access denied")
+                resp["Cache-Control"] = LIMITED_FILE_CACHE_CONTROL
+                return resp
+
+            if file_path.endswith(".m3u8"):
+                return self._serve_rewritten_manifest(
+                    request,
+                    file_path,
+                    token=viewing_pass,
+                    param=VIEWING_PASS_QUERY_PARAM,
+                    head_request=head_request,
+                )
+
+            response = self._serve_file(file_path, head_request)
+            response["Cache-Control"] = LIMITED_FILE_CACHE_CONTROL
+            response["Referrer-Policy"] = "same-origin"
+            return response
 
         response = self._serve_file(file_path, head_request)
         is_open = media.state in ("public", "unlisted")
@@ -556,13 +574,19 @@ class SecureMediaView(View):
         return check_media_access_permission(request, media)
 
     def _serve_rewritten_manifest(
-        self, request, file_path: str, *, token: str | None = None, head_request: bool = False
+        self,
+        request,
+        file_path: str,
+        *,
+        token: str | None = None,
+        param: str = "token",
+        head_request: bool = False,
     ) -> HttpResponse:
-        """Read an .m3u8 manifest, inject ?token= into all URIs, return directly.
+        """Read an .m3u8 manifest, inject ?<param>= into all URIs, return directly.
 
-        This replaces X-Accel-Redirect for restricted HLS manifests so that
-        Safari/iOS native HLS, Chrome 141+, and future mobile apps all
-        receive authenticated segment URLs in the manifest itself.
+        This replaces X-Accel-Redirect for HLS manifests so that Safari/iOS
+        native HLS, Chrome, and apps all receive viewing-pass-authenticated
+        sub-playlist, segment, and key URLs in the manifest itself.
         """
         from files.token_utils import rewrite_m3u8
 
@@ -583,7 +607,7 @@ class SecureMediaView(View):
             raise Http404("Manifest not found")
 
         if token:
-            content = rewrite_m3u8(content, token)
+            content = rewrite_m3u8(content, token, param=param)
 
         if head_request:
             response = HttpResponse(content_type="application/vnd.apple.mpegurl")

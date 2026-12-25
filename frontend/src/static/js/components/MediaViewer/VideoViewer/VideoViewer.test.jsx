@@ -12,6 +12,7 @@ vi.mock('../../../pages/MediaPage/store.js', () => {
 			set: (key, value) => {
 				values[key] = value;
 			},
+			setViewingPass: vi.fn(),
 			on() {},
 			removeListener() {},
 		},
@@ -223,5 +224,148 @@ describe('VideoViewer seek preview', () => {
 		expect(fakePlayer.props.previewSprite.url).toBe(
 			'https://cinemata.test/media/original/thumbnails/user/jay/a.mp4sprites.jpg?v=1'
 		);
+	});
+});
+
+describe('VideoViewer viewing pass across quality switches', () => {
+	afterEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it('preserves the viewing pass query parameter on initial sources and every resolution option', () => {
+		const container = document.body.appendChild(document.createElement('div'));
+		render(
+			<VideoViewer
+				data={{
+					...MEDIA,
+					hls_info: {
+						master_file: '/media/hls/a/v1/master.m3u8?v=v1&pass=vp-99',
+						'720_playlist': '/media/hls/a/v1/media-1/stream.m3u8?v=v1&pass=vp-99',
+						'480_playlist': '/media/hls/a/v1/media-2/stream.m3u8?v=v1&pass=vp-99',
+					},
+				}}
+				siteUrl="https://cinemata.test/"
+				inEmbed={false}
+				fullscreenContainerRef={{ current: container }}
+			/>,
+			{ container }
+		);
+
+		expect(fakePlayer.props.sources).toEqual([
+			{ src: 'http://localhost/media/hls/a/v1/master.m3u8?v=v1&pass=vp-99' },
+		]);
+		expect(fakePlayer.props.info.Auto.url).toEqual(['http://localhost/media/hls/a/v1/master.m3u8?v=v1&pass=vp-99']);
+		expect(fakePlayer.props.info['720'].url).toEqual([
+			'http://localhost/media/hls/a/v1/media-1/stream.m3u8?v=v1&pass=vp-99',
+		]);
+		expect(fakePlayer.props.info['480'].url).toEqual([
+			'http://localhost/media/hls/a/v1/media-2/stream.m3u8?v=v1&pass=vp-99',
+		]);
+		expect(typeof fakePlayer.props.onRefreshViewingPass).toBe('function');
+	});
+
+	it('requests a fresh viewing pass when the player reloads a resolution', async () => {
+		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+			ok: true,
+			json: async () => ({ pass: 'vp-refreshed', viewing_code: 'REF12345', expires_in: 900 }),
+		});
+		const container = document.body.appendChild(document.createElement('div'));
+		render(
+			<VideoViewer
+				data={{
+					...MEDIA,
+					hls_info: {
+						master_file: '/media/hls/a/v1/master.m3u8?v=v1&pass=vp-99',
+						'720_playlist': '/media/hls/a/v1/media-1/stream.m3u8?v=v1&pass=vp-99',
+					},
+				}}
+				siteUrl="https://cinemata.test/"
+				inEmbed={false}
+				fullscreenContainerRef={{ current: container }}
+			/>,
+			{ container }
+		);
+
+		const nextPass = await fakePlayer.props.onRefreshViewingPass();
+
+		expect(fetchSpy).toHaveBeenCalledWith(
+			'/api/v1/media/a/viewing-pass',
+			expect.objectContaining({ method: 'POST', credentials: 'same-origin' })
+		);
+		expect(nextPass).toBe('vp-refreshed');
+		expect(MediaPageStore.setViewingPass).toHaveBeenCalledWith(
+			expect.objectContaining({ pass: 'vp-refreshed', viewingCode: 'REF12345', expiresIn: 900 })
+		);
+		fetchSpy.mockRestore();
+	});
+
+	it('discards a refreshed viewing pass when unmounted or when the current media changes while pending', async () => {
+		let resolveUnmountFetch;
+		const fetchSpy = vi
+			.spyOn(globalThis, 'fetch')
+			.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						resolveUnmountFetch = () =>
+							resolve({
+								ok: true,
+								json: async () => ({
+									pass: 'vp-stale-unmount',
+									viewing_code: 'OLD12345',
+									expires_in: 900,
+								}),
+							});
+					})
+			)
+			.mockImplementationOnce(() =>
+				Promise.resolve({
+					ok: true,
+					json: async () => ({ pass: 'vp-stale-media', viewing_code: 'OLD67890', expires_in: 900 }),
+				})
+			);
+
+		MediaPageStore.setViewingPass.mockClear();
+		MediaPageStore.set('media-id', 'a');
+
+		// 1. Unmount while refresh is pending
+		const container1 = document.body.appendChild(document.createElement('div'));
+		const { unmount } = render(
+			<VideoViewer
+				data={{
+					...MEDIA,
+					hls_info: { master_file: '/media/hls/a/v1/master.m3u8?pass=vp-99' },
+				}}
+				siteUrl="https://cinemata.test/"
+				inEmbed={false}
+				fullscreenContainerRef={{ current: container1 }}
+			/>,
+			{ container: container1 }
+		);
+		const pendingAfterUnmount = fakePlayer.props.onRefreshViewingPass();
+		unmount();
+		resolveUnmountFetch();
+		expect(await pendingAfterUnmount).toBeNull();
+		expect(MediaPageStore.setViewingPass).not.toHaveBeenCalled();
+
+		// 2. Store switches to another media while refresh is pending
+		const container2 = document.body.appendChild(document.createElement('div'));
+		render(
+			<VideoViewer
+				data={{
+					...MEDIA,
+					hls_info: { master_file: '/media/hls/a/v1/master.m3u8?pass=vp-99' },
+				}}
+				siteUrl="https://cinemata.test/"
+				inEmbed={false}
+				fullscreenContainerRef={{ current: container2 }}
+			/>,
+			{ container: container2 }
+		);
+		const pendingAfterSwitch = fakePlayer.props.onRefreshViewingPass();
+		MediaPageStore.set('media-id', 'b');
+		expect(await pendingAfterSwitch).toBeNull();
+		expect(MediaPageStore.setViewingPass).not.toHaveBeenCalled();
+
+		fetchSpy.mockRestore();
 	});
 });

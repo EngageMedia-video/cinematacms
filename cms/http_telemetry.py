@@ -142,6 +142,12 @@ _OWNED_ROUTE_RULES = (
         "restricted_media_token",
         url_name="api_media_password",
     ),
+    _rule(
+        "^api/v1/media/(?P<friendly_token>[\\w]+(-[\\w]+)*)/viewing-pass$",
+        "media_api",
+        "viewing_pass",
+        url_name="api_media_viewing_pass",
+    ),
     _rule("api/v1/categories", "taxonomy_api", "taxonomy_categories"),
     _rule("api/v1/topics", "taxonomy_api", "taxonomy_topics"),
     _rule("api/v1/content-sensitivities", "taxonomy_api", "other"),

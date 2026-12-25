@@ -123,3 +123,12 @@ def issue_client_token(client, media):
     session = client.session
     session.save()
     return generate_token(media, session.session_key)
+
+
+def issue_client_viewing_pass(client, media):
+    """Issue a viewing pass bound to the test client's session, as the viewing-pass endpoint would."""
+    from files.token_utils import generate_viewing_pass
+
+    session = client.session
+    session.save()
+    return generate_viewing_pass(media, session.session_key).token

@@ -68,6 +68,11 @@ urlpatterns = [
         views.MediaPasswordView.as_view(),
         name="api_media_password",
     ),
+    re_path(
+        r"^api/v1/media/(?P<friendly_token>[\w]+(-[\w]+)*)/viewing-pass$",
+        views.MediaViewingPassView.as_view(),
+        name="api_media_viewing_pass",
+    ),
     #    url(r'^api/v1/media/(?P<friendly_token>[\w]*)/subtitless$',
     #        views.MediaSubtitles.as_view()),
     path("api/v1/categories", views.CategoryList.as_view()),

@@ -13,7 +13,13 @@ import tempfile
 from django.test import TestCase, override_settings
 
 from files.secure_media_views import SecureMediaView
-from files.tests.helpers import create_test_media, create_test_user, issue_client_token, new_browser
+from files.tests.helpers import (
+    create_test_media,
+    create_test_user,
+    issue_client_token,
+    issue_client_viewing_pass,
+    new_browser,
+)
 
 
 class GetMediaFromPathNestedHlsTests(TestCase):
@@ -80,20 +86,24 @@ class SecureMediaViewNestedHlsAccessTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
 
-    def test_public_media_serves_manifest_under_nested_path(self):
+    def test_public_media_serves_manifest_under_nested_path_with_viewing_pass(self):
         media = create_test_media(self.owner, state="public")
         rel_path = self._write_manifest(media, "abc123")
+        viewing_pass = issue_client_viewing_pass(self.client, media)
 
-        response = self.client.get(f"/media/{rel_path}")
+        self.assertEqual(self.client.get(f"/media/{rel_path}").status_code, 403)
+        response = self.client.get(f"/media/{rel_path}?pass={viewing_pass}")
 
         self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response["Cache-Control"])
 
     def test_restricted_media_rewritten_manifest_has_no_store_cache_control(self):
         media = create_test_media(self.owner, state="restricted")
         rel_path = self._write_manifest(media, "abc123")
         token = issue_client_token(self.client, media)
+        viewing_pass = issue_client_viewing_pass(self.client, media)
 
-        response = self.client.get(f"/media/{rel_path}?token={token}")
+        response = self.client.get(f"/media/{rel_path}?token={token}&pass={viewing_pass}")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("no-store", response["Cache-Control"])
@@ -102,7 +112,9 @@ class SecureMediaViewNestedHlsAccessTests(TestCase):
         media = create_test_media(self.owner, state="restricted")
         rel_path = self._write_manifest(media, "abc123")
         browser = new_browser()
-        url = f"/media/{rel_path}?token={issue_client_token(browser, media)}"
+        token = issue_client_token(browser, media)
+        viewing_pass = issue_client_viewing_pass(browser, media)
+        url = f"/media/{rel_path}?token={token}&pass={viewing_pass}"
 
         self.assertEqual(browser.get(url).status_code, 200)
         self.assertEqual(self.client.get(url).status_code, 403)

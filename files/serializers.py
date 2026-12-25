@@ -950,3 +950,12 @@ class IndexPageFeaturedSerializer(serializers.ModelSerializer):
     class Meta:
         model = IndexPageFeatured
         fields = ("title", "url", "api_url", "ordering", "active", "text")
+
+
+class ViewingPassResponseSerializer(serializers.Serializer):
+    viewing_code = serializers.CharField(read_only=True)
+    expires_in = serializers.IntegerField(read_only=True)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        return {"pass": serializers.CharField(read_only=True), **fields}

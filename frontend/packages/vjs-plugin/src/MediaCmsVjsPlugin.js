@@ -6,6 +6,31 @@ import { isIOSDevice } from './utils/deviceDetection.js';
 
 let Plugin = null;
 
+function isHlsSourceUrl(url) {
+	if ('string' !== typeof url || !url.trim()) {
+		return false;
+	}
+	const pathPart = url.split(/[?#]/, 1)[0].toLowerCase();
+	return pathPart.includes('/media/hls/') || pathPart.endsWith('.m3u8');
+}
+
+function replaceViewingPassInUrl(url, viewingPass) {
+	if (!viewingPass || !isHlsSourceUrl(url)) {
+		return url;
+	}
+	const isAbsolute = /^[a-z][a-z\d+.-]*:\/\//i.test(url);
+	try {
+		const base =
+			'undefined' !== typeof window && window.location?.origin ? window.location.origin : 'http://localhost';
+		const parsed = new URL(url, base);
+		parsed.searchParams.set('pass', viewingPass);
+		return isAbsolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+	} catch {
+		const separator = url.includes('?') ? '&' : '?';
+		return `${url}${separator}pass=${encodeURIComponent(viewingPass)}`;
+	}
+}
+
 function generatePlugin(/*videojs*/) {
 	const SEEK_STEP_SECONDS = 5;
 	const SEEK_END_PADDING_SECONDS = 0.1;
@@ -2010,6 +2035,18 @@ function generatePlugin(/*videojs*/) {
 			this.hadStartedOnResolutionChange = false;
 
 			this.isChangingResolution = false;
+			this.pendingQualityChange = null;
+			this.onRefreshViewingPass =
+				'function' === typeof options.onRefreshViewingPass ? options.onRefreshViewingPass : null;
+			this.viewingPassExpiresIn =
+				'number' === typeof options.viewingPassExpiresIn && options.viewingPassExpiresIn > 0
+					? options.viewingPassExpiresIn
+					: null;
+			this.lastHlsActivityAt = Date.now();
+			this.isRecoveringViewingPass = false;
+			this.activeRecoverySeq = 0;
+			this.lastPassRecoveryAt = 0;
+			this.resolutionChangeSeq = 0;
 
 			this.videoNativeDimensions = options.nativeDimensions;
 
@@ -2138,6 +2175,7 @@ function generatePlugin(/*videojs*/) {
 
 			this.on(player, ['ended'], this.onEnded);
 			this.on(player, ['volumechange'], this.onVolumeChange);
+			this.on(player, ['play'], this.onPlayAttempt);
 			this.on(player, ['playing', 'pause'], this.onPlayToggle);
 
 			this.on(player, ['timeupdate'], this.onTimeUpdateChange);
@@ -2771,34 +2809,200 @@ function generatePlugin(/*videojs*/) {
 			}
 		}
 
-		changeVideoResolution() {
+		currentHlsSource() {
+			const active =
+				('function' === typeof this.player.currentSrc ? this.player.currentSrc() : null) ||
+				('function' === typeof this.player.src ? this.player.src() : null);
+			if ('string' === typeof active && isHlsSourceUrl(active)) {
+				return active;
+			}
+			const selected = this.videoResolutions?.[this.state?.theSelectedQuality]?.src;
+			if (Array.isArray(selected)) {
+				const hls = selected.find((url) => isHlsSourceUrl(url));
+				if (hls) {
+					return hls;
+				}
+			}
+			return null;
+		}
+
+		isViewingPassExpired() {
+			return Boolean(
+				this.viewingPassExpiresIn &&
+					this.viewingPassExpiresIn > 0 &&
+					Date.now() - (this.lastHlsActivityAt || 0) >= this.viewingPassExpiresIn * 1000
+			);
+		}
+
+		trackPendingPlayIntent(initialPlaying, { checkPausedFallback = false } = {}) {
+			let desiredPlaying = Boolean(initialPlaying);
+			let sawEvent = false;
+			let finished = false;
+			const onPlay = () => {
+				sawEvent = true;
+				desiredPlaying = true;
+			};
+			const onPause = () => {
+				sawEvent = true;
+				desiredPlaying = false;
+			};
+			if ('function' === typeof this.player.on) {
+				this.player.on('play', onPlay);
+				this.player.on('pause', onPause);
+			}
+			const current = () => {
+				if (!sawEvent && checkPausedFallback && 'function' === typeof this.player.paused) {
+					return !this.player.paused();
+				}
+				return desiredPlaying;
+			};
+			return {
+				current,
+				finish: () => {
+					if (!finished) {
+						finished = true;
+						if ('function' === typeof this.player.off) {
+							this.player.off('play', onPlay);
+							this.player.off('pause', onPause);
+						}
+					}
+					return current();
+				},
+			};
+		}
+
+		beginResolutionSourceSwitch(
+			sources,
+			shouldResume,
+			currentTime,
+			duration,
+			{ hadStarted = this.player.hasStarted() } = {}
+		) {
 			this.isChangingResolution = true;
-			// Listeners such as analytics ignore the pause, seek and resume this reload causes.
-			this.player.trigger('sourceswitchstart');
-
-			const sources = [];
-			const currentTime = this.player.currentTime();
-			const duration = this.player.duration();
-
-			this.wasPlayingOnResolutionChange = !this.player.paused();
-			this.hadStartedOnResolutionChange = this.player.hasStarted();
-
+			this.wasPlayingOnResolutionChange = Boolean(shouldResume);
+			this.hadStartedOnResolutionChange = Boolean(hadStarted);
 			if (this.hadStartedOnResolutionChange) {
 				this.player.addClass('vjs-changing-resolution');
 			}
+			// Listeners such as analytics ignore the pause, seek and resume this reload causes.
+			this.player.trigger('sourceswitchstart');
+			this.applyVideoResolutionSources(sources, currentTime, duration);
+		}
 
-			/*if( this.wasPlayingOnResolutionChange ){
-                this.player.pause();
-            }*/
-
-			let i = 0;
-			while (i < this.videoResolutions[this.state.theSelectedQuality].src.length) {
-				sources.push({
-					src: this.videoResolutions[this.state.theSelectedQuality].src[i],
-				});
-				i += 1;
+		recoverViewingPass({ resume = true, clearError = false } = {}) {
+			if ('function' !== typeof this.onRefreshViewingPass || this.isRecoveringViewingPass) {
+				return false;
+			}
+			const pendingQuality = this.pendingQualityChange || null;
+			const currentSrc = pendingQuality ? null : this.currentHlsSource();
+			if (!pendingQuality && !currentSrc) {
+				return false;
 			}
 
+			const seq = (this.resolutionChangeSeq || 0) + 1;
+			this.resolutionChangeSeq = seq;
+			this.activeRecoverySeq = seq;
+			this.pendingQualityChange = null;
+			this.isChangingResolution = false;
+			this.isRecoveringViewingPass = true;
+			this.lastPassRecoveryAt = Date.now();
+
+			const initialResume =
+				pendingQuality && 'function' === typeof pendingQuality.finishIntent
+					? pendingQuality.finishIntent()
+					: resume;
+			const playIntent = this.trackPendingPlayIntent(initialResume);
+
+			Promise.resolve()
+				.then(() => this.onRefreshViewingPass())
+				.then(
+					(newPass) => {
+						const shouldResume = playIntent.finish();
+						if (this.activeRecoverySeq === seq) {
+							this.isRecoveringViewingPass = false;
+						}
+						if (seq !== this.resolutionChangeSeq || this.player.isDisposed?.()) {
+							return;
+						}
+						if ('string' === typeof newPass && newPass.trim()) {
+							this.lastHlsActivityAt = Date.now();
+							this.updateHlsViewingPass(newPass);
+							if (clearError && 'function' === typeof this.player.error) {
+								this.player.error(null);
+							}
+							let refreshedSources;
+							if (pendingQuality) {
+								const qualityUrls = this.videoResolutions?.[pendingQuality.selectedQuality]?.src;
+								refreshedSources = Array.isArray(qualityUrls)
+									? qualityUrls.map((src) => ({ src }))
+									: pendingQuality.sources.map((source) => ({
+											...source,
+											src: replaceViewingPassInUrl(source.src, newPass),
+										}));
+							} else {
+								refreshedSources = [{ src: replaceViewingPassInUrl(currentSrc, newPass) }];
+							}
+							this.beginResolutionSourceSwitch(
+								refreshedSources,
+								shouldResume,
+								this.player.currentTime(),
+								this.player.duration(),
+								{ hadStarted: pendingQuality ? this.player.hasStarted() : true }
+							);
+							return;
+						}
+						if (clearError) {
+							if (!this.player.paused()) {
+								this.player.pause();
+							}
+							this.player.techCall_('reset');
+						}
+					},
+					() => {
+						playIntent.finish();
+						if (this.activeRecoverySeq === seq) {
+							this.isRecoveringViewingPass = false;
+						}
+						if (seq !== this.resolutionChangeSeq || this.player.isDisposed?.()) {
+							return;
+						}
+						if (clearError) {
+							if (!this.player.paused()) {
+								this.player.pause();
+							}
+							this.player.techCall_('reset');
+						}
+					}
+				);
+
+			return true;
+		}
+
+		onPlayAttempt() {
+			if (
+				!this.isChangingResolution &&
+				!this.pendingQualityChange &&
+				!this.isRecoveringViewingPass &&
+				this.isViewingPassExpired()
+			) {
+				this.recoverViewingPass({ resume: true, clearError: false });
+			}
+		}
+
+		updateHlsViewingPass(viewingPass) {
+			if (!viewingPass || !this.videoResolutions) {
+				return;
+			}
+			Object.keys(this.videoResolutions).forEach((key) => {
+				const entry = this.videoResolutions[key];
+				if (!entry || !Array.isArray(entry.src)) {
+					return;
+				}
+				entry.src = entry.src.map((url) => replaceViewingPassInUrl(url, viewingPass));
+			});
+		}
+
+		applyVideoResolutionSources(sources, currentTime, duration) {
 			this.player.src(sources); // @note: Load all sources (with provided order).
 			this.player.techCall_('reset');
 			// video.js applies this position on the new source's `canplay`, possibly after playback resumes.
@@ -2806,6 +3010,93 @@ function generatePlugin(/*videojs*/) {
 			this.player.currentTime(currentTime);
 			this.player.duration(duration);
 			this.player.playbackRate(this.state.theSelectedPlaybackSpeed);
+		}
+
+		changeVideoResolution() {
+			const seq = (this.resolutionChangeSeq || 0) + 1;
+			this.resolutionChangeSeq = seq;
+			this.isRecoveringViewingPass = false;
+			this.pendingQualityChange?.finishIntent?.();
+			this.pendingQualityChange = null;
+			this.isChangingResolution = false;
+
+			const selectedQuality = this.state.theSelectedQuality;
+			const sources = [];
+			const initialPlaying = !this.player.paused();
+
+			let i = 0;
+			while (i < this.videoResolutions[selectedQuality].src.length) {
+				sources.push({
+					src: this.videoResolutions[selectedQuality].src[i],
+				});
+				i += 1;
+			}
+
+			const needsPassRefresh =
+				'function' === typeof this.onRefreshViewingPass && sources.some((source) => isHlsSourceUrl(source.src));
+			if (!needsPassRefresh) {
+				this.beginResolutionSourceSwitch(
+					sources,
+					initialPlaying,
+					this.player.currentTime(),
+					this.player.duration()
+				);
+				return;
+			}
+
+			const playIntent = this.trackPendingPlayIntent(initialPlaying, {
+				checkPausedFallback: true,
+			});
+			this.pendingQualityChange = {
+				seq,
+				selectedQuality,
+				sources,
+				finishIntent: playIntent.finish,
+			};
+
+			Promise.resolve()
+				.then(() => this.onRefreshViewingPass())
+				.then(
+					(newPass) => {
+						const shouldResume = playIntent.finish();
+						if (this.pendingQualityChange?.seq === seq) {
+							this.pendingQualityChange = null;
+						}
+						if (seq !== this.resolutionChangeSeq || this.player.isDisposed?.()) {
+							return;
+						}
+						const latestTime = this.player.currentTime();
+						const latestDuration = this.player.duration();
+						if ('string' === typeof newPass && newPass.trim()) {
+							this.lastHlsActivityAt = Date.now();
+							this.updateHlsViewingPass(newPass);
+							const refreshedSources = this.videoResolutions[selectedQuality].src.map((src) => ({ src }));
+							this.beginResolutionSourceSwitch(
+								refreshedSources,
+								shouldResume,
+								latestTime,
+								latestDuration
+							);
+							return;
+						}
+						this.beginResolutionSourceSwitch(sources, shouldResume, latestTime, latestDuration);
+					},
+					() => {
+						const shouldResume = playIntent.finish();
+						if (this.pendingQualityChange?.seq === seq) {
+							this.pendingQualityChange = null;
+						}
+						if (seq !== this.resolutionChangeSeq || this.player.isDisposed?.()) {
+							return;
+						}
+						this.beginResolutionSourceSwitch(
+							sources,
+							shouldResume,
+							this.player.currentTime(),
+							this.player.duration()
+						);
+					}
+				);
 		}
 
 		changePlaybackSpeed() {
@@ -2939,6 +3230,15 @@ function generatePlugin(/*videojs*/) {
 		}
 
 		onError(e) {
+			const passRecoveryCooldownMs = 5000;
+			if (
+				'function' === typeof this.onRefreshViewingPass &&
+				!this.isRecoveringViewingPass &&
+				Date.now() - (this.lastPassRecoveryAt || 0) >= passRecoveryCooldownMs &&
+				this.recoverViewingPass({ resume: true, clearError: true })
+			) {
+				return;
+			}
 			if (!this.player.paused()) {
 				this.player.pause();
 			}
@@ -2987,6 +3287,9 @@ function generatePlugin(/*videojs*/) {
 			const ct = this.player.currentTime();
 			this.updateTimeDiff = ct - this.updateTime;
 			this.updateTime = ct;
+			if (!this.player.paused?.()) {
+				this.lastHlsActivityAt = Date.now();
+			}
 		}
 
 		/**
