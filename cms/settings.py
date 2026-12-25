@@ -646,6 +646,7 @@ RESTRICTED_MEDIA_TOKEN_TTL = 3600  # 1 hour
 # each valid playlist or segment request up to VIEWING_PASS_MAX_AGE.
 VIEWING_PASS_TTL = 900  # 15 minutes
 VIEWING_PASS_MAX_AGE = 14400  # 4 hours
+VIEWING_PASS_MAX_PER_SESSION = 32
 
 # Password brute-force protection
 PASSWORD_BRUTE_FORCE_MAX_ATTEMPTS = 5

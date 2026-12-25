@@ -705,6 +705,55 @@ class ViewingPassTest(TestCase):
             self.assertIsNone(token_utils.validate_viewing_pass(still_valid_pass.token, media, session_key))
             self.assertIsNone(token_utils.validate_viewing_pass(newest_pass.token, media, session_key))
 
+    @override_settings(VIEWING_PASS_TTL=300, VIEWING_PASS_MAX_AGE=600, VIEWING_PASS_MAX_PER_SESSION=2)
+    def test_per_session_pass_cap_evicts_oldest_and_keeps_newest_even_on_tied_timestamps(self):
+        media = _Media(uid_hex="vp-media-cap", password="")
+        session_key = "vp-cap-session"
+        token_utils.invalidate_media_tokens(media.uid_hex)
+        token_utils.revoke_session_tokens(_SessionWithKey(session_key))
+
+        with patch.object(token_utils.time, "time", return_value=2000.0):
+            first = token_utils.generate_viewing_pass(media, session_key)
+        with patch.object(token_utils.time, "time", return_value=2001.0):
+            second = token_utils.generate_viewing_pass(media, session_key)
+        with patch.object(token_utils.time, "time", return_value=2001.0):
+            third = token_utils.generate_viewing_pass(media, session_key)
+
+        with patch.object(token_utils.time, "time", return_value=2001.0):
+            self.assertIsNone(token_utils.validate_viewing_pass(first.token, media, session_key))
+            self.assertIsNotNone(token_utils.validate_viewing_pass(second.token, media, session_key))
+            self.assertIsNotNone(token_utils.validate_viewing_pass(third.token, media, session_key))
+
+        redis = _redis()
+        session_index_key = token_utils.VIEWING_PASS_SESSION_SET_KEY_TEMPLATE.format(
+            session_digest=token_utils._digest(f"session:{session_key}")
+        )
+        media_index_key = token_utils.VIEWING_PASS_MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
+        self.assertEqual(redis.zcard(session_index_key), 2)
+        self.assertEqual(redis.zcard(media_index_key), 2)
+
+        with (
+            override_settings(VIEWING_PASS_MAX_PER_SESSION=1),
+            patch.object(token_utils.time, "time", return_value=2001.0),
+        ):
+            fourth = token_utils.generate_viewing_pass(media, session_key)
+            self.assertIsNotNone(token_utils.validate_viewing_pass(fourth.token, media, session_key))
+            self.assertIsNone(token_utils.validate_viewing_pass(second.token, media, session_key))
+            self.assertIsNone(token_utils.validate_viewing_pass(third.token, media, session_key))
+        self.assertEqual(redis.zcard(session_index_key), 1)
+        self.assertEqual(redis.zcard(media_index_key), 1)
+
+    def test_visibility_state_change_invalidates_prior_pass_without_redis_delete(self):
+        from types import SimpleNamespace
+
+        media = SimpleNamespace(uid_hex="vp-state-change", password="", state="public")
+        viewing_pass = token_utils.generate_viewing_pass(media, SESSION)
+        self.assertIsNotNone(token_utils.validate_viewing_pass(viewing_pass.token, media, SESSION))
+
+        # Even if invalidate_media_tokens failed or raced, changing visibility rejects the prior pass.
+        media.state = "unlisted"
+        self.assertIsNone(token_utils.validate_viewing_pass(viewing_pass.token, media, SESSION))
+
     def test_validate_viewing_pass_fails_closed_when_redis_is_down(self):
         media = _Media(uid_hex="vp-closed", password="")
         viewing_pass = token_utils.generate_viewing_pass(media, SESSION)

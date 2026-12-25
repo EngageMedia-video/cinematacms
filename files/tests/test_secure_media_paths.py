@@ -196,6 +196,7 @@ class SecureMediaPathTests(TestCase):
         for state in ("private", "restricted"):
             with self.subTest(state=state):
                 Media.objects.filter(pk=self.private.pk).update(state=state, user=self.owner)
+                self.private.refresh_from_db()
                 self.assertEqual((statuses(old_client), statuses(new_client)), ({200}, {403}))
                 Media.objects.filter(pk=self.private.pk).update(user=new_owner)
                 self.assertEqual((statuses(old_client), statuses(new_client)), ({403}, {200}))

@@ -208,9 +208,11 @@ export default class VideoViewer extends React.PureComponent {
 
 		this.onVideoEnd = this.onVideoEnd.bind(this);
 		this.onVideoRestart = this.onVideoRestart.bind(this);
+		this._isMounted = false;
 	}
 
 	componentDidMount() {
+		this._isMounted = true;
 		if (this.videoSources.length) {
 			this.recommendedMedia = this.props.data.related_media.length
 				? new PlayerRecommendedMedia(
@@ -369,6 +371,7 @@ export default class VideoViewer extends React.PureComponent {
 	}
 
 	componentWillUnmount() {
+		this._isMounted = false;
 		clearTimeout(this.transitionTimer);
 		PageStore.removeListener('switched_media_auto_play', this.onUpdateMediaAutoPlay);
 		this.unsetRecommendedMedia();
@@ -796,6 +799,15 @@ export default class VideoViewer extends React.PureComponent {
 		}
 		const accessToken = typeof MediaCMS !== 'undefined' && MediaCMS.access_token ? MediaCMS.access_token : null;
 		const viewingPass = await requestViewingPass(mediaId, { accessToken });
+		const storeMediaId = MediaPageStore.get('media-id');
+		const propMediaId = this.props.data?.friendly_token;
+		if (
+			!this._isMounted ||
+			(storeMediaId && storeMediaId !== mediaId) ||
+			(propMediaId && propMediaId !== mediaId)
+		) {
+			return null;
+		}
 		MediaPageStore.setViewingPass?.(viewingPass);
 		return viewingPass.pass;
 	}

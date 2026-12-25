@@ -43,12 +43,14 @@ end
 """
 
 # Store one viewing pass and index it in sorted sets scored by expiration,
-# pruning expired pass keys as new entries are recorded.
+# pruning expired pass keys as new entries are recorded and bounding active
+# passes per session.
 _STORE_VIEWING_PASS_LUA = """
 redis.call('SETEX', KEYS[1], tonumber(ARGV[1]), ARGV[2])
 local set_ttl = tonumber(ARGV[3])
 local now_ts = tonumber(ARGV[4])
 local expires_at = tonumber(ARGV[5])
+local max_per_session = tonumber(ARGV[6]) or 0
 for i = 2, 3 do
     if redis.call('TYPE', KEYS[i])['ok'] == 'set' then
         redis.call('DEL', KEYS[i])
@@ -56,6 +58,22 @@ for i = 2, 3 do
     redis.call('ZREMRANGEBYSCORE', KEYS[i], '-inf', now_ts)
     redis.call('ZADD', KEYS[i], expires_at, KEYS[1])
     redis.call('EXPIRE', KEYS[i], set_ttl)
+end
+if max_per_session > 0 then
+    local count = redis.call('ZCARD', KEYS[3])
+    if count > max_per_session then
+        local excess = count - max_per_session
+        local candidates = redis.call('ZRANGE', KEYS[3], 0, excess)
+        local removed = 0
+        for _, key in ipairs(candidates) do
+            if key ~= KEYS[1] and removed < excess then
+                redis.call('DEL', key)
+                redis.call('ZREM', KEYS[3], key)
+                redis.call('ZREM', KEYS[2], key)
+                removed = removed + 1
+            end
+        end
+    end
 end
 return 1
 """
@@ -186,6 +204,7 @@ class RestrictedMediaRedisAdapter:
         *,
         now: float | None = None,
         expires_at: float | None = None,
+        max_per_session: int = 0,
     ) -> bool:
         now_ts = time.time() if now is None else float(now)
         expires_ts = (now_ts + set_ttl) if expires_at is None else float(expires_at)
@@ -203,6 +222,7 @@ class RestrictedMediaRedisAdapter:
                     set_ttl,
                     now_ts,
                     expires_ts,
+                    max(0, int(max_per_session)),
                 )
             )
 

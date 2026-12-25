@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useState, useEffect, useContext, useRef } from 'react';
 
 import ApiUrlContext from '../../contexts/ApiUrlContext';
 import SiteContext from '../../contexts/SiteContext';
@@ -44,6 +44,15 @@ export function VideoPlayerByPageLink(props) {
 	const [passFailed, setPassFailed] = useState(false);
 	const [retryCount, setRetryCount] = useState(0);
 	const [viewingPassExpiresIn, setViewingPassExpiresIn] = useState(null);
+	const mountedRef = useRef(true);
+	const activeVideoIdRef = useRef(null);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 
 	// Keep cache data "fresh" for one day.
 	const browserCache = new BrowserCache(site.id, 86400);
@@ -92,6 +101,7 @@ export function VideoPlayerByPageLink(props) {
 			apiRequestUrl += '?token=' + encodeURIComponent(restrictedToken);
 		}
 	}
+	activeVideoIdRef.current = videoId;
 
 	useEffect(() => {
 		let cancelled = false;
@@ -302,11 +312,15 @@ export function VideoPlayerByPageLink(props) {
 				onRefreshViewingPass={
 					videoId
 						? async () => {
+								const requestedVideoId = videoId;
 								const accessToken =
 									typeof MediaCMS !== 'undefined' && MediaCMS.access_token
 										? MediaCMS.access_token
 										: restrictedToken;
-								const viewingPass = await requestViewingPass(videoId, { accessToken });
+								const viewingPass = await requestViewingPass(requestedVideoId, { accessToken });
+								if (!mountedRef.current || activeVideoIdRef.current !== requestedVideoId) {
+									return null;
+								}
 								setViewingPassExpiresIn(viewingPass.expiresIn ?? null);
 								return viewingPass.pass;
 							}

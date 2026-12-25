@@ -259,7 +259,7 @@ class NginxConfigTests(unittest.TestCase):
         for name, passes in (
             ("mediacms.io", 2),
             ("nginx/cinematacms-metrics.conf", 2),
-            ("nginx/cinematacms-rate-limits.conf", 5),
+            ("nginx/cinematacms-rate-limits.conf", 6),
         ):
             config = (PROJECT_ROOT / "deploy" / name).read_text()
             with self.subTest(name=name):
@@ -284,7 +284,7 @@ class NginxConfigTests(unittest.TestCase):
             if target != "cinematacms_ws"
         ]
 
-        self.assertEqual(len(targets), 11)
+        self.assertEqual(len(targets), 12)
         self.assertEqual({upstreams[target] for target in targets}, {gunicorn_bind()})
 
     def test_the_application_reads_its_client_headers_from_nginx_variables(self):
@@ -422,13 +422,14 @@ class NginxConfigTests(unittest.TestCase):
         used_zones = re.findall(r"limit_req\s+zone=(\w+)", rate_limits)
 
         self.assertEqual(set(used_zones), zones)
-        self.assertEqual(len(used_zones), 5)
+        self.assertEqual(len(used_zones), 6)
         self.assertIn("limit_req_status 429;", http_policy)
         self.assertEqual(site_config.count("include /etc/nginx/snippets/cinematacms-rate-limits.conf;"), 2)
         for location in (
             "location = /view",
             "/actions$",
             "/password$",
+            "/viewing-pass$",
             "^/media/(hls|encoded|original/user)/",
             "/keys/",
         ):

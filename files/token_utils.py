@@ -46,6 +46,10 @@ def _get_viewing_pass_max_age():
     return getattr(settings, "VIEWING_PASS_MAX_AGE", 14400)
 
 
+def _get_viewing_pass_max_per_session():
+    return max(1, int(getattr(settings, "VIEWING_PASS_MAX_PER_SESSION", 32)))
+
+
 def _get_brute_force_max_attempts():
     return getattr(settings, "PASSWORD_BRUTE_FORCE_MAX_ATTEMPTS", 5)
 
@@ -163,6 +167,7 @@ def generate_viewing_pass(media, session_key: str) -> ViewingPass:
     payload = json.dumps(
         {
             "media": media.uid_hex,
+            "state": str(getattr(media, "state", "")),
             "password_version": _password_version(media),
             "purpose": VIEWING_PURPOSE,
             "session": session_digest,
@@ -185,6 +190,7 @@ def generate_viewing_pass(media, session_key: str) -> ViewingPass:
         max_age,
         now=now,
         expires_at=expires_at,
+        max_per_session=_get_viewing_pass_max_per_session(),
     ):
         raise ConnectionError("viewing pass storage is unavailable")
 
@@ -218,6 +224,7 @@ def validate_viewing_pass(token: str | None, media, session_key: str | None) -> 
         and bool(session_key)
         and data.get("purpose") == VIEWING_PURPOSE
         and _matches_media(data, media)
+        and hmac.compare_digest(str(data.get("state", "")), str(getattr(media, "state", "")))
         and hmac.compare_digest(str(data.get("session", "")), session_digest)
         and remaining_max > 0
     )

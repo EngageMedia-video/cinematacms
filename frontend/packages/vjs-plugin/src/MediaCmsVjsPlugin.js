@@ -2832,6 +2832,35 @@ function generatePlugin(/*videojs*/) {
 			);
 		}
 
+		trackPendingPlayIntent(initialPlaying, { checkPausedFallback = false } = {}) {
+			let desiredPlaying = Boolean(initialPlaying);
+			let sawEvent = false;
+			const onPlay = () => {
+				sawEvent = true;
+				desiredPlaying = true;
+			};
+			const onPause = () => {
+				sawEvent = true;
+				desiredPlaying = false;
+			};
+			if ('function' === typeof this.player.on) {
+				this.player.on('play', onPlay);
+				this.player.on('pause', onPause);
+			}
+			return {
+				finish: () => {
+					if ('function' === typeof this.player.off) {
+						this.player.off('play', onPlay);
+						this.player.off('pause', onPause);
+					}
+					if (!sawEvent && checkPausedFallback && 'function' === typeof this.player.paused) {
+						return !this.player.paused();
+					}
+					return desiredPlaying;
+				},
+			};
+		}
+
 		recoverViewingPass({ resume = true, clearError = false } = {}) {
 			if ('function' !== typeof this.onRefreshViewingPass || this.isRecoveringViewingPass) {
 				return false;
@@ -2843,17 +2872,20 @@ function generatePlugin(/*videojs*/) {
 
 			const seq = (this.resolutionChangeSeq || 0) + 1;
 			this.resolutionChangeSeq = seq;
+			this.activeRecoverySeq = seq;
 			this.isRecoveringViewingPass = true;
 			this.lastPassRecoveryAt = Date.now();
 
-			const currentTime = this.player.currentTime();
-			const duration = this.player.duration();
+			const playIntent = this.trackPendingPlayIntent(resume);
 
 			Promise.resolve()
 				.then(() => this.onRefreshViewingPass())
 				.then(
 					(newPass) => {
-						this.isRecoveringViewingPass = false;
+						const shouldResume = playIntent.finish();
+						if (this.activeRecoverySeq === seq) {
+							this.isRecoveringViewingPass = false;
+						}
 						if (seq !== this.resolutionChangeSeq || this.player.isDisposed?.()) {
 							return;
 						}
@@ -2864,11 +2896,15 @@ function generatePlugin(/*videojs*/) {
 								this.player.error(null);
 							}
 							this.isChangingResolution = true;
-							this.wasPlayingOnResolutionChange = Boolean(resume);
+							this.wasPlayingOnResolutionChange = shouldResume;
 							this.hadStartedOnResolutionChange = true;
 							this.player.trigger('sourceswitchstart');
 							const refreshedSrc = replaceViewingPassInUrl(currentSrc, newPass);
-							this.applyVideoResolutionSources([{ src: refreshedSrc }], currentTime, duration);
+							this.applyVideoResolutionSources(
+								[{ src: refreshedSrc }],
+								this.player.currentTime(),
+								this.player.duration()
+							);
 							return;
 						}
 						if (clearError) {
@@ -2879,8 +2915,14 @@ function generatePlugin(/*videojs*/) {
 						}
 					},
 					() => {
-						this.isRecoveringViewingPass = false;
-						if (clearError && !this.player.isDisposed?.()) {
+						playIntent.finish();
+						if (this.activeRecoverySeq === seq) {
+							this.isRecoveringViewingPass = false;
+						}
+						if (seq !== this.resolutionChangeSeq || this.player.isDisposed?.()) {
+							return;
+						}
+						if (clearError) {
 							if (!this.player.paused()) {
 								this.player.pause();
 							}
@@ -2924,14 +2966,13 @@ function generatePlugin(/*videojs*/) {
 		changeVideoResolution() {
 			const seq = (this.resolutionChangeSeq || 0) + 1;
 			this.resolutionChangeSeq = seq;
+			this.isRecoveringViewingPass = false;
 			this.isChangingResolution = true;
 			// Listeners such as analytics ignore the pause, seek and resume this reload causes.
 			this.player.trigger('sourceswitchstart');
 
 			const selectedQuality = this.state.theSelectedQuality;
 			const sources = [];
-			const currentTime = this.player.currentTime();
-			const duration = this.player.duration();
 
 			this.wasPlayingOnResolutionChange = !this.player.paused();
 			this.hadStartedOnResolutionChange = this.player.hasStarted();
@@ -2955,31 +2996,41 @@ function generatePlugin(/*videojs*/) {
 			const needsPassRefresh =
 				'function' === typeof this.onRefreshViewingPass && sources.some((source) => isHlsSourceUrl(source.src));
 			if (!needsPassRefresh) {
-				this.applyVideoResolutionSources(sources, currentTime, duration);
+				this.applyVideoResolutionSources(sources, this.player.currentTime(), this.player.duration());
 				return;
 			}
+
+			const playIntent = this.trackPendingPlayIntent(this.wasPlayingOnResolutionChange, {
+				checkPausedFallback: true,
+			});
 
 			Promise.resolve()
 				.then(() => this.onRefreshViewingPass())
 				.then(
 					(newPass) => {
+						const shouldResume = playIntent.finish();
 						if (seq !== this.resolutionChangeSeq || this.player.isDisposed?.()) {
 							return;
 						}
+						this.wasPlayingOnResolutionChange = shouldResume;
+						const latestTime = this.player.currentTime();
+						const latestDuration = this.player.duration();
 						if ('string' === typeof newPass && newPass.trim()) {
 							this.lastHlsActivityAt = Date.now();
 							this.updateHlsViewingPass(newPass);
 							const refreshedSources = this.videoResolutions[selectedQuality].src.map((src) => ({ src }));
-							this.applyVideoResolutionSources(refreshedSources, currentTime, duration);
+							this.applyVideoResolutionSources(refreshedSources, latestTime, latestDuration);
 							return;
 						}
-						this.applyVideoResolutionSources(sources, currentTime, duration);
+						this.applyVideoResolutionSources(sources, latestTime, latestDuration);
 					},
 					() => {
+						const shouldResume = playIntent.finish();
 						if (seq !== this.resolutionChangeSeq || this.player.isDisposed?.()) {
 							return;
 						}
-						this.applyVideoResolutionSources(sources, currentTime, duration);
+						this.wasPlayingOnResolutionChange = shouldResume;
+						this.applyVideoResolutionSources(sources, this.player.currentTime(), this.player.duration());
 					}
 				);
 		}
