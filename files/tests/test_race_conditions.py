@@ -957,6 +957,32 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertEqual(Media.objects.get(pk=media.pk).state, "public")
         self.assertTrue(invalidate.called, "permission cache was not invalidated for a persisted state")
 
+    def test_a_refresh_from_a_partial_queryset_keeps_an_edited_owner(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        loaded = Media.objects.get(pk=media.pk)
+        loaded.user = new_owner
+
+        loaded.refresh_from_db(from_queryset=Media.objects.only("title"))
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
+            loaded.save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).user, new_owner)
+        self.assertTrue(invalidate.called, "permission cache was not invalidated for a new owner")
+
+    def test_an_owner_set_after_a_refresh_from_a_full_queryset_is_written(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        loaded = Media.objects.get(pk=media.pk)
+        media.user = new_owner
+        media.save()
+        loaded.refresh_from_db(from_queryset=Media.objects.all())
+
+        loaded.user = self.user
+        loaded.save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).user, self.user)
+
     def test_a_full_save_of_an_instance_built_from_values_writes_its_owner(self):
         new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
         media = create_test_media(self.user, title="original")

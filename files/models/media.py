@@ -460,14 +460,20 @@ class Media(models.Model):
     def refresh_from_db(self, using=None, fields=None, from_queryset=None):
         """Reload columns, and record the reloaded values as the ones save() compares against.
 
-        Django also loads a deferred column through this method.
+        Django also loads a deferred column through this method. Both fields and
+        from_queryset can leave a column out, and an edit to that column must still
+        read as an edit. A placeholder marks which columns Django did not reload.
         """
-        if fields is not None:
-            fields = set(fields)
-        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
-        reloaded = self._ORIGINAL_FIELDS.intersection(self.__dict__)
-        if fields is not None:
-            reloaded = reloaded.intersection(fields | ({"user_id"} if "user" in fields else set()))
+        values = vars(self)
+        before = {name: values[name] for name in self._ORIGINAL_FIELDS.intersection(values)}
+        placeholder = object()
+        values.update(dict.fromkeys(before, placeholder))
+        try:
+            super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        finally:
+            kept = {name: value for name, value in before.items() if values[name] is placeholder}
+            values.update(kept)
+        reloaded = self._ORIGINAL_FIELDS.intersection(values).difference(kept)
         self._record_originals(self, reloaded)
         self._skipped_originals -= reloaded
 
