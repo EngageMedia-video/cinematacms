@@ -506,13 +506,16 @@ class Media(models.Model):
         A full save from an instance loaded before that writer ran would write the old
         value back: an old report count, or an empty Published record that would let
         Published be recorded twice. Deferred columns stay out, as in Django's own
-        deferred save.
+        deferred save. So does an owner this instance loaded and did not change, or
+        the save would undo an owner change made since.
         """
         deferred = self.get_deferred_fields()
+        kept_owner = not self._state.adding and self.user_id == self._original("user_id")  # pyright: ignore[reportAttributeAccessIssue]
+        skipped = self._SINGLE_WRITER_COLUMNS | ({"user"} if kept_owner else set())
         return frozenset(
             field.name
             for field in self._meta.concrete_fields
-            if not field.primary_key and field.attname not in deferred and field.name not in self._SINGLE_WRITER_COLUMNS
+            if not field.primary_key and field.attname not in deferred and field.name not in skipped
         )
 
     def _updates_stored_row(self, force_insert):

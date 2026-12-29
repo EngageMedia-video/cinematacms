@@ -873,6 +873,45 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertTrue(invalidate.called, "permission cache was not invalidated on a full save")
         self.assertEqual(Media.objects.get(pk=media.pk).state, "public")
 
+    def test_a_full_save_from_before_an_owner_change_keeps_the_new_owner(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        stale = Media.objects.get(pk=media.pk)
+        media.user = new_owner
+        media.save()
+
+        stale.title = "edited"
+        stale.save()
+
+        stored = Media.objects.get(pk=media.pk)
+        self.assertEqual(stored.user, new_owner)
+        self.assertEqual(stored.title, "edited")
+
+    def test_a_full_save_writes_the_owner_it_changed(self):
+        first, second = (
+            User.objects.create_user(username=name, email=f"{name}@example.com") for name in ("first", "second")
+        )
+        media = create_test_media(self.user, title="original")
+        stale = Media.objects.get(pk=media.pk)
+        media.user = first
+        media.save()
+
+        stale.user = second
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
+            stale.save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).user, second)
+        self.assertTrue(invalidate.called, "permission cache was not invalidated for a new owner")
+
+    def test_a_full_save_of_an_instance_built_from_values_writes_its_owner(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        values = {field.attname: getattr(media, field.attname) for field in media._meta.concrete_fields}
+
+        Media(**{**values, "user_id": new_owner.pk}).save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).user, new_owner)
+
     def test_explicitly_scoped_save_of_state_still_fires_its_hooks(self):
         """A caller that does persist state must still get its hooks."""
         media = create_test_media(self.user, title="original", state="private")
