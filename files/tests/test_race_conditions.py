@@ -903,6 +903,60 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertEqual(Media.objects.get(pk=media.pk).user, second)
         self.assertTrue(invalidate.called, "permission cache was not invalidated for a new owner")
 
+    def test_an_owner_set_after_a_refresh_is_written(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        loaded = Media.objects.get(pk=media.pk)
+        media.user = new_owner
+        media.save()
+        loaded.refresh_from_db()
+
+        loaded.user = self.user
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
+            loaded.save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).user, self.user)
+        self.assertTrue(invalidate.called, "permission cache was not invalidated for a new owner")
+
+    def test_a_full_save_keeps_the_new_owner_when_the_owner_was_loaded_late(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        stale = Media.objects.defer("user").get(pk=media.pk)
+        self.assertEqual(stale.user_id, self.user.pk)
+        media.user = new_owner
+        media.save()
+
+        stale.title = "edited"
+        stale.save()
+
+        stored = Media.objects.get(pk=media.pk)
+        self.assertEqual(stored.user, new_owner)
+        self.assertEqual(stored.title, "edited")
+
+    def test_a_save_after_a_refresh_does_not_repeat_another_saves_change(self):
+        media = create_test_media(self.user, title="original", state="private")
+        loaded = Media.objects.get(pk=media.pk)
+        media.state = "public"
+        media.save()
+        loaded.refresh_from_db()
+
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
+            loaded.save()
+
+        self.assertFalse(invalidate.called, "permission cache invalidated for a change this save did not make")
+
+    def test_refreshing_one_field_keeps_an_edit_to_another(self):
+        media = create_test_media(self.user, title="original", state="private")
+        loaded = Media.objects.get(pk=media.pk)
+        loaded.state = "public"
+
+        loaded.refresh_from_db(fields=["title"])
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
+            loaded.save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).state, "public")
+        self.assertTrue(invalidate.called, "permission cache was not invalidated for a persisted state")
+
     def test_a_full_save_of_an_instance_built_from_values_writes_its_owner(self):
         new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
         media = create_test_media(self.user, title="original")

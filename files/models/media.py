@@ -457,6 +457,20 @@ class Media(models.Model):
     def _record_originals(self, source, field_names):
         self._originals = {**self._originals, **{name: getattr(source, name) for name in field_names}}
 
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        """Reload columns, and record the reloaded values as the ones save() compares against.
+
+        Django also loads a deferred column through this method.
+        """
+        if fields is not None:
+            fields = set(fields)
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        reloaded = self._ORIGINAL_FIELDS.intersection(self.__dict__)
+        if fields is not None:
+            reloaded = reloaded.intersection(fields | ({"user_id"} if "user" in fields else set()))
+        self._record_originals(self, reloaded)
+        self._skipped_originals -= reloaded
+
     def mark_as_stored(self, *field_names):
         """Treat the current values of these columns as stored, so save() does not read them as edits."""
         self._record_originals(self, field_names)
