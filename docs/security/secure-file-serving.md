@@ -135,6 +135,14 @@ A correct password gives the visitor an access token for that film. File request
 2. **Query Parameter**: The token can be passed as `?token=`. Playlists for restricted films add it to each video segment address
 3. **Privileged Access**: The owner, editors, managers and curators need no password
 
+A token works only in the browser session that received it. It ends at the first of these:
+
+- 30 minutes without use (`RESTRICTED_MEDIA_TOKEN_TTL`). Each use starts the 30 minutes again.
+- 6 hours after it was issued (`RESTRICTED_MEDIA_TOKEN_MAX_AGE`), even in the middle of a film. The visitor then enters the password again.
+- The visitor signs out, or the film gets a new password, visibility or owner.
+
+Permission results are cached for up to a minute, so either time limit can be up to a minute off.
+
 ### Requests From Other Sites
 
 Any site may embed the Cinemata player. No other site may load the film itself from this server. Django refuses film files (`hls/`, `encoded/`, `original/user/`, except images) and keys with `403` when the `Referer` names a site other than the requested host, `FRONTEND_HOST` or `CORS_ALLOWED_ORIGINS`. Without a `Referer`, it refuses only what the browser marks as `Sec-Fetch-Site: cross-site`. Apps and players that send neither header still work.

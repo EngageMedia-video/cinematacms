@@ -390,7 +390,7 @@ class Media(models.Model):
     allow_whisper_transcribe = models.BooleanField("Transcribe auto-detected language", default=False)
     allow_whisper_transcribe_and_translate = models.BooleanField("Translate to English", default=False)
     # The columns save() compares against their value at load time.
-    _ORIGINAL_FIELDS = frozenset({"thumbnail_time", "uploaded_poster", "state", "password", "is_encrypted"})
+    _ORIGINAL_FIELDS = frozenset({"thumbnail_time", "uploaded_poster", "state", "password", "is_encrypted", "user_id"})
     # The stored value of each recorded _ORIGINAL_FIELDS column. Replaced, never
     # changed in place, so a copy of an instance keeps its own record. Class-level
     # defaults cover an instance unpickled without running __init__.
@@ -745,10 +745,12 @@ class Media(models.Model):
         else:
             self._write_row(inserts_row, **django_save_options)
         self._remove_replaced_files(replaced_thumbnail_files)
-        # Invalidate permission cache if state or password changed
+        # Invalidate permission cache if state, password or owner changed
         state_changed = persists("state") and self.state != self._original("state")
         password_changed = persists("password") and self.password != self._original("password")
-        if self.pk and (state_changed or password_changed):
+        owner_id = self.user_id  # pyright: ignore[reportAttributeAccessIssue]
+        owner_changed = (persists("user") or persists("user_id")) and owner_id != self._original("user_id")
+        if self.pk and (state_changed or password_changed or owner_changed):
             self._invalidate_permission_cache()
             # Also run on commit.
             if transaction.get_connection().in_atomic_block:
@@ -757,6 +759,8 @@ class Media(models.Model):
                 self.mark_as_stored("state")
             if password_changed:
                 self.mark_as_stored("password")
+            if owner_changed:
+                self.mark_as_stored("user_id")
         # Re-generate HLS if encryption was toggled (guard against None on first save)
         if (
             self.pk
@@ -952,7 +956,7 @@ class Media(models.Model):
     def _invalidate_permission_cache(self):
         """
         Invalidate cached permissions and access tokens when media permissions change.
-        Called automatically when media state or password changes.
+        Called automatically when media state, password or owner changes.
         """
         if getattr(settings, "ENABLE_PERMISSION_CACHE", True):
             try:

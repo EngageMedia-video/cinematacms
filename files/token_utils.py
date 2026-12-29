@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import secrets
+import time
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -33,7 +34,11 @@ TOKEN_KEY_PREFIX = getattr(settings, "MEDIA_TOKEN_KEY_PREFIX", "cinemata_media_t
 
 
 def _get_token_ttl():
-    return getattr(settings, "RESTRICTED_MEDIA_TOKEN_TTL", 3600)
+    return getattr(settings, "RESTRICTED_MEDIA_TOKEN_TTL", 1800)
+
+
+def _get_token_max_age():
+    return getattr(settings, "RESTRICTED_MEDIA_TOKEN_MAX_AGE", 21600)
 
 
 def _get_brute_force_max_attempts():
@@ -105,8 +110,11 @@ def _load_payload(data_raw):
 
 
 def _matches_media(data: dict, media) -> bool:
-    return hmac.compare_digest(str(data.get("media", "")), media.uid_hex) and hmac.compare_digest(
-        str(data.get("password_version", "")), _password_version(media)
+    # The password and owner are compared too, so a token issued while either was changing does not survive it.
+    return (
+        hmac.compare_digest(str(data.get("media", "")), media.uid_hex)
+        and hmac.compare_digest(str(data.get("password_version", "")), _password_version(media))
+        and data.get("owner") == media.user_id
     )
 
 
@@ -131,11 +139,14 @@ def generate_embed_token(media) -> str:
 
 def _store_token(media, fields: dict) -> str:
     token = secrets.token_urlsafe(32)
+    max_age = _get_token_max_age()
     data = json.dumps(
         {
             "media": media.uid_hex,
             "password_version": _password_version(media),
+            "owner": media.user_id,
             "created_at": datetime.now(UTC).isoformat(),
+            "expires_at": time.time() + max_age,
             **fields,
         }
     )
@@ -144,7 +155,7 @@ def _store_token(media, fields: dict) -> str:
     media_set_key = MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
 
     ttl = _get_token_ttl()
-    if not restricted_media_redis.store_token(access_key, media_set_key, data, ttl):
+    if not restricted_media_redis.store_token(access_key, media_set_key, data, min(ttl, max_age), set_ttl=ttl):
         # Fail closed loudly: callers report a server error instead of issuing
         # a token that cannot validate later.
         raise ConnectionError("restricted media token storage is unavailable")
@@ -152,10 +163,16 @@ def _store_token(media, fields: dict) -> str:
     return token
 
 
+def _seconds_left(data: dict | None) -> float:
+    """Time until a token's fixed end, which use never moves. Zero or less once it has ended."""
+    expires_at = data.get("expires_at") if data else None
+    return expires_at - time.time() if isinstance(expires_at, (int, float)) else 0
+
+
 def validate_token(token: str | None, media, session_key: str | None) -> bool:
     """Check that a token unlocks this media for this browser session.
 
-    A valid token's life is extended on use. Raises
+    A valid token's life is extended on use, up to its fixed end. Raises
     AuthenticationDependencyUnavailable if Redis is unavailable.
     """
     if not token:
@@ -169,8 +186,10 @@ def validate_token(token: str | None, media, session_key: str | None) -> bool:
         record_authentication_failure("restricted_media", "media_token", "dependency_unavailable")
         raise
 
+    seconds_left = _seconds_left(data)
     valid = (
         data is not None
+        and seconds_left > 0
         and bool(session_key)
         and data.get("purpose") == PAGE_PURPOSE
         and _matches_media(data, media)
@@ -182,7 +201,8 @@ def validate_token(token: str | None, media, session_key: str | None) -> bool:
 
     media_set_key = MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex)
     # Best effort: the token is already valid, so a failed renewal does not refuse it.
-    restricted_media_redis.refresh_token(access_key, media_set_key, _get_token_ttl())
+    ttl = _get_token_ttl()
+    restricted_media_redis.refresh_token(access_key, media_set_key, max(1, min(ttl, int(seconds_left))), set_ttl=ttl)
     return True
 
 
