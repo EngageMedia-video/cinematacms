@@ -93,6 +93,7 @@ INSTALLED_APPS = [
     "notifications.apps.NotificationsConfig",
     "email_delivery.apps.EmailDeliveryConfig",
     "events.apps.EventsConfig",
+    "screenings.apps.ScreeningsConfig",
     "mptt",
     "crispy_forms",
     "crispy_forms_bootstrap2",

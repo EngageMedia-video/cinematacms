@@ -1,0 +1,63 @@
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.db.utils import DataError
+from django.test import TestCase
+from django.utils import timezone
+
+from screenings.models import ParticipantRole, Reaction, Screening
+
+from .helpers import create_screening, invite_account
+
+
+class ScreeningTests(TestCase):
+    def test_the_database_rejects_values_outside_the_rules(self):
+        for fields in ({"seat_cap": 0}, {"doors_open_minutes": 20}):
+            with self.subTest(fields=fields), self.assertRaises(IntegrityError), transaction.atomic():
+                create_screening(**fields)
+
+        create_screening(seat_cap=1, doors_open_minutes=0)
+        create_screening(doors_open_minutes=30)
+
+    def test_the_time_zone_is_an_iana_name(self):
+        create_screening(timezone="Asia/Jakarta").full_clean()
+
+        for name in ("Asia/Atlantis", "+08:00", "../etc/passwd", ""):
+            with self.subTest(name=name), self.assertRaises(ValidationError) as raised:
+                create_screening(timezone=name).full_clean()
+            self.assertEqual(list(raised.exception.message_dict), ["timezone"])
+
+    def test_a_publication_time_belongs_to_a_published_screening(self):
+        now = timezone.now()
+        create_screening(status="published", published_at=now)
+
+        for fields in ({"status": "published"}, {"status": "draft", "published_at": now}):
+            with self.subTest(fields=fields), self.assertRaises(IntegrityError), transaction.atomic():
+                create_screening(**fields)
+
+    def test_each_screening_gets_its_own_stream_key(self):
+        first, second = create_screening(), create_screening()
+
+        self.assertGreaterEqual(len(first.stream_key), 32)
+        self.assertNotEqual(first.stream_key, second.stream_key)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Screening.objects.filter(pk=second.pk).update(stream_key=first.stream_key)
+
+
+class ChatAndReactionTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.viewer = invite_account(create_screening())
+
+    def test_a_message_has_at_most_500_characters(self):
+        self.viewer.chat_messages.create(author_role=ParticipantRole.VIEWER, body="é" * 500)
+
+        with self.assertRaises(DataError), transaction.atomic():
+            self.viewer.chat_messages.create(author_role=ParticipantRole.VIEWER, body="é" * 501)
+
+    def test_only_the_nine_emoji_are_stored(self):
+        for emoji in ("❤️", "👏", "😢", "🔥", "😮", "✊", "😂", "🙏", "💯"):
+            Reaction.objects.create(participant=self.viewer, emoji=emoji)
+
+        for emoji in ("👍", "love", ""):
+            with self.subTest(emoji=emoji), self.assertRaises(IntegrityError), transaction.atomic():
+                Reaction.objects.create(participant=self.viewer, emoji=emoji)

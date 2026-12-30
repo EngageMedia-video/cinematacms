@@ -69,7 +69,7 @@ dev = [
 
 [tool.coverage.run]
 branch = true
-source = ["actions", "cms", "email_delivery", "events", "files", "notifications", "uploader", "users"]
+source = ["actions", "cms", "email_delivery", "events", "files", "notifications", "screenings", "uploader", "users"]
 
 [tool.coverage.report]
 omit = ["*/migrations/*", "*/tests/*", "*/tests.py", "*/tests_*.py", "*/test_*.py"]
