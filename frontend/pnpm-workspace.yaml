@@ -14,15 +14,16 @@ overrides:
   domutils: 4.1.2
   flux>react:peer: ^19.2.4
   follow-redirects: 1.16.2
-  glob: 14.0.7
+  # fantasticon and svgicons2svgfont still ask for glob 13 and 11; the fix for GHSA-ph72-6qx5-m2gq starts at 15.0.5.
+  glob: 15.0.14
   handlebars: 4.7.10
   ip-address: 10.7.5
   lodash: 4.18.1
-  minimatch: 11.0.10
+  minimatch: 11.0.26
   # anymatch and vite-plugin-static-copy need picomatch 2.
   picomatch@^4: 4.0.7
   postcss: 8.5.35
-  tar: 8.1.3
+  tar: 8.2.2
 
 allowBuilds:
   '@parcel/watcher': true
