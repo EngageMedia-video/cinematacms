@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from django.apps import apps
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -26,9 +28,15 @@ class ScreeningsAdminTests(TestCase):
         cls.screening = create_screening()
         cls.link = create_invite_batch(cls.screening, size=1, created_by=cls.superuser).links.get()
         guest = redeem(cls.link)
-        film = create_test_media(cls.superuser)
-        ProgrammeSegment.objects.create(screening=cls.screening, position=1, kind="film", media=film)
-        FilmPermission.objects.create(screening=cls.screening, media=film)
+        cls.film = create_test_media(cls.superuser)
+        ProgrammeSegment.objects.create(screening=cls.screening, position=1, kind="film", media=cls.film)
+        cls.permission = FilmPermission.objects.create(
+            screening=cls.screening,
+            media=cls.film,
+            approved_visibility="restricted",
+            approved_by=cls.superuser,
+            approved_at=datetime(2027, 1, 10, 9, 0, tzinfo=UTC),
+        )
         Seat.objects.create(participant=guest, device_digest="a" * 64)
         guest.chat_messages.create(author_role=ParticipantRole.VIEWER, body="Hello")
         Reaction.objects.create(participant=guest, emoji="👏")
@@ -59,6 +67,36 @@ class ScreeningsAdminTests(TestCase):
         for model in ("invitebatch", "invitelink"):
             with self.subTest(model=model):
                 self.assertEqual(self.client.get(reverse(f"admin:screenings_{model}_add")).status_code, 403)
+
+    def test_an_approval_stays_with_the_film_and_screening_it_was_given_for(self):
+        other_film = create_test_media(self.superuser)
+        other_screening = create_screening()
+        form = {
+            "screening": other_screening.pk,
+            "media": other_film.pk,
+            "approved_visibility": "restricted",
+            "approved_by": self.superuser.pk,
+            "approved_at_0": "2027-01-10",
+            "approved_at_1": "09:00:00",
+            "downloads_disabled": "on",
+        }
+
+        response = self.client.post(reverse("admin:screenings_filmpermission_change", args=[self.permission.pk]), form)
+
+        self.assertEqual(response.status_code, 302)
+        self.permission.refresh_from_db()
+        self.assertEqual(self.permission.media, self.film)
+        self.assertEqual(self.permission.screening, self.screening)
+        self.assertEqual(self.permission.approved_visibility, "restricted")
+
+    def test_a_new_film_permission_names_its_film_and_screening(self):
+        other_film = create_test_media(self.superuser)
+        form = {"screening": self.screening.pk, "media": other_film.pk, "downloads_disabled": "on"}
+
+        response = self.client.post(reverse("admin:screenings_filmpermission_add"), form)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(FilmPermission.objects.filter(screening=self.screening, media=other_film).exists())
 
     def test_the_stream_key_and_the_invite_token_are_not_shown(self):
         screening = self.client.get(reverse("admin:screenings_screening_change", args=[self.screening.pk]))

@@ -46,6 +46,10 @@ class FilmPermissionAdmin(admin.ModelAdmin):
     search_fields = ["screening__title", "media__title"]
     raw_id_fields = ["screening", "media", "approved_by"]
 
+    def get_readonly_fields(self, request, obj=None):
+        # An approval is for one film in one Screening, so a saved row keeps both.
+        return ["screening", "media"] if obj else []
+
 
 @admin.register(Participant)
 class ParticipantAdmin(admin.ModelAdmin):
