@@ -79,6 +79,7 @@ class Screening(models.Model):
     stream_key = models.CharField(max_length=64, unique=True, default=generate_stream_key, editable=False)
     stream_tested_at = models.DateTimeField(null=True, blank=True)
     # Only create_invite_batch() raises this, so the number of a deleted batch is never reused.
+    # save() writes it only when update_fields names it.
     last_batch_number = models.PositiveIntegerField(default=0, editable=False)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
@@ -101,6 +102,17 @@ class Screening(models.Model):
 
     def __str__(self):
         return self.title
+
+    def save(self, **kwargs):
+        # An instance loaded before a batch was created still holds the old counter, and a full save
+        # would write it back. So a save of a stored Screening leaves the counter out unless it is named.
+        if kwargs.get("update_fields") is None and not self._state.adding and not kwargs.get("force_insert"):
+            kwargs["update_fields"] = [
+                field.name
+                for field in self._meta.concrete_fields
+                if not field.primary_key and field.name != "last_batch_number"
+            ]
+        super().save(**kwargs)
 
     @property
     def seats_occupied(self):

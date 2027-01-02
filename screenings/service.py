@@ -32,8 +32,8 @@ def create_invite_batch(screening, *, size, label="", created_by):
     if not 1 <= size <= MAX_BATCH_SIZE:
         raise InvalidBatchSize(f"A batch holds 1 to {MAX_BATCH_SIZE} links, not {size}.")
     with transaction.atomic():
-        # Locks the row and reloads the caller's instance, so that a later save() of it cannot
-        # write back an old last_batch_number.
+        # Locks the row and reads the counter and the seat cap as they are now. Screening.save() keeps
+        # an instance that was loaded earlier from writing an old counter back.
         screening.refresh_from_db(
             fields=["seat_cap", "last_batch_number"], from_queryset=Screening.objects.select_for_update()
         )

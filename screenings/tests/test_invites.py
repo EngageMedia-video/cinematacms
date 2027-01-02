@@ -105,6 +105,16 @@ class InviteBatchCreationTests(InviteTestCase):
 
         self.assertEqual(self.create_batch(1, screening=Screening.objects.get(pk=self.screening.pk)).number, 2)
 
+    def test_a_save_of_a_screening_loaded_before_the_batch_keeps_the_numbering(self):
+        loaded_earlier = Screening.objects.get(pk=self.screening.pk)
+        self.assertEqual(self.create_batch(1).number, 1)
+
+        loaded_earlier.title = "New title"
+        loaded_earlier.save()
+
+        self.assertEqual(Screening.objects.get(pk=self.screening.pk).title, "New title")
+        self.assertEqual(self.create_batch(1).number, 2)
+
     def test_a_size_outside_1_to_5000_creates_nothing(self):
         screening = create_screening(seat_cap=6000)
         for size in (0, 5001):
