@@ -774,8 +774,7 @@ class Media(models.Model):
         # Invalidate permission cache if state, password or owner changed
         state_changed = persists("state") and self.state != self._original("state")
         password_changed = persists("password") and self.password != self._original("password")
-        owner_id = self.user_id  # pyright: ignore[reportAttributeAccessIssue]
-        owner_changed = (persists("user") or persists("user_id")) and owner_id != self._original("user_id")
+        owner_changed = (persists("user") or persists("user_id")) and self.user_id != self._original("user_id")  # pyright: ignore[reportAttributeAccessIssue]
         if self.pk and (state_changed or password_changed or owner_changed):
             self._invalidate_permission_cache()
             # Also run on commit.

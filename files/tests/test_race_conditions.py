@@ -945,6 +945,14 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertNotIn("user", columns)
         self.assertIn("user_id", stale.get_deferred_fields())
 
+    def test_a_save_that_writes_no_column_does_not_load_a_deferred_owner(self):
+        media = create_test_media(self.user, title="original")
+        stale = Media.objects.defer("user").get(pk=media.pk)
+
+        stale.save(update_fields=[])
+
+        self.assertIn("user_id", stale.get_deferred_fields())
+
     def test_a_save_after_a_refresh_does_not_repeat_another_saves_change(self):
         media = create_test_media(self.user, title="original", state="private")
         loaded = Media.objects.get(pk=media.pk)
