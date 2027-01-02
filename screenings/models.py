@@ -257,8 +257,8 @@ class InviteBatch(models.Model):
 
     @property
     def retained_count(self):
-        """How many links were redeemed. They keep their places after a revocation."""
-        return self.links.filter(participant__isnull=False).count()
+        """How many places the batch still holds once it is revoked: one for each guest who is a viewer and not removed."""
+        return self.links.filter(participant__role=ParticipantRole.VIEWER, participant__removed_at__isnull=True).count()
 
     def revoke(self, by):
         InviteBatch.objects.filter(pk=self.pk, revoked_at__isnull=True).update(revoked_at=timezone.now(), revoked_by=by)

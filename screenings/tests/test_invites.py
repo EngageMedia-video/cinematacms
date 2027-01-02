@@ -187,6 +187,18 @@ class RevocationTests(InviteTestCase):
         self.assertEqual([link.is_usable for link in self.links(batch)], [True, True, False, False, False])
         self.assertEqual(self.screening.free_places, 48)
 
+    def test_a_revoked_batch_holds_a_place_only_for_its_viewers_who_were_not_removed(self):
+        batch = self.create_batch(4)
+        viewer, removed, moderator = (redeem(link) for link in self.links(batch)[:3])
+        Participant.objects.filter(pk=removed.pk).update(removed_at=timezone.now())
+        Participant.objects.filter(pk=moderator.pk).update(role=ParticipantRole.MODERATOR)
+
+        batch.revoke(self.organiser)
+
+        self.assertEqual(batch.retained_count, 1)
+        self.assertEqual(self.screening.places_allocated, 1)
+        self.assertIsNone(viewer.removed_at)
+
     def test_a_second_revocation_changes_nothing(self):
         batch = self.create_batch(1)
         stale = InviteBatch.objects.get(pk=batch.pk)
