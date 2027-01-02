@@ -114,8 +114,11 @@ class ChatMessageAdmin(admin.ModelAdmin):
     list_select_related = ["author", "screening"]
     search_fields = ["body", "author__display_name"]
     raw_id_fields = ["author", "deleted_by"]
-    # Always the author's Screening. ChatMessage.save() fills it in.
-    readonly_fields = ["screening"]
+
+    def get_readonly_fields(self, request, obj=None):
+        # Always the author's Screening. ChatMessage.save() fills it in when the message is stored,
+        # so a stored message keeps its author.
+        return ["screening", "author"] if obj else ["screening"]
 
 
 @admin.register(Reaction)

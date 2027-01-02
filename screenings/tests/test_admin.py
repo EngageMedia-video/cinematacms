@@ -19,7 +19,7 @@ from screenings.models import (
 )
 from screenings.service import create_invite_batch
 
-from .helpers import create_screening, redeem
+from .helpers import create_screening, invite_account, redeem
 
 
 @override_settings(MFA_REQUIRED_ROLES=[])
@@ -133,6 +133,19 @@ class ScreeningsAdminTests(TestCase):
         self.guest.refresh_from_db()
         self.assertEqual(self.guest.role, "moderator")
         self.assertEqual(self.guest.screening, self.screening)
+
+    def test_a_chat_message_keeps_its_author(self):
+        message = self.guest.chat_messages.get()
+        outsider = invite_account(create_screening())
+        form = {"author": outsider.pk, "author_role": "viewer", "body": "Hello, everyone"}
+
+        response = self.client.post(reverse("admin:screenings_chatmessage_change", args=[message.pk]), form)
+
+        self.assertEqual(response.status_code, 302)
+        message.refresh_from_db()
+        self.assertEqual(message.body, "Hello, everyone")
+        self.assertEqual(message.author, self.guest)
+        self.assertEqual(message.screening, self.screening)
 
     def test_a_batch_is_revoked_by_hand(self):
         batch = self.link.batch
