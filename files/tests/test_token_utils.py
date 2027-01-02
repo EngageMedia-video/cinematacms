@@ -2,6 +2,7 @@
 Tests for files.token_utils — token lifecycle, rate limiting, and manifest rewriting.
 """
 
+import json
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -22,6 +23,7 @@ class _Media:
         self.uid_hex = fields.get("uid_hex", "media-uid")
         self.password = fields.get("password", "pbkdf2_sha256$1$salt$hash")
         self.friendly_token = fields.get("friendly_token", "ft123")
+        self.user_id = fields.get("user_id", 1)
 
 
 SESSION = "session-key-a"
@@ -59,7 +61,7 @@ class TokenGenerationTest(TestCase):
         self.assertIsNotNone(redis.get(access_key))
         ttl = redis.ttl(access_key)
         self.assertGreater(ttl, 0)
-        self.assertLessEqual(ttl, 3600)
+        self.assertLessEqual(ttl, 1800)
 
         # Media set contains the access key
         members = redis.smembers(media_set_key)
@@ -129,6 +131,62 @@ class TokenValidationTest(TestCase):
         self.assertTrue(token_utils.validate_token(token, media, SESSION))
 
         self.assertGreater(_redis().ttl(access_key), 5)
+
+    def test_a_pass_lapses_after_thirty_minutes_idle(self):
+        token = token_utils.generate_token(_Media(), SESSION)
+
+        ttl = _redis().ttl(token_utils.ACCESS_KEY_TEMPLATE.format(token=token))
+
+        self.assertGreater(ttl, 29 * 60)
+        self.assertLessEqual(ttl, 30 * 60)
+
+    def test_a_pass_in_constant_use_ends_after_six_hours(self):
+        media = _Media()
+        start = 1_800_000_000
+        with patch("files.token_utils.time.time", return_value=start):
+            token = token_utils.generate_token(media, SESSION)
+
+        for minutes in range(20, 6 * 60, 20):
+            with patch("files.token_utils.time.time", return_value=start + minutes * 60):
+                self.assertTrue(token_utils.validate_token(token, media, SESSION), f"refused after {minutes} minutes")
+
+        with patch("files.token_utils.time.time", return_value=start + 6 * 3600):
+            self.assertFalse(token_utils.validate_token(token, media, SESSION))
+
+    def test_use_near_the_end_does_not_extend_past_six_hours(self):
+        media = _Media()
+        start = 1_800_000_000
+        with patch("files.token_utils.time.time", return_value=start):
+            token = token_utils.generate_token(media, SESSION)
+
+        with patch("files.token_utils.time.time", return_value=start + 6 * 3600 - 300):
+            self.assertTrue(token_utils.validate_token(token, media, SESSION))
+
+        self.assertLessEqual(_redis().ttl(token_utils.ACCESS_KEY_TEMPLATE.format(token=token)), 300)
+
+    def test_a_pass_near_its_end_does_not_hide_newer_passes_from_revocation(self):
+        media = _Media(uid_hex="media-near-end")
+        start = 1_800_000_000
+        with patch("files.token_utils.time.time", return_value=start):
+            old_token = token_utils.generate_token(media, SESSION)
+        token_utils.generate_token(media, OTHER_SESSION)
+
+        with patch("files.token_utils.time.time", return_value=start + 6 * 3600 - 5):
+            self.assertTrue(token_utils.validate_token(old_token, media, SESSION))
+
+        # Revocation finds passes through this set, so it must outlive the newer pass.
+        set_ttl = _redis().ttl(token_utils.MEDIA_SET_KEY_TEMPLATE.format(media_id=media.uid_hex))
+        self.assertGreater(set_ttl, 29 * 60)
+
+    def test_a_stored_pass_without_an_end_time_is_refused(self):
+        media = _Media()
+        token = token_utils.generate_token(media, SESSION)
+        access_key = token_utils.ACCESS_KEY_TEMPLATE.format(token=token)
+        payload = json.loads(_redis().get(access_key) or "{}")
+        del payload["expires_at"]
+        _redis().setex(access_key, 600, json.dumps(payload))
+
+        self.assertFalse(token_utils.validate_token(token, media, SESSION))
 
     def test_redis_unavailable_fails_closed(self):
         media = _Media(uid_hex="media-closed")
@@ -224,6 +282,13 @@ class TokenExchangeTest(TestCase):
         media = _Media(password="pbkdf2_sha256$1$salt$old")
         url_token = token_utils.generate_embed_token(media)
         media.password = "pbkdf2_sha256$1$salt$new"
+
+        self.assertIsNone(token_utils.exchange_token(url_token, media, OTHER_SESSION))
+
+    def test_exchange_follows_the_current_owner(self):
+        media = _Media(user_id=1)
+        url_token = token_utils.generate_embed_token(media)
+        media.user_id = 2
 
         self.assertIsNone(token_utils.exchange_token(url_token, media, OTHER_SESSION))
 

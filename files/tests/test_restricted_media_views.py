@@ -402,6 +402,64 @@ class SessionBoundPassTest(TestCase):
 
         self.assertEqual(new_browser().get(f"{self.api_url}?token={token}").status_code, 401)
 
+    def test_a_new_owner_ends_every_pass(self):
+        token = self._unlock(self.client)["token"]
+        new_owner = create_test_user()
+
+        self.media.user = new_owner
+        self.media.save()
+
+        self.assertEqual(self.client.get(f"{self.api_url}?token={token}").status_code, 401)
+
+    def test_a_new_owner_saved_on_its_own_ends_every_pass(self):
+        for field in ("user", "user_id"):
+            with self.subTest(field=field):
+                token = self._unlock(self.client)["token"]
+                media = Media.objects.get(pk=self.media.pk)
+
+                media.user = create_test_user()
+                media.save(update_fields=[field])
+
+                self.assertEqual(self.client.get(f"{self.api_url}?token={token}").status_code, 401)
+
+    def test_the_previous_owner_loses_the_pass_the_film_gave_them(self):
+        self.client.force_login(self.owner)
+        token = self._unlock(self.client)["token"]
+        media = Media.objects.get(pk=self.media.pk)
+
+        media.user = create_test_user()
+        media.save()
+
+        self.assertEqual(self.client.get(f"{self.api_url}?token={token}").status_code, 401)
+
+    def test_a_pass_issued_from_a_row_read_before_the_owner_change_is_refused(self):
+        stale = Media.objects.get(pk=self.media.pk)
+        self.media.user = create_test_user()
+        self.media.save()
+
+        token = issue_client_token(self.client, stale)
+
+        self.assertEqual(self.client.get(f"{self.api_url}?token={token}").status_code, 401)
+
+    def test_an_edit_that_keeps_the_owner_keeps_the_pass(self):
+        token = self._unlock(self.client)["token"]
+        media = Media.objects.get(pk=self.media.pk)
+
+        media.title = "A new title"
+        media.save()
+
+        self.assertEqual(self.client.get(f"{self.api_url}?token={token}").status_code, 200)
+
+    def test_an_owner_change_that_is_not_saved_keeps_the_pass(self):
+        token = self._unlock(self.client)["token"]
+        media = Media.objects.get(pk=self.media.pk)
+
+        media.user = create_test_user()
+        media.title = "Only the title is saved"
+        media.save(update_fields=["title"])
+
+        self.assertEqual(self.client.get(f"{self.api_url}?token={token}").status_code, 200)
+
     def test_logout_ends_the_pass(self):
         self.client.force_login(create_test_user())
         token = issue_client_token(self.client, self.media)

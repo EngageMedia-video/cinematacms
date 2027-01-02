@@ -109,12 +109,14 @@ class RestrictedMediaRedisAdapter:
             raise AuthenticationDependencyUnavailable() from dependency_error
         return value
 
-    def store_token(self, access_key: str, media_set_key: str, payload: str, ttl: int) -> bool:
+    def store_token(self, access_key: str, media_set_key: str, payload: str, ttl: int, *, set_ttl: int) -> bool:
+        """Store one token. The set lists every token of the media, so it must outlive the longest-lived one."""
+
         def callback(redis: Any) -> bool:
             pipe = redis.pipeline()
             pipe.setex(access_key, ttl, payload)
             pipe.sadd(media_set_key, access_key)
-            pipe.expire(media_set_key, ttl)
+            pipe.expire(media_set_key, set_ttl)
             pipe.execute()
             return True
 
@@ -139,11 +141,11 @@ class RestrictedMediaRedisAdapter:
             dependency_required=True,
         )
 
-    def refresh_token(self, access_key: str, media_set_key: str, ttl: int) -> bool:
+    def refresh_token(self, access_key: str, media_set_key: str, ttl: int, *, set_ttl: int) -> bool:
         def callback(redis: Any) -> bool:
             pipe = redis.pipeline()
             pipe.expire(access_key, ttl)
-            pipe.expire(media_set_key, ttl)
+            pipe.expire(media_set_key, set_ttl)
             pipe.execute()
             return True
 

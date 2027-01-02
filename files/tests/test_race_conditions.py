@@ -19,6 +19,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.sessions.backends.db import SessionStore
 from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from actions.models import MediaAction, MediaReport
@@ -872,6 +873,144 @@ class StaleInstanceFileFieldSaveTest(TestCase):
 
         self.assertTrue(invalidate.called, "permission cache was not invalidated on a full save")
         self.assertEqual(Media.objects.get(pk=media.pk).state, "public")
+
+    def test_a_full_save_from_before_an_owner_change_keeps_the_new_owner(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        stale = Media.objects.get(pk=media.pk)
+        media.user = new_owner
+        media.save()
+
+        stale.title = "edited"
+        stale.save()
+
+        stored = Media.objects.get(pk=media.pk)
+        self.assertEqual(stored.user, new_owner)
+        self.assertEqual(stored.title, "edited")
+
+    def test_a_full_save_writes_the_owner_it_changed(self):
+        first, second = (
+            User.objects.create_user(username=name, email=f"{name}@example.com") for name in ("first", "second")
+        )
+        media = create_test_media(self.user, title="original")
+        stale = Media.objects.get(pk=media.pk)
+        media.user = first
+        media.save()
+
+        stale.user = second
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
+            stale.save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).user, second)
+        self.assertTrue(invalidate.called, "permission cache was not invalidated for a new owner")
+
+    def test_an_owner_set_after_a_refresh_is_written(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        loaded = Media.objects.get(pk=media.pk)
+        media.user = new_owner
+        media.save()
+        loaded.refresh_from_db()
+
+        loaded.user = self.user
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
+            loaded.save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).user, self.user)
+        self.assertTrue(invalidate.called, "permission cache was not invalidated for a new owner")
+
+    def test_a_full_save_keeps_the_new_owner_when_the_owner_was_loaded_late(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        stale = Media.objects.defer("user").get(pk=media.pk)
+        self.assertEqual(stale.user_id, self.user.pk)
+        media.user = new_owner
+        media.save()
+
+        stale.title = "edited"
+        stale.save()
+
+        stored = Media.objects.get(pk=media.pk)
+        self.assertEqual(stored.user, new_owner)
+        self.assertEqual(stored.title, "edited")
+
+    def test_naming_the_full_save_columns_does_not_load_a_deferred_owner(self):
+        media = create_test_media(self.user, title="original")
+        stale = Media.objects.defer("user").get(pk=media.pk)
+
+        with CaptureQueriesContext(connection) as queries:
+            columns = stale._columns_for_full_save()
+
+        self.assertEqual(queries.captured_queries, [])
+        self.assertNotIn("user", columns)
+        self.assertIn("user_id", stale.get_deferred_fields())
+
+    def test_a_save_that_writes_no_column_does_not_load_a_deferred_owner(self):
+        media = create_test_media(self.user, title="original")
+        stale = Media.objects.defer("user").get(pk=media.pk)
+
+        stale.save(update_fields=[])
+
+        self.assertIn("user_id", stale.get_deferred_fields())
+
+    def test_a_save_after_a_refresh_does_not_repeat_another_saves_change(self):
+        media = create_test_media(self.user, title="original", state="private")
+        loaded = Media.objects.get(pk=media.pk)
+        media.state = "public"
+        media.save()
+        loaded.refresh_from_db()
+
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
+            loaded.save()
+
+        self.assertFalse(invalidate.called, "permission cache invalidated for a change this save did not make")
+
+    def test_refreshing_one_field_keeps_an_edit_to_another(self):
+        media = create_test_media(self.user, title="original", state="private")
+        loaded = Media.objects.get(pk=media.pk)
+        loaded.state = "public"
+
+        loaded.refresh_from_db(fields=["title"])
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
+            loaded.save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).state, "public")
+        self.assertTrue(invalidate.called, "permission cache was not invalidated for a persisted state")
+
+    def test_a_refresh_from_a_partial_queryset_keeps_an_edited_owner(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        loaded = Media.objects.get(pk=media.pk)
+        loaded.user = new_owner
+
+        loaded.refresh_from_db(from_queryset=Media.objects.only("title"))
+        with patch.object(Media, "_invalidate_permission_cache") as invalidate:
+            loaded.save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).user, new_owner)
+        self.assertTrue(invalidate.called, "permission cache was not invalidated for a new owner")
+
+    def test_an_owner_set_after_a_refresh_from_a_full_queryset_is_written(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        loaded = Media.objects.get(pk=media.pk)
+        media.user = new_owner
+        media.save()
+        loaded.refresh_from_db(from_queryset=Media.objects.all())
+
+        loaded.user = self.user
+        loaded.save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).user, self.user)
+
+    def test_a_full_save_of_an_instance_built_from_values_writes_its_owner(self):
+        new_owner = User.objects.create_user(username="new_owner", email="new_owner@example.com")
+        media = create_test_media(self.user, title="original")
+        values = {field.attname: getattr(media, field.attname) for field in media._meta.concrete_fields}
+
+        Media(**{**values, "user_id": new_owner.pk}).save()
+
+        self.assertEqual(Media.objects.get(pk=media.pk).user, new_owner)
 
     def test_explicitly_scoped_save_of_state_still_fires_its_hooks(self):
         """A caller that does persist state must still get its hooks."""

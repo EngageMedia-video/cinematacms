@@ -640,8 +640,10 @@ PERMISSION_CACHE_VERSION = 1
 # Restricted media access tokens
 MEDIA_TOKEN_KEY_PREFIX = "cinemata_media_token"
 # A token is bound to the browser session that unlocked the media. Each use
-# extends its life by this many seconds, so it lapses after an hour idle.
-RESTRICTED_MEDIA_TOKEN_TTL = 3600  # 1 hour
+# extends its life by TTL seconds, and it ends MAX_AGE seconds after it was
+# issued, however much it is used (docs/adr/0009).
+RESTRICTED_MEDIA_TOKEN_TTL = 1800  # 30 minutes
+RESTRICTED_MEDIA_TOKEN_MAX_AGE = 21600  # 6 hours
 
 # Password brute-force protection
 PASSWORD_BRUTE_FORCE_MAX_ATTEMPTS = 5

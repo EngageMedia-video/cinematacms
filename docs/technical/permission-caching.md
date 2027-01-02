@@ -76,13 +76,14 @@ Cache is automatically invalidated when media permissions change:
 
 1. **Media state changes** (public ↔ private ↔ restricted ↔ unlisted)
 2. **Media password changes** (for restricted content)
-3. **Comment workflow changes** (unlisted → public when comments added)
+3. **Media owner changes**
+4. **Comment workflow changes** (unlisted → public when comments added)
 
 ### Implementation
 
 ```python
 # In Media model save() method
-if state_changed or password_changed:
+if state_changed or password_changed or owner_changed:
     self._invalidate_permission_cache()
 
 # _invalidate_permission_cache() method uses cache_utils
@@ -93,10 +94,14 @@ def _invalidate_permission_cache(self):
 
 ### Owner changes
 
-An owner change needs no invalidation. The view compares the user with the
-film's current owner before it reads the cache, and never caches that answer.
-The next request after a change gives access to the new owner and removes it
-from the old one, however the owner is written.
+The view compares the user with the film's current owner before it reads the
+cache, and never caches that answer. The next request after a change treats the
+new owner as the owner, and no longer the old one, however the owner is written.
+
+A pass for a restricted film also records the owner it was issued under, and is
+refused once the owner differs. `save()` clears the cached decisions too, so the
+passes end at once. `QuerySet.update()` does not, so a cached decision can last
+for the rest of its minute.
 
 ### File changes
 

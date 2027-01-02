@@ -121,15 +121,19 @@ class PasswordChangeInvalidationTest(TestCase):
         new_token = generate_token(self.media, SESSION)
         self.assertTrue(validate_token(new_token, self.media, SESSION))
 
+    def _viewer_request(self, token, session):
+        request = RequestFactory().get(f"/media?token={token}")
+        request.user = AnonymousUser()
+        request.session = session
+        return request
+
     def test_password_change_clears_cached_token_permission(self):
         if not hasattr(cache, "delete_pattern"):
             self.skipTest("Cache backend does not support pattern deletion")
 
         session = _saved_session()
         token = generate_token(self.media, session.session_key)
-        request = RequestFactory().get(f"/media?token={token}")
-        request.user = AnonymousUser()
-        request.session = session
+        request = self._viewer_request(token, session)
 
         self.assertTrue(check_media_access_permission(request, self.media))
 
@@ -137,6 +141,20 @@ class PasswordChangeInvalidationTest(TestCase):
         self.media.save()
 
         self.assertFalse(validate_token(token, self.media, session.session_key))
+        self.assertFalse(check_media_access_permission(request, self.media))
+
+    def test_owner_change_clears_cached_token_permission(self):
+        if not hasattr(cache, "delete_pattern"):
+            self.skipTest("Cache backend does not support pattern deletion")
+
+        session = _saved_session()
+        request = self._viewer_request(generate_token(self.media, session.session_key), session)
+
+        self.assertTrue(check_media_access_permission(request, self.media))
+
+        self.media.user = create_test_user()
+        self.media.save()
+
         self.assertFalse(check_media_access_permission(request, self.media))
 
 

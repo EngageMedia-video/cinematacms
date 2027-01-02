@@ -390,7 +390,7 @@ class Media(models.Model):
     allow_whisper_transcribe = models.BooleanField("Transcribe auto-detected language", default=False)
     allow_whisper_transcribe_and_translate = models.BooleanField("Translate to English", default=False)
     # The columns save() compares against their value at load time.
-    _ORIGINAL_FIELDS = frozenset({"thumbnail_time", "uploaded_poster", "state", "password", "is_encrypted"})
+    _ORIGINAL_FIELDS = frozenset({"thumbnail_time", "uploaded_poster", "state", "password", "is_encrypted", "user_id"})
     # The stored value of each recorded _ORIGINAL_FIELDS column. Replaced, never
     # changed in place, so a copy of an instance keeps its own record. Class-level
     # defaults cover an instance unpickled without running __init__.
@@ -457,6 +457,26 @@ class Media(models.Model):
     def _record_originals(self, source, field_names):
         self._originals = {**self._originals, **{name: getattr(source, name) for name in field_names}}
 
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        """Reload columns, and record the reloaded values as the ones save() compares against.
+
+        Django also loads a deferred column through this method. Both fields and
+        from_queryset can leave a column out, and an edit to that column must still
+        read as an edit. A placeholder marks which columns Django did not reload.
+        """
+        values = vars(self)
+        before = {name: values[name] for name in self._ORIGINAL_FIELDS.intersection(values)}
+        placeholder = object()
+        values.update(dict.fromkeys(before, placeholder))
+        try:
+            super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        finally:
+            kept = {name: value for name, value in before.items() if values[name] is placeholder}
+            values.update(kept)
+        reloaded = self._ORIGINAL_FIELDS.intersection(values).difference(kept)
+        self._record_originals(self, reloaded)
+        self._skipped_originals -= reloaded
+
     def mark_as_stored(self, *field_names):
         """Treat the current values of these columns as stored, so save() does not read them as edits."""
         self._record_originals(self, field_names)
@@ -506,13 +526,19 @@ class Media(models.Model):
         A full save from an instance loaded before that writer ran would write the old
         value back: an old report count, or an empty Published record that would let
         Published be recorded twice. Deferred columns stay out, as in Django's own
-        deferred save.
+        deferred save. So does an owner this instance loaded and did not change, or
+        the save would undo an owner change made since.
         """
         deferred = self.get_deferred_fields()
+        # A deferred owner is left out below. Reading it here would load it.
+        kept_owner = (
+            not self._state.adding and "user_id" not in deferred and self.user_id == self._original("user_id")  # pyright: ignore[reportAttributeAccessIssue]
+        )
+        skipped = self._SINGLE_WRITER_COLUMNS | ({"user"} if kept_owner else set())
         return frozenset(
             field.name
             for field in self._meta.concrete_fields
-            if not field.primary_key and field.attname not in deferred and field.name not in self._SINGLE_WRITER_COLUMNS
+            if not field.primary_key and field.attname not in deferred and field.name not in skipped
         )
 
     def _updates_stored_row(self, force_insert):
@@ -745,10 +771,11 @@ class Media(models.Model):
         else:
             self._write_row(inserts_row, **django_save_options)
         self._remove_replaced_files(replaced_thumbnail_files)
-        # Invalidate permission cache if state or password changed
+        # Invalidate permission cache if state, password or owner changed
         state_changed = persists("state") and self.state != self._original("state")
         password_changed = persists("password") and self.password != self._original("password")
-        if self.pk and (state_changed or password_changed):
+        owner_changed = (persists("user") or persists("user_id")) and self.user_id != self._original("user_id")  # pyright: ignore[reportAttributeAccessIssue]
+        if self.pk and (state_changed or password_changed or owner_changed):
             self._invalidate_permission_cache()
             # Also run on commit.
             if transaction.get_connection().in_atomic_block:
@@ -757,6 +784,8 @@ class Media(models.Model):
                 self.mark_as_stored("state")
             if password_changed:
                 self.mark_as_stored("password")
+            if owner_changed:
+                self.mark_as_stored("user_id")
         # Re-generate HLS if encryption was toggled (guard against None on first save)
         if (
             self.pk
@@ -952,7 +981,7 @@ class Media(models.Model):
     def _invalidate_permission_cache(self):
         """
         Invalidate cached permissions and access tokens when media permissions change.
-        Called automatically when media state or password changes.
+        Called automatically when media state, password or owner changes.
         """
         if getattr(settings, "ENABLE_PERMISSION_CACHE", True):
             try:
