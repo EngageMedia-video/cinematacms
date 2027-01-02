@@ -134,6 +134,42 @@ class ScreeningsAdminTests(TestCase):
         self.assertEqual(self.guest.role, "moderator")
         self.assertEqual(self.guest.screening, self.screening)
 
+    def test_a_batch_is_revoked_by_hand(self):
+        batch = self.link.batch
+        form = {
+            "created_by": self.superuser.pk,
+            "revoked_at_0": "2027-02-01",
+            "revoked_at_1": "08:00:00",
+            "revoked_by": self.superuser.pk,
+        }
+
+        response = self.client.post(reverse("admin:screenings_invitebatch_change", args=[batch.pk]), form)
+
+        self.assertEqual(response.status_code, 302)
+        batch.refresh_from_db()
+        self.assertEqual(batch.revoked_at, datetime(2027, 2, 1, 8, 0, tzinfo=UTC))
+        self.assertEqual(batch.revoked_by, self.superuser)
+
+    def test_a_revocation_is_not_undone_by_hand(self):
+        revoked = create_invite_batch(self.screening, size=1, created_by=self.superuser)
+        revoked.revoke(by=self.superuser)
+        form = {
+            "label": "Partner group",
+            "created_by": self.superuser.pk,
+            "revoked_at_0": "",
+            "revoked_at_1": "",
+            "revoked_by": "",
+        }
+
+        response = self.client.post(reverse("admin:screenings_invitebatch_change", args=[revoked.pk]), form)
+
+        self.assertEqual(response.status_code, 302)
+        revoked.refresh_from_db()
+        self.assertEqual(revoked.label, "Partner group")
+        self.assertIsNotNone(revoked.revoked_at)
+        self.assertEqual(revoked.revoked_by, self.superuser)
+        self.assertFalse(revoked.links.get().is_usable)
+
     def test_a_batch_stays_in_its_screening(self):
         batch = self.link.batch
         other_screening = create_screening()

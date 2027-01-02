@@ -74,8 +74,14 @@ class InviteBatchAdmin(admin.ModelAdmin):
     list_select_related = ["screening", "created_by"]
     search_fields = ["screening__title", "label"]
     raw_id_fields = ["created_by", "revoked_by"]
-    # The number counts within one Screening, so a batch stays in the Screening that numbered it.
-    readonly_fields = ["screening", "number"]
+
+    def get_readonly_fields(self, request, obj=None):
+        # The number counts within one Screening, so a batch stays in the Screening that numbered it.
+        fields = ["screening", "number"]
+        if obj and obj.revoked_at:
+            # Revoking frees the places of the unused links, and another batch may have taken them since.
+            fields += ["revoked_at", "revoked_by"]
+        return fields
 
     def has_add_permission(self, request):
         # create_invite_batch() assigns the number and checks the free places.
