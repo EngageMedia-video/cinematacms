@@ -123,6 +123,19 @@ class ScreeningsAdminTests(TestCase):
         self.assertEqual(self.guest.invite_link, self.link)
         self.assertFalse(InviteLink.objects.get(pk=self.link.pk).is_usable)
 
+    def test_a_batch_stays_in_its_screening(self):
+        batch = self.link.batch
+        other_screening = create_screening()
+        form = {"screening": other_screening.pk, "label": "Partner group", "created_by": self.superuser.pk}
+
+        response = self.client.post(reverse("admin:screenings_invitebatch_change", args=[batch.pk]), form)
+
+        self.assertEqual(response.status_code, 302)
+        batch.refresh_from_db()
+        self.assertEqual(batch.label, "Partner group")
+        self.assertEqual(batch.screening, self.screening)
+        self.assertEqual(create_invite_batch(other_screening, size=1, created_by=self.superuser).number, 1)
+
     def test_the_stream_key_and_the_invite_token_are_not_shown(self):
         screening = self.client.get(reverse("admin:screenings_screening_change", args=[self.screening.pk]))
         link = self.client.get(reverse("admin:screenings_invitelink_change", args=[self.link.pk]))

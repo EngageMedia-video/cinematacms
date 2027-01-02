@@ -72,8 +72,9 @@ class InviteBatchAdmin(admin.ModelAdmin):
     list_display = ["screening", "number", "label", "created_by", "created_at", "revoked_at"]
     list_select_related = ["screening", "created_by"]
     search_fields = ["screening__title", "label"]
-    raw_id_fields = ["screening", "created_by", "revoked_by"]
-    readonly_fields = ["number"]
+    raw_id_fields = ["created_by", "revoked_by"]
+    # The number counts within one Screening, so a batch stays in the Screening that numbered it.
+    readonly_fields = ["screening", "number"]
 
     def has_add_permission(self, request):
         # create_invite_batch() assigns the number and checks the free places.
