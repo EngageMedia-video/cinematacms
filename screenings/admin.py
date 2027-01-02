@@ -59,6 +59,13 @@ class ParticipantAdmin(admin.ModelAdmin):
     search_fields = ["display_name", "user__username", "screening__title"]
     raw_id_fields = ["screening", "user", "invite_link", "invited_by", "removed_by"]
 
+    def get_readonly_fields(self, request, obj=None):
+        return ["invite_link"] if obj else []
+
+    def has_delete_permission(self, request, obj=None):
+        # A redeemed Invite link is spent only while its Participant exists. Set removed_at to remove someone.
+        return False
+
 
 @admin.register(InviteBatch)
 class InviteBatchAdmin(admin.ModelAdmin):

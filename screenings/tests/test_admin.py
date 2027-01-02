@@ -7,8 +7,10 @@ from django.urls import reverse
 from files.tests.helpers import create_test_media, create_test_user
 from screenings.models import (
     FilmPermission,
+    InviteLink,
     ModerationAction,
     ModerationLogEntry,
+    Participant,
     ParticipantRole,
     ProgrammeSegment,
     Reaction,
@@ -27,7 +29,7 @@ class ScreeningsAdminTests(TestCase):
         cls.superuser = create_test_user(is_superuser=True, is_staff=True)
         cls.screening = create_screening()
         cls.link = create_invite_batch(cls.screening, size=1, created_by=cls.superuser).links.get()
-        guest = redeem(cls.link)
+        guest = cls.guest = redeem(cls.link)
         cls.film = create_test_media(cls.superuser)
         ProgrammeSegment.objects.create(screening=cls.screening, position=1, kind="film", media=cls.film)
         cls.permission = FilmPermission.objects.create(
@@ -97,6 +99,29 @@ class ScreeningsAdminTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertTrue(FilmPermission.objects.filter(screening=self.screening, media=other_film).exists())
+
+    def test_a_participant_is_not_deleted_by_hand(self):
+        delete_url = reverse("admin:screenings_participant_delete", args=[self.guest.pk])
+
+        self.assertEqual(self.client.post(delete_url, {"post": "yes"}).status_code, 403)
+        self.assertTrue(Participant.objects.filter(pk=self.guest.pk).exists())
+
+    def test_a_removed_guest_keeps_the_invite_link_spent(self):
+        form = {
+            "screening": self.screening.pk,
+            "invite_link": "",
+            "role": "viewer",
+            "removed_at_0": "2027-02-06",
+            "removed_at_1": "11:30:00",
+        }
+
+        response = self.client.post(reverse("admin:screenings_participant_change", args=[self.guest.pk]), form)
+
+        self.assertEqual(response.status_code, 302)
+        self.guest.refresh_from_db()
+        self.assertEqual(self.guest.removed_at, datetime(2027, 2, 6, 11, 30, tzinfo=UTC))
+        self.assertEqual(self.guest.invite_link, self.link)
+        self.assertFalse(InviteLink.objects.get(pk=self.link.pk).is_usable)
 
     def test_the_stream_key_and_the_invite_token_are_not_shown(self):
         screening = self.client.get(reverse("admin:screenings_screening_change", args=[self.screening.pk]))
