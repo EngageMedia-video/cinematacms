@@ -60,7 +60,8 @@ class ParticipantAdmin(admin.ModelAdmin):
     raw_id_fields = ["screening", "user", "invite_link", "invited_by", "removed_by"]
 
     def get_readonly_fields(self, request, obj=None):
-        return ["invite_link"] if obj else []
+        # Chat, seats and the place a guest's link holds all belong to the Screening the person joined.
+        return ["screening", "invite_link"] if obj else []
 
     def has_delete_permission(self, request, obj=None):
         # A redeemed Invite link is spent only while its Participant exists. Set removed_at to remove someone.

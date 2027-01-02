@@ -123,6 +123,17 @@ class ScreeningsAdminTests(TestCase):
         self.assertEqual(self.guest.invite_link, self.link)
         self.assertFalse(InviteLink.objects.get(pk=self.link.pk).is_usable)
 
+    def test_a_participant_stays_in_its_screening(self):
+        other_screening = create_screening()
+        form = {"screening": other_screening.pk, "invite_link": "", "role": "moderator"}
+
+        response = self.client.post(reverse("admin:screenings_participant_change", args=[self.guest.pk]), form)
+
+        self.assertEqual(response.status_code, 302)
+        self.guest.refresh_from_db()
+        self.assertEqual(self.guest.role, "moderator")
+        self.assertEqual(self.guest.screening, self.screening)
+
     def test_a_batch_stays_in_its_screening(self):
         batch = self.link.batch
         other_screening = create_screening()
