@@ -30,6 +30,7 @@ from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import transaction
+from django.db.models import FilteredRelation, Q
 from django.test import TestCase
 from django.utils import timezone
 from hypothesis import HealthCheck, seed, settings
@@ -593,11 +594,16 @@ class MediaVisibilityMachine(RuleBasedStateMachine):
     # ── Reading the stored state back ──
 
     def _stored_events(self) -> list[StoredEvent]:
-        """The stored Domain events of these Media, read as model events, with their one handler run."""
+        """The stored Domain events of these Media, read as model events, with the run of their notification handler."""
+        # Other apps handle these events too, and every handler has a run of its own.
+        notification_run = FilteredRelation(
+            "handler_runs", condition=Q(handler_runs__handler__startswith=f"{event_handlers.__name__}.")
+        )
         rows = (
             objects(DomainEvent)
             .filter(type__in=EVENT_TYPES, payload__media_id__in=self.pks)
-            .values_list("type", "payload", "actor_id", "dispatched_at", "handler_runs__status")
+            .annotate(notification_run=notification_run)
+            .values_list("type", "payload", "actor_id", "dispatched_at", "notification_run__status")
         )
         stored = []
         for event_type, payload, actor_id, dispatched_at, run in rows:

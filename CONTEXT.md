@@ -56,7 +56,7 @@ Avoid: slot, programme item, session
 
 **Film permission**
 
-What is allowed for one film in one Screening: the screening approval, downloads, and replay. A restricted or private film needs an approval, and an approval counts only while the film keeps the Visibility it was approved at. Public and unlisted films need none. Only a public film can be replayed.
+What is allowed for one film in one Screening: the screening approval, downloads, and replay. A restricted or private film needs an approval, and an approval counts only while the film keeps the Visibility it was approved at. A change of Visibility ends the approval for good: returning to the earlier Visibility needs a new approval. Public and unlisted films need none. Only a public film can be replayed.
 
 Avoid: film approval, screening rights, licence
 

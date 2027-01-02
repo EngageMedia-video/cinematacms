@@ -186,7 +186,8 @@ class ProgrammeSegment(models.Model):
 class FilmPermission(models.Model):
     screening = models.ForeignKey(Screening, on_delete=models.CASCADE, related_name="film_permissions")
     media = models.ForeignKey(Media, on_delete=models.CASCADE, related_name="+")
-    # The Visibility the film had when it was approved, or empty.
+    # The Visibility the film had when it was approved, or empty. event_handlers.end_approvals() empties
+    # the approval after a change of Visibility; until it has run, is_approval_current compares the two.
     approved_visibility = models.CharField(max_length=20, choices=MEDIA_STATES, blank=True)
     # Null once the approver's account is deleted. The approval itself stays.
     approved_by = models.ForeignKey(

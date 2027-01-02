@@ -5,9 +5,11 @@ from django.db import IntegrityError, connection, transaction
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
+from events.models import DomainEvent
 from files.media_operations import change_visibility
 from files.models import Media
 from files.tests.helpers import create_test_media, create_test_user
+from screenings.event_handlers import end_approvals
 from screenings.models import FilmPermission, ProgrammeSegment, SegmentKind
 from screenings.service import programme_schedule
 
@@ -140,6 +142,32 @@ class FilmPermissionTests(TestCase):
         change_visibility(permission.media, "private", self.filmmaker)
 
         self.assertFalse(FilmPermission.objects.get(pk=permission.pk).is_approval_current)
+
+    def test_an_approval_does_not_return_with_the_visibility(self):
+        permission = self.permission("restricted", approved=True)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            change_visibility(permission.media, "private", self.filmmaker)
+        change_visibility(permission.media, "restricted", self.filmmaker)
+
+        permission = FilmPermission.objects.get(pk=permission.pk)
+        self.assertFalse(permission.is_approval_current)
+        self.assertEqual(
+            (permission.approved_visibility, permission.approved_by, permission.approved_at), ("", None, None)
+        )
+
+    def test_an_approval_given_after_the_change_stays(self):
+        permission = self.permission("restricted")
+        with self.captureOnCommitCallbacks(execute=True):
+            change_visibility(permission.media, "private", self.filmmaker)
+        FilmPermission.objects.filter(pk=permission.pk).update(
+            approved_visibility="private", approved_by=self.filmmaker, approved_at=timezone.now()
+        )
+
+        # A handler runs at least once, so the same change can arrive again.
+        end_approvals(DomainEvent.objects.get(type="media.visibility_changed"))
+
+        self.assertTrue(FilmPermission.objects.get(pk=permission.pk).is_approval_current)
 
     def test_only_protected_films_need_an_approval(self):
         for state, is_current in {"public": True, "unlisted": True, "restricted": False, "private": False}.items():
