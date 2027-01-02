@@ -5,6 +5,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from screenings.models import ParticipantRole, Reaction, Screening
+from screenings.service import create_invite_batch
 
 from .helpers import create_screening, invite_account
 
@@ -25,6 +26,18 @@ class ScreeningTests(TestCase):
             with self.subTest(name=name), self.assertRaises(ValidationError) as raised:
                 create_screening(timezone=name).full_clean()
             self.assertEqual(list(raised.exception.message_dict), ["timezone"])
+
+    def test_the_seat_cap_does_not_drop_below_the_places_already_taken(self):
+        screening = create_screening(seat_cap=3)
+        create_invite_batch(screening, size=2, created_by=None)
+
+        screening.seat_cap = 2
+        screening.full_clean()
+
+        screening.seat_cap = 1
+        with self.assertRaises(ValidationError) as raised:
+            screening.full_clean()
+        self.assertEqual(list(raised.exception.message_dict), ["seat_cap"])
 
     def test_a_publication_time_belongs_to_a_published_screening(self):
         now = timezone.now()

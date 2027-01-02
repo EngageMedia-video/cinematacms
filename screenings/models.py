@@ -114,6 +114,15 @@ class Screening(models.Model):
             ]
         super().save(**kwargs)
 
+    def clean(self):
+        # Each place already taken is promised to one person. seat_cap is None when its own validation failed.
+        if self._state.adding or self.seat_cap is None:
+            return
+        allocated = self.places_allocated
+        if self.seat_cap < allocated:
+            message = "%(allocated)d places are already taken. The seat cap cannot be lower than that."
+            raise ValidationError({"seat_cap": ValidationError(message, params={"allocated": allocated})})
+
     @property
     def seats_occupied(self):
         # A removed participant holds no seat, even before the seat is released.

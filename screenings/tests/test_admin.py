@@ -123,6 +123,28 @@ class ScreeningsAdminTests(TestCase):
         self.assertEqual(self.guest.invite_link, self.link)
         self.assertFalse(InviteLink.objects.get(pk=self.link.pk).is_usable)
 
+    def test_the_seat_cap_is_not_lowered_below_the_places_already_taken(self):
+        screening = create_screening(seat_cap=2)
+        create_invite_batch(screening, size=2, created_by=self.superuser)
+        form = {
+            "title": "Defenders and the Frontlines",
+            "starts_at_0": "2027-02-06",
+            "starts_at_1": "11:00:00",
+            "timezone": "Asia/Manila",
+            "doors_open_minutes": 15,
+            "seat_cap": 1,
+            "cover_crop": "left",
+            "post_event_chat": "read_only",
+            "status": "draft",
+        }
+
+        response = self.client.post(reverse("admin:screenings_screening_change", args=[screening.pk]), form)
+
+        self.assertContains(response, "2 places are already taken")
+        self.assertEqual(list(response.context["adminform"].form.errors), ["seat_cap"])
+        screening.refresh_from_db()
+        self.assertEqual(screening.seat_cap, 2)
+
     def test_a_participant_stays_in_its_screening(self):
         other_screening = create_screening()
         form = {"screening": other_screening.pk, "invite_link": "", "role": "moderator"}
