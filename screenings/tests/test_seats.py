@@ -44,6 +44,16 @@ class SeatTests(TestCase):
 
         self.assertEqual(self.screening.seats_occupied, 1)
 
+    def test_a_removed_viewer_does_not_occupy_a_seat(self):
+        claim(invite_account(self.screening))
+        removed = invite_account(self.screening)
+        claim(removed)
+
+        Participant.objects.filter(pk=removed.pk).update(removed_at=timezone.now())
+
+        self.assertEqual(self.screening.seats_occupied, 1)
+        self.assertEqual(self.screening.places_allocated, 1)
+
     def test_a_person_holds_one_seat_at_a_time(self):
         viewer = invite_account(self.screening)
         seat = claim(viewer)
