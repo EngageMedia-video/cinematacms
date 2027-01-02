@@ -19,6 +19,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.sessions.backends.db import SessionStore
 from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from actions.models import MediaAction, MediaReport
@@ -937,9 +938,10 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         media = create_test_media(self.user, title="original")
         stale = Media.objects.defer("user").get(pk=media.pk)
 
-        with self.assertNumQueries(0):
+        with CaptureQueriesContext(connection) as queries:
             columns = stale._columns_for_full_save()
 
+        self.assertEqual(queries.captured_queries, [])
         self.assertNotIn("user", columns)
         self.assertIn("user_id", stale.get_deferred_fields())
 
