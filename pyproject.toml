@@ -138,7 +138,7 @@ ignore = [
 "deploy/**" = ["T20"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["cms", "files", "users", "uploader", "actions", "email_delivery", "events"]
+known-first-party = ["cms", "files", "users", "uploader", "actions", "email_delivery", "events", "screenings"]
 
 [tool.ruff.format]
 quote-style = "double"
