@@ -86,8 +86,8 @@ class InviteLinkAdmin(admin.ModelAdmin):
     list_display = ["viewing_code", "batch", "created_at"]
     list_select_related = ["batch"]
     search_fields = ["viewing_code"]
-    raw_id_fields = ["batch"]
-    readonly_fields = ["viewing_code"]
+    # A link is revoked, and holds its place, through its batch.
+    readonly_fields = ["batch", "viewing_code"]
 
     def has_add_permission(self, request):
         return False

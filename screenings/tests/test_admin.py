@@ -136,6 +136,20 @@ class ScreeningsAdminTests(TestCase):
         self.assertEqual(batch.screening, self.screening)
         self.assertEqual(create_invite_batch(other_screening, size=1, created_by=self.superuser).number, 1)
 
+    def test_a_revoked_link_is_not_moved_to_a_batch_that_still_works(self):
+        revoked = create_invite_batch(self.screening, size=1, created_by=self.superuser)
+        revoked.revoke(by=self.superuser)
+        link = revoked.links.get()
+
+        response = self.client.post(
+            reverse("admin:screenings_invitelink_change", args=[link.pk]), {"batch": self.link.batch.pk}
+        )
+
+        self.assertEqual(response.status_code, 302)
+        link = InviteLink.objects.get(pk=link.pk)
+        self.assertEqual(link.batch, revoked)
+        self.assertFalse(link.is_usable)
+
     def test_the_stream_key_and_the_invite_token_are_not_shown(self):
         screening = self.client.get(reverse("admin:screenings_screening_change", args=[self.screening.pk]))
         link = self.client.get(reverse("admin:screenings_invitelink_change", args=[self.link.pk]))
