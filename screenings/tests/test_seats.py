@@ -34,6 +34,16 @@ class SeatTests(TestCase):
 
         self.assertEqual(self.screening.seats_occupied, 2)
 
+    def test_a_deleted_account_does_not_occupy_a_seat(self):
+        batch = create_invite_batch(self.screening, size=1, created_by=None)
+        claim(redeem(batch.links.get()))
+        viewer = invite_account(self.screening)
+        claim(viewer)
+
+        viewer.user.delete()
+
+        self.assertEqual(self.screening.seats_occupied, 1)
+
     def test_a_person_holds_one_seat_at_a_time(self):
         viewer = invite_account(self.screening)
         seat = claim(viewer)

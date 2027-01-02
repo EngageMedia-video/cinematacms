@@ -104,9 +104,14 @@ class Screening(models.Model):
 
     @property
     def seats_occupied(self):
-        return Seat.objects.filter(
-            participant__screening=self, participant__role=ParticipantRole.VIEWER, released_at__isnull=True
-        ).count()
+        # A deleted account leaves a Participant with neither an account nor a link. Its seat is empty.
+        return (
+            Seat.objects.filter(
+                participant__screening=self, participant__role=ParticipantRole.VIEWER, released_at__isnull=True
+            )
+            .filter(models.Q(participant__user__isnull=False) | models.Q(participant__invite_link__isnull=False))
+            .count()
+        )
 
     @property
     def places_allocated(self):
