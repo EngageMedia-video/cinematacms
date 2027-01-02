@@ -54,6 +54,14 @@ class ChatAndReactionTests(TestCase):
         with self.assertRaises(DataError), transaction.atomic():
             self.viewer.chat_messages.create(author_role=ParticipantRole.VIEWER, body="é" * 501)
 
+    def test_a_room_reads_only_its_own_chat_in_the_order_it_was_sent(self):
+        elsewhere = invite_account(create_screening())
+        first = self.viewer.chat_messages.create(author_role=ParticipantRole.VIEWER, body="First")
+        elsewhere.chat_messages.create(author_role=ParticipantRole.VIEWER, body="In another room")
+        second = self.viewer.chat_messages.create(author_role=ParticipantRole.VIEWER, body="Second")
+
+        self.assertEqual(list(self.viewer.screening.chat_messages.order_by("created_at")), [first, second])
+
     def test_only_the_nine_emoji_are_stored(self):
         for emoji in ("❤️", "👏", "😢", "🔥", "😮", "✊", "😂", "🙏", "💯"):
             Reaction.objects.create(participant=self.viewer, emoji=emoji)

@@ -103,10 +103,12 @@ class SeatAdmin(admin.ModelAdmin):
 
 @admin.register(ChatMessage)
 class ChatMessageAdmin(admin.ModelAdmin):
-    list_display = ["author", "author_role", "body", "created_at", "deleted_at"]
-    list_select_related = ["author"]
+    list_display = ["author", "screening", "author_role", "body", "created_at", "deleted_at"]
+    list_select_related = ["author", "screening"]
     search_fields = ["body", "author__display_name"]
     raw_id_fields = ["author", "deleted_by"]
+    # Always the author's Screening. ChatMessage.save() fills it in.
+    readonly_fields = ["screening"]
 
 
 @admin.register(Reaction)

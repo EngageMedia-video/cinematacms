@@ -382,6 +382,8 @@ class Seat(models.Model):
 
 
 class ChatMessage(models.Model):
+    # The author's Screening, stored here so that a room's chat is read through one index.
+    screening = models.ForeignKey(Screening, on_delete=models.CASCADE, related_name="chat_messages", db_index=False)
     author = models.ForeignKey(Participant, on_delete=models.CASCADE, related_name="chat_messages")
     # The role when the message was sent. The author's role can change later.
     author_role = models.CharField(max_length=16, choices=ParticipantRole)
@@ -393,10 +395,18 @@ class ChatMessage(models.Model):
     )
 
     class Meta:
-        indexes = [models.Index(fields=["author", "created_at"], name="chat_message_author_time_idx")]
+        indexes = [
+            models.Index(fields=["screening", "created_at"], name="chat_message_room_time_idx"),
+            models.Index(fields=["author", "created_at"], name="chat_message_author_time_idx"),
+        ]
 
     def __str__(self):
         return f"Message {self.pk} from participant {self.author_id}"
+
+    def save(self, **kwargs):
+        if self._state.adding:
+            self.screening_id = self.author.screening_id
+        super().save(**kwargs)
 
 
 class ReactionEmoji(models.TextChoices):
@@ -443,7 +453,7 @@ class ModerationAction(models.TextChoices):
 
 
 class ModerationLogEntry(models.Model):
-    screening = models.ForeignKey(Screening, on_delete=models.CASCADE, related_name="moderation_log")
+    screening = models.ForeignKey(Screening, on_delete=models.CASCADE, related_name="moderation_log", db_index=False)
     actor = models.ForeignKey(Participant, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     action = models.CharField(max_length=32, choices=ModerationAction)
     target_participant = models.ForeignKey(
@@ -455,6 +465,8 @@ class ModerationLogEntry(models.Model):
 
     class Meta:
         verbose_name_plural = "moderation log entries"
+        # Both tables are read one room at a time, in order of time. These indexes also serve the foreign key.
+        indexes = [models.Index(fields=["screening", "created_at"], name="moderation_log_room_time_idx")]
 
     def __str__(self):
         return f"{self.get_action_display()} in screening {self.screening_id}"
