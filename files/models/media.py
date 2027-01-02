@@ -530,7 +530,10 @@ class Media(models.Model):
         the save would undo an owner change made since.
         """
         deferred = self.get_deferred_fields()
-        kept_owner = not self._state.adding and self.user_id == self._original("user_id")  # pyright: ignore[reportAttributeAccessIssue]
+        # A deferred owner is left out below. Reading it here would load it.
+        kept_owner = (
+            not self._state.adding and "user_id" not in deferred and self.user_id == self._original("user_id")  # pyright: ignore[reportAttributeAccessIssue]
+        )
         skipped = self._SINGLE_WRITER_COLUMNS | ({"user"} if kept_owner else set())
         return frozenset(
             field.name

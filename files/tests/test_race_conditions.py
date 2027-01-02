@@ -933,6 +933,16 @@ class StaleInstanceFileFieldSaveTest(TestCase):
         self.assertEqual(stored.user, new_owner)
         self.assertEqual(stored.title, "edited")
 
+    def test_naming_the_full_save_columns_does_not_load_a_deferred_owner(self):
+        media = create_test_media(self.user, title="original")
+        stale = Media.objects.defer("user").get(pk=media.pk)
+
+        with self.assertNumQueries(0):
+            columns = stale._columns_for_full_save()
+
+        self.assertNotIn("user", columns)
+        self.assertIn("user_id", stale.get_deferred_fields())
+
     def test_a_save_after_a_refresh_does_not_repeat_another_saves_change(self):
         media = create_test_media(self.user, title="original", state="private")
         loaded = Media.objects.get(pk=media.pk)
